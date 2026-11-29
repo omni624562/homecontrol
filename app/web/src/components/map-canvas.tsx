@@ -527,12 +527,13 @@ export function MapCanvas({
     return m;
   };
   const onDown = (e: React.PointerEvent) => {
-    if (edit || e.pointerType === "mouse" && zs <= 1) return;
+    // 編輯時也可以移動畫面：按在空白的地方（沒按到牆、區域、裝置）拖曳；按到東西是拖那個東西（它們自己攔下來了）
+    if (e.pointerType === "mouse" && zs <= 1) return;
     touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.current.size === 2 || zs > 1) gStart();
   };
   const onMove = (e: React.PointerEvent) => {
-    if (edit || !touches.current.has(e.pointerId)) return;
+    if (!touches.current.has(e.pointerId)) return;
     touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
     if (!g) return;
@@ -553,6 +554,30 @@ export function MapCanvas({
     if (zoom.s < 1.05 && zoom.s !== 1) setZoom({ s: 1 });
   };
 
+  // 滾輪：按住 Ctrl 是縮放；放大之後直接滾是移動畫面（Shift 或觸控板左右滑 = 左右移），編輯中也一樣
+  // 要自己掛（不能用 onWheel）：React 的滾輪事件是 passive，擋不住整頁跟著捲
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  wheel.current = (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const m = point(e);
+      zoomTo(zs * (e.deltaY < 0 ? 1.15 : 1 / 1.15), m.x, m.y);
+      return;
+    }
+    if (zs <= 1) return;
+    e.preventDefault();
+    const upp = view.w / Math.max(1, px), line = e.deltaMode === 1 ? 32 : 1;
+    const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * line, dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * line;
+    setZoom({ s: zs, cx: view.x + view.w / 2 + dx * upp, cy: view.y + view.h / 2 + dy * upp });
+  };
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    const h = (e: WheelEvent) => wheel.current(e);
+    el.addEventListener("wheel", h, { passive: false });
+    return () => el.removeEventListener("wheel", h);
+  }, []);
+
   return (
     <div className="relative">
     <svg
@@ -563,7 +588,6 @@ export function MapCanvas({
       className={cn("block h-auto w-full rounded-xl bg-muted select-none", edit || zs > 1 ? "touch-none" : "touch-pan-y")}
       onClick={(e) => e.target === e.currentTarget && !edit && onPick(null)}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
-      onWheel={(e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const m = point(e); zoomTo(zs * (e.deltaY < 0 ? 1.15 : 1 / 1.15), m.x, m.y); }}
     >
       <defs>
         <filter id="map-cov-blur" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation={(cover?.step || 20) * 0.6} /></filter>
