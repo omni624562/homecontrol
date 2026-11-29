@@ -809,7 +809,8 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
                         "w": _num(x.get("w"), 10, 600), "flip": int(_num(x.get("flip") or 0, 0, 3)),
                         **({"kind": x["kind"]} if x.get("kind") in ("win", "fwin") else {}),
                         # 窗：z 窗台離地多高、h 窗本身多高（公尺）；沒填就用預設（一般窗離地 0.9、高 1.2）
-                        **({k: _num(x[k], lo, hi) for k, lo, hi in (("z", 0, 2.5), ("h", 0.2, 3)) if x.get("kind") in ("win", "fwin") and x.get(k) is not None})}
+                        **({k: _num(x[k], lo, hi) for k, lo, hi in (("z", 0, 2.5), ("h", 0.2, 3))
+                            if x.get(k) is not None and (k == "h" or x.get("kind") in ("win", "fwin"))})}  # 門只有高度 h
                        for x in (body["doors"] or [])[:150] if isinstance(x, dict) and str(x.get("wall")) in walls]
     z = lambda v: None if v is None else _num(v, 0, 5)  # noqa: E731
     if "items" in body:
@@ -828,6 +829,8 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
                       for x in (body["objs"] or [])[:200] if isinstance(x, dict)]
     if "meters" in body:
         fp["meters"] = _num(body["meters"], 2, 100)
+    if body.get("ceil") is not None:  # 天花板多高（公尺）：立體地圖的牆畫到這裡
+        fp["ceil"] = _num(body["ceil"], 2, 6)
     if "auto_nodes" in body:  # 已經自動放過的路由器（使用者刪掉的不會再出現）
         fp["auto_nodes"] = [m for m in (_mac(x) for x in (body["auto_nodes"] or [])[:10]) if m]
     fp["w"], fp["h"] = w, h

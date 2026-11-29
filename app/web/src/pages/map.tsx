@@ -20,7 +20,7 @@ import { api } from "@/lib/api";
 import { fmt } from "@/lib/format";
 import { useHub, useMedia } from "@/lib/hub";
 import {
-  AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, FWIN_H, OBJ_KINDS, TV_WALL, WIN_H, WIN_Z, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
+  AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, CEIL, DOOR_H, FWIN_H, OBJ_KINDS, TV_WALL, WIN_H, WIN_Z, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
 } from "@/lib/map-model";
 import type { Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -371,6 +371,15 @@ export function MapPage() {
           />
           <span className="text-sm text-muted-foreground">公尺</span>
         </div>
+        <Q sub="立體地圖的牆畫多高">天花板高度</Q>
+        <div className="flex items-center gap-2">
+          <CommitInput
+            type="number" min={200} max={600} step={5} inputMode="numeric" aria-label="天花板高度" className="h-10 w-28"
+            value={String(Math.round((fp.ceil || CEIL) * 100))}
+            onCommit={(v) => { const n = Number(v); if (n >= 200 && n <= 600) update({ ...fp, ceil: n / 100 }); else toast.error("請輸入 200～600 公分"); }}
+          />
+          <span className="text-sm text-muted-foreground">公分</span>
+        </div>
       </>
     );
   else if (sel?.kind === "room" && edit) {
@@ -458,6 +467,10 @@ export function MapPage() {
             onChange={(v) => setDoor({ w: Math.round(Number(v) * u) })}
             options={[["0.7", "70"], ["0.8", "80"], ["0.9", "90"], ["1.2", "120"], ["1.6", "160"]]} />
           <p className="text-xs text-muted-foreground">公分。廁所門大約 70～80、房門 90、大門或雙開 120 以上。</p>
+          <label className="flex max-w-32 flex-col gap-1 text-xs text-muted-foreground">門高（公分）
+            <CommitInput inputMode="numeric" className="h-10 text-foreground" value={String(Math.round((d.h ?? DOOR_H) * 100))}
+              onCommit={(v) => { const n = Number(v); if (Number.isFinite(n) && n > 0) setDoor({ h: Math.max(50, Math.min(300, n)) / 100 }); }} />
+          </label>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="h-10" onClick={() => setDoor({ flip: ((d.flip || 0) + 1) % 4 })}><FlipHorizontal2 />換開門方向</Button>
             <Button variant="outline" className="h-10 text-destructive hover:text-destructive" onClick={() => { update({ ...fp, doors: (fp.doors || []).filter((x) => x.id !== d.id) }); setSel(null); }}><Trash2 />刪掉</Button>

@@ -675,12 +675,13 @@ export function MapCanvas({
               <rect x={0} y={0} width={W} height={H} fill="white" />
               {doors.map(({ dr, w }) => { const g = doorGeom(w!, dr); return <line key={dr.id} x1={g.a[0]} y1={g.a[1]} x2={g.b[0]} y2={g.b[1]} stroke="black" strokeWidth={thick + 4} />; })}
             </mask>
-            <g mask="url(#map-door-gaps)">
+            {/* 整組一起變淡：一道一道各自半透明的話，牆接在一起的地方會疊成比較深的方塊 */}
+            <g mask="url(#map-door-gaps)" opacity={0.75}>
               {all.map((w) => {
                 const isSel = edit && sel?.kind === "wall" && sel.id === w.id;
                 return (
                   <line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} strokeLinecap="square" strokeWidth={thick}
-                    className={cn(isSel ? "stroke-primary" : "stroke-foreground/75", w === draft && "opacity-60")} />
+                    className={cn(isSel ? "stroke-primary" : "stroke-foreground", w === draft && "opacity-60")} />
                 );
               })}
             </g>
