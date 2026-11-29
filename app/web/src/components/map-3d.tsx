@@ -267,7 +267,8 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         return (o === i ? Math.max(...e.n.filter((j) => j !== i).map(th)) : -th(o)) / 2 / S;
       }
       const b = onBody(e.x, e.y, i);
-      return b >= 0 ? -th(b) / 2 / S : 0;
+      // 沒接到別道牆的那一頭多伸半個牆厚（跟平面圖的方頭一樣）：端點差一點沒對到的厚牆，看起來才會連在一起
+      return (b >= 0 ? -th(b) : th(i)) / 2 / S;
     };
     for (const [i, t] of tied.entries()) {
       const w = { id: t.id, x1: t.a.x, y1: t.a.y, x2: t.b.x, y2: t.b.y }, s0 = stretch(t.a, i), s1 = stretch(t.b, i);
