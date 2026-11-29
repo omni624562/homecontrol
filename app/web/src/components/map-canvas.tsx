@@ -297,13 +297,13 @@ export function MapCanvas({
     return pt.matrixTransform(el.getScreenCTM()!.inverse());
   };
 
-  // 對齊：靠近別的轉角的 x／y 就吸過去（牆才對得齊），不然取 5 的倍數
+  // 對齊：靠近別的轉角的 x／y 就吸過去（牆才對得齊），不然取整數格（一格約 1 公分；以前取 5 格，移不了小距離）
   const snapper = (f: Floorplan, skip: string) => {
     const xs: number[] = [], ys: number[] = [];
     for (const r of f.rooms || []) if (r.id !== skip) for (const [x, y] of roomPts(r)) { xs.push(x); ys.push(y); }
     for (const w of f.walls || []) if (w.id !== skip) { xs.push(w.x1, w.x2); ys.push(w.y1, w.y2); }
     const near = (v: number, list: number[]) => {
-      let best = Math.round(v / 5) * 5, gap = 8 * k;
+      let best = Math.round(v), gap = 6 * k;
       for (const c of list) if (Math.abs(c - v) < gap) { gap = Math.abs(c - v); best = c; }
       return best;
     };
