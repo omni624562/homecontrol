@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AP_Z, DEV_Z, OBJ_KINDS, inRoom, roomPts, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
+import { AP_Z, DEV_Z, FWIN_H, OBJ_KINDS, WIN_H, WIN_Z, inRoom, roomPts, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
 import { covColor, type CoverCell } from "@/lib/coverage";
 import type { MapPerson } from "@/components/map-canvas";
 import type { Plug } from "@/lib/types";
 import { Segmented } from "@/components/schedule-bits";
 
-const LOW = 1.0, FULL = 2.5, DOOR_TOP = 2.1, SILL = 0.9;
+const LOW = 1.0, FULL = 2.5, DOOR_TOP = 2.1;
 
 // 主題色（Tailwind 的 oklch three.js 看不懂）：畫到畫布上再讀回 RGB
 function cssColor(name: string, alpha = 1): THREE.Color {
@@ -240,22 +240,29 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
 
     // 牆：門的地方留開口（全高時門上面有一段），窗的地方只有窗台（全高時上面也有一段）
     const H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? 0.5 : 1 });
+    const glass = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.65, 0.95), transparent: true, opacity: 0.35, depthWrite: false });
     for (const w of fp.walls || []) {
       const dx = w.x2 - w.x1, dy = w.y2 - w.y1, L = Math.hypot(dx, dy);
       if (L < 1) continue;
-      const piece = (a: number, b: number, y0: number, y1: number) => {
+      const piece = (a: number, b: number, y0: number, y1: number, mat: THREE.Material = wallMat, thick = 0.1) => {
         if (b - a < 0.5 || y1 - y0 < 0.02) return;
-        const m = new THREE.Mesh(new THREE.BoxGeometry((b - a) * S, y1 - y0, 0.1), wallMat), mid = (a + b) / 2 / L;
+        const m = new THREE.Mesh(new THREE.BoxGeometry((b - a) * S, y1 - y0, thick), mat), mid = (a + b) / 2 / L;
         m.position.set(X(w.x1 + dx * mid), (y0 + y1) / 2, Z(w.y1 + dy * mid));
         m.rotation.y = -Math.atan2(dy, dx);
         root.add(m);
       };
-      const gaps = (fp.doors || []).filter((d) => d.wall === w.id).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: d.kind === "win" })).sort((p, q) => p.a - q.a);
+      const gaps = (fp.doors || []).filter((d) => d.wall === w.id).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: !!d.kind,
+        z: d.kind === "win" ? d.z ?? WIN_Z : 0, top: (d.kind === "win" ? d.z ?? WIN_Z : 0) + (d.h ?? (d.kind === "win" ? WIN_H : FWIN_H)) })).sort((p, q) => p.a - q.a);
       let at = 0;
       for (const g of gaps) {
         piece(at, g.a, 0, H);
-        if (g.win) piece(g.a, g.b, 0, Math.min(H, full ? SILL : SILL / 2));
-        if (full) piece(g.a, g.b, DOOR_TOP, H);
+        // 窗：下面是窗台、上面補到天花板，中間一片玻璃；矮牆時整個照比例縮（看得出窗台高低）
+        const k = full ? 1 : LOW / FULL;
+        if (g.win) {
+          piece(g.a, g.b, 0, Math.min(H, g.z * k));
+          piece(g.a, g.b, Math.min(H, g.z * k), Math.min(H, g.top * k), glass, 0.03);
+          piece(g.a, g.b, Math.min(H, g.top * k), H);
+        } else if (full) piece(g.a, g.b, DOOR_TOP, H);
         at = Math.max(at, g.b);
       }
       piece(at, L, 0, H);
