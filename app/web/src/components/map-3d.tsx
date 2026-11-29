@@ -240,20 +240,47 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
 
     // 牆：門的地方留開口（全高時門上面有一段），窗的地方只有窗台（全高時上面也有一段）
     const FULL = fp.ceil || CEIL, H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? 0.5 : 1 });
+    const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
     const glass = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.65, 0.95), transparent: true, opacity: 0.35, depthWrite: false });
-    for (const w of fp.walls || []) {
+    // 轉角要接得乾淨：差一兩格的端點先當成同一點；兩道牆接成轉角時一道多伸半個牆厚、另一道縮半個牆厚
+    // （各畫到對方的中線會缺一個角；兩道都伸出去又會疊在一起，半透明時疊的地方比較深）
+    const src = fp.walls || [], half = 0.05 / S, ends: { x: number; y: number; n: number[] }[] = [];
+    const knot = (x: number, y: number, i: number) => {
+      let e = ends.find((q) => Math.hypot(q.x - x, q.y - y) <= 4);
+      if (!e) ends.push(e = { x, y, n: [] });
+      e.n.push(i);
+      return e;
+    };
+    const tied = src.map((w, i) => ({ id: w.id, a: knot(w.x1, w.y1, i), b: knot(w.x2, w.y2, i) }));
+    const onBody = (x: number, y: number, skip: number) => tied.some((t, j) => {
+      if (j === skip) return false;
+      const vx = t.b.x - t.a.x, vy = t.b.y - t.a.y, L2 = vx * vx + vy * vy || 1, u = ((x - t.a.x) * vx + (y - t.a.y) * vy) / L2;
+      return u > 0.02 && u < 0.98 && Math.hypot(t.a.x + vx * u - x, t.a.y + vy * u - y) <= 4;
+    });
+    const stretch = (e: { x: number; y: number; n: number[] }, i: number) => (e.n.length > 1 ? (e.n[0] === i ? half : -half) : onBody(e.x, e.y, i) ? -half : 0);
+    for (const [i, t] of tied.entries()) {
+      const w = { id: t.id, x1: t.a.x, y1: t.a.y, x2: t.b.x, y2: t.b.y }, s0 = stretch(t.a, i), s1 = stretch(t.b, i);
       const dx = w.x2 - w.x1, dy = w.y2 - w.y1, L = Math.hypot(dx, dy);
       if (L < 1) continue;
       const piece = (a: number, b: number, y0: number, y1: number, mat: THREE.Material = wallMat, thick = 0.1) => {
         if (b - a < 0.5 || y1 - y0 < 0.02) return;
         const m = new THREE.Mesh(new THREE.BoxGeometry((b - a) * S, y1 - y0, thick), mat), mid = (a + b) / 2 / L;
+        m.renderOrder = mat === wallMat ? 0 : 1;
+        if (full && mat === wallMat) {
+          // 半透明的牆：先只寫深度、再上色，這樣只會畫到最前面那一層（不然看得到後面那道牆的切面，轉角會多一條深色）
+          const pre = new THREE.Mesh(m.geometry, depthOnly);
+          pre.renderOrder = -1;
+          pre.position.set(X(w.x1 + dx * mid), (y0 + y1) / 2, Z(w.y1 + dy * mid));
+          pre.rotation.y = -Math.atan2(dy, dx);
+          root.add(pre);
+        }
         m.position.set(X(w.x1 + dx * mid), (y0 + y1) / 2, Z(w.y1 + dy * mid));
         m.rotation.y = -Math.atan2(dy, dx);
         root.add(m);
       };
       const gaps = (fp.doors || []).filter((d) => d.wall === w.id).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: !!d.kind, doorTop: Math.min(FULL, d.h ?? DOOR_H),
         z: d.kind === "win" ? d.z ?? WIN_Z : 0, top: (d.kind === "win" ? d.z ?? WIN_Z : 0) + (d.h ?? (d.kind === "win" ? WIN_H : FWIN_H)) })).sort((p, q) => p.a - q.a);
-      let at = 0;
+      let at = -s0;
       for (const g of gaps) {
         piece(at, g.a, 0, H);
         // 窗：下面是窗台、上面補到天花板，中間一片玻璃；矮牆時整個照比例縮（看得出窗台高低）
@@ -265,7 +292,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         } else if (full) piece(g.a, g.b, g.doorTop, H);
         at = Math.max(at, g.b);
       }
-      piece(at, L, 0, H);
+      piece(at, L + s1, 0, H);
     }
 
     // 家具
