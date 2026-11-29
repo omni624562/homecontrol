@@ -2685,8 +2685,8 @@ class PlugApp extends HTMLElement {
       .join("");
     const outages = `
       <div class="group">
-        <div class="gi col"><div class="gt"><div class="gl">你家的路名</div><div class="gs">停水、停電的範圍寫到這些路就標出來並通知。用頓號或逗號分開，例如「中興街、集賢路」。只存在樹莓派上</div></div>
-          <div class="inline" style="margin-top:8px;width:100%"><input class="text" style="flex:1;min-width:0;background:var(--card);border:1px solid var(--line)" data-c="life-roads" value="${esc(roads.join("、"))}" placeholder="中興街、集賢路" aria-label="你家的路名">
+        <div class="gi col"><div class="gt"><div class="gl">你家的路名</div><div class="gs">停水、停電的範圍寫到這些路就標出來並通知。用頓號或逗號分開，例如「中山路、民生路」。只存在樹莓派上</div></div>
+          <div class="inline" style="margin-top:8px;width:100%"><input class="text" style="flex:1;min-width:0;background:var(--card);border:1px solid var(--line)" data-c="life-roads" value="${esc(roads.join("、"))}" placeholder="中山路、民生路" aria-label="你家的路名">
           <button class="btn" style="height:46px" data-a="life-roads-save">儲存</button></div></div>
         <div class="gi"><div class="gt"><div class="gl">有你家的路時通知</div><div class="gs">新公告一出來就推播（要先設定 ntfy）</div></div>
           <button class="sw ${L.outage_notify ? "on" : ""}" data-a="life-toggle" data-v="outage_notify" role="switch" aria-checked="${!!L.outage_notify}" aria-label="停水停電通知"></button></div>

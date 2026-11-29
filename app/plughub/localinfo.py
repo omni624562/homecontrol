@@ -71,6 +71,37 @@ def _f(v: Any) -> float | None:
         return None
 
 
+_ADDR = re.compile(r"^(.*?[路街道](?:[一二三四五六七八九十]+段)?)(?:(\d+)巷)?(?:\d+弄)?(?:(\d+)號)?")
+_RANGE = re.compile(r"(\d+)\s*號?\s*(?:至|到|~|～|－|—|-)\s*(\d+)\s*號")
+
+
+def addr_hit(addr: str, text: str) -> bool:
+    """停水／停電的範圍（text）有沒有包含這個地址。addr 可以只寫路名（中山路），也可以寫到門牌（中山路二段15巷8號）。
+
+    公告多半只寫到路名：有那條路就算。公告有寫得更細的才往下比——
+    「中山路15巷」只有那條巷子（不住那條巷子就不算）；「中山路1號至40號」「單號」門牌要在裡面。"""
+    norm = lambda x: (x or "").replace("台", "臺").replace(" ", "").translate(str.maketrans("０１２３４５６７８９", "0123456789"))  # noqa: E731
+    addr, text = norm(addr), norm(text)
+    m = _ADDR.match(addr)
+    road, lane, num = (m.group(1), m.group(2), m.group(3)) if m and m.group(1) else (addr, None, None)
+    if not road:
+        return False
+    for hit in re.finditer(re.escape(road), text):
+        tail = re.split(r"[、，,；;。\n]", text[hit.end():], maxsplit=1)[0]
+        ln = re.match(r"(\d+)巷", tail)
+        if ln and (lane or num) and ln.group(1) != lane:
+            continue  # 公告講的是某條巷子，你家不在那條
+        if num and not (ln and lane):  # 巷子裡的門牌另外編號：巷子對了就算
+            n = int(num)
+            ranges = _RANGE.findall(tail)
+            if ranges and not any(int(a) <= n <= int(b) for a, b in ranges):
+                continue
+            if ("單號" in tail and n % 2 == 0 and "雙號" not in tail) or ("雙號" in tail and n % 2 == 1 and "單號" not in tail):
+                continue
+        return True
+    return False
+
+
 def _hm(s: str) -> int | None:
     m = re.match(r"(\d{1,2}):(\d{2})", s or "")
     return int(m.group(1)) * 60 + int(m.group(2)) if m else None
@@ -371,9 +402,8 @@ class LocalInfo:
         return [r.strip() for r in self.cfg.get("roads") or [] if r.strip()]
 
     def _hit(self, text: str) -> str:
-        """停水／停電範圍有寫到你家的路：'road'；只是同一區：'town'。"""
-        t = (text or "").replace("台", "臺")
-        return "road" if any(r.replace("台", "臺") in t for r in self.roads()) else "town"
+        """停水／停電範圍有寫到你家的地址：'road'；只是同一區：'town'。"""
+        return "road" if any(addr_hit(r, text) for r in self.roads()) else "town"
 
     def _twc(self, county: str | None, town: str | None) -> list[dict]:
         out = []
@@ -479,7 +509,9 @@ class LocalInfo:
             "bike": self.bike.report(self._m if self.home else None, self._xy if self.home else None),
             "bus": self.bus.report(self._m if self.home else None),
             "stops": [{k: x[k] for k in ("lineid", "line", "rank", "name", "time", "m", "days")} for x in self.stops[:25]],
-            "outages": [x for x in self.outages if x["start"] <= horizon][:30],
+            # 只給跟你家地址有關的；同一區其他路的只給則數
+            "outages": [x for x in self.outages if x["start"] <= horizon and x["hit"] == "road"][:30],
+            "outages_other": sum(1 for x in self.outages if x["start"] <= horizon and x["hit"] != "road"),
             "roads": self.roads(),
             "place": "".join(p or "" for p in self._place()) or None,
             "errors": self.errors, "updated": self.updated,

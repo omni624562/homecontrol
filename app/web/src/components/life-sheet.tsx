@@ -220,37 +220,37 @@ export function LifeSheet({ open, onClose, topic = "garbage", inline }: { open: 
     const hits = L.outages.filter((x) => x.hit === "road");
     page = {
       band: L.errors.outages && !L.outages.length ? { big: "查詢失敗", small: L.errors.outages }
-        : hits.length ? { big: `${hits.length} 則有你家的路`, small: `接下來兩週・${range(hits[0])}`, hot: true }
-        : { big: "沒有影響", small: `接下來兩週${L.outages.length ? ` ${L.outages.length} 則公告都沒寫到` : ""}・${L.roads.length ? L.roads.join("、") : "還沒設定路名"}` },
+        : hits.length ? { big: `${hits.length} 則會影響你家`, small: `接下來兩週・${range(hits[0])}`, hot: true }
+        : { big: "沒有影響", small: `接下來兩週${L.outages_other ? `同一區有 ${L.outages_other} 則公告，都沒寫到` : ""}・${L.roads.length ? L.roads.join("、") : "還沒設定地址"}` },
       rows: L.outages.map((x) => {
         const I = x.kind === "power" ? Zap : Droplets;
         return (
           <Row key={x.id} icon={<I className={cn("size-5", x.hit === "road" ? "text-orange-600" : "text-muted-foreground")} />}
-            title={<>{x.kind === "power" ? "停電" : x.pressure ? "停水／降壓" : "停水"} {range(x)}{x.hit === "road" && <Badge className="ml-2 bg-orange-100 align-middle text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300">有你家的路</Badge>}</>}
+            title={<>{x.kind === "power" ? "停電" : x.pressure ? "停水／降壓" : "停水"} {range(x)}{x.hit === "road" && <Badge className="ml-2 bg-orange-100 align-middle text-orange-700 hover:bg-orange-100 dark:bg-orange-500/15 dark:text-orange-300">會影響你家</Badge>}</>}
             sub={x.area} wrap={more} />
         );
       }),
-      empty: L.updated.outages ? "接下來兩週沒有停水、停電的公告" : "查詢中…",
+      empty: L.updated.outages ? (L.roads.length ? "接下來兩週沒有會影響你家的停水、停電" : "先在下面填你家的地址") : "查詢中…",
       settings: (
         <>
           <div className="space-y-2">
-            <Label htmlFor="roads">你家的路名</Label>
+            <Label htmlFor="roads">你家的地址</Label>
             <form
               className="flex gap-2"
               onSubmit={async (e) => {
                 e.preventDefault();
                 setSaving(true);
-                await put({ roads: (roads ?? L.roads.join("、")).split(/[、,，\s]+/).filter(Boolean) }, "已儲存路名");
+                await put({ roads: (roads ?? L.roads.join("、")).split(/[、,，\s]+/).filter(Boolean) }, "已儲存地址");
                 setSaving(false);
                 setRoads(null);
               }}
             >
-              <Input id="roads" value={roads ?? L.roads.join("、")} onChange={(e) => setRoads(e.target.value)} placeholder="中興街、集賢路" className="h-11" />
+              <Input id="roads" value={roads ?? L.roads.join("、")} onChange={(e) => setRoads(e.target.value)} placeholder="中山路二段120號" className="h-11" />
               <Button type="submit" className="h-11" disabled={saving}>{saving && <Loader2 className="animate-spin" />}儲存</Button>
             </form>
-            <p className="text-xs leading-relaxed text-muted-foreground">停水、停電的範圍寫到這些路就標出來並通知。只存在樹莓派上。</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">只列出、只通知範圍包含這個地址的停水停電；同一區其他路的不顯示。寫到門牌（幾巷幾號）最準，只寫路名也可以。只存在樹莓派上。</p>
           </div>
-          <SwitchRow id="o-notify" label="有你家的路時通知" note="新公告一出來就推播（要先在設定頁設好 LINE 通知）" checked={L.outage_notify} onChange={(v) => put({ outage_notify: v })} />
+          <SwitchRow id="o-notify" label="會影響你家時通知" note="新公告一出來就推播（要先在設定頁設好 LINE 通知）" checked={L.outage_notify} onChange={(v) => put({ outage_notify: v })} />
         </>
       ),
     };

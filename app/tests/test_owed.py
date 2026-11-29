@@ -104,3 +104,60 @@ def test_schedule_missed_during_restart_is_caught_up(hub):
     old = (now - timedelta(minutes=16)).strftime("%H:%M:%S")
     hub._down = (ts - 3600, ts - 60)
     assert hub._due("s3", old, now) is False  # 超過 15 分鐘：不補
+
+
+# ---- 沒人在家：有沒有陌生人，看大門口的一進一出 ----
+
+def _away(hub, now):
+    hub.store.data["people"] = [{"id": "p1", "name": "ERIC", "macs": []}]
+    hub.people_report = lambda: [{"name": "ERIC", "home": hub._test_home, "since": now - 3600}]
+    hub._test_home = False
+    hub.store.data["away_hold"] = None
+    hub._door_live, hub._door_cover = now, now - 7200  # 大門口一直有在看
+
+
+def test_room_person_without_door_in_is_not_alerted(hub):
+    now = time.time()
+    _away(hub, now)
+    hub.cameras.list = [{"id": "inhouse", "name": "客廳", "role": "room", "enabled": True}]
+    hub.cameras.state["inhouse"] = {"engine": "stream"}
+    hub._cam_moved["inhouse"] = now
+    hub._cam_pending["inhouse"] = now - 200
+    hub._camera_pending(now)
+    assert hub.notes == [] and hub.store.data["presence_log"][-1]["alert"] == "none"
+    # 大門口中間斷過：不能靠它，照舊通知
+    hub._cam_quiet.clear()
+    hub._door_cover = now - 100
+    hub._cam_pending["inhouse"] = now - 200
+    hub._camera_pending(now)
+    assert [t for t, _ in hub.notes] == ["⚠️ 沒人在家，但攝影機看到人"]
+
+
+def test_door_in_while_away_alerts_then_reports_out(hub):
+    now = time.time()
+    _away(hub, now)
+    hub._door_in_pending = {"t": now - 60, "cam": "outdoor", "k": 1}
+    hub._door_in_check(now)
+    assert hub.notes == []  # 還在等手機
+    hub._door_in_check(now + 200)
+    assert hub.notes[-1] == ("⚠️ 沒人在家，有人進了家門", "urgent")
+    hub._door_in_pending["out"] = now + 300
+    hub._door_in_check(now + 310)
+    assert hub.notes[-1][0] == "進家門的人出去了" and hub._door_in_pending is None
+
+
+def test_door_in_and_out_before_wait_is_one_notice(hub):
+    now = time.time()
+    _away(hub, now)
+    hub._door_in_pending = {"t": now - 200, "cam": "outdoor", "k": 1, "out": now - 100}
+    hub._door_in_check(now)
+    assert [t for t, _ in hub.notes] == ["⚠️ 沒人在家，有人進了家門又出去"] and hub._door_in_pending is None
+
+
+def test_door_in_by_family_is_silent(hub):
+    now = time.time()
+    _away(hub, now)
+    hub._door_in_pending = {"t": now - 60, "cam": "outdoor", "k": 1}
+    hub._test_home = True  # 手機連上了
+    hub._door_in_check(now + 200)
+    assert hub.notes == [] and hub._door_in_pending is None

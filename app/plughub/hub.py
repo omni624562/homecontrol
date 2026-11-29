@@ -208,6 +208,9 @@ class Hub(PresenceMixin, OwedMixin):
         self._doorcount: dict[str, doorcount.DoorCount] = {}  # 門口的攝影機 → 進出人數的追蹤
         self._door_seen: dict[str, float] = {}  # 門口的攝影機 → 已經算過的追蹤時間
         self._door_live = 0.0  # 門口的攝影機上次有在追蹤的時間
+        self._door_cover = 0.0  # 門口的攝影機從什麼時候開始一直有在追蹤（中間斷過就重算）
+        self._door_ins: list[tuple[float, str]] = []  # 大門口看到有人進來：(時間, 攝影機)
+        self._door_in_pending: dict[str, Any] | None = None  # 沒人在家時有人進了家門：{"t","cam","out","sent"}
         self._door_out = 0.0  # 上次看到有人從大門出去的時間
         self._door_outs: list[tuple[float, str]] = []  # 大門口看到有人出去：(時間, 攝影機)，一筆一個人；配給一個手機斷線的家人就拿掉
         self.store.data.pop("home_count", None)  # 舊版的「家裡估計幾個人」：不準，拿掉了
@@ -330,7 +333,8 @@ class Hub(PresenceMixin, OwedMixin):
             "local": self.local.dump(),
             "home_loc": list(self._home_loc) if self._home_loc else None,
             # 攝影機看到的事：重開（更新程式）之後還要記得，不然「誰出門了」「家裡有沒有人在動」又要從頭等
-            "seen": {"door_outs": self._door_outs, "room_seen": list(self._room_seen), "cam_moved": self._cam_moved,
+            "seen": {"door_ins": self._door_ins, "door_live": self._door_live, "door_cover": self._door_cover,
+                     "door_in_pending": self._door_in_pending, "door_outs": self._door_outs, "room_seen": list(self._room_seen), "cam_moved": self._cam_moved,
                      "cam_pending": self._cam_pending, "cam_alert": self._cam_alert, "cam_quiet": self._cam_quiet},
         }
 
@@ -377,6 +381,10 @@ class Hub(PresenceMixin, OwedMixin):
             self.local.load(d.get("local") or {})
             seen = d.get("seen") or {}
             self._door_outs = [(float(t), str(c)) for t, c in seen.get("door_outs") or [] if now - float(t) < 7200]
+            self._door_ins = [(float(t), str(c)) for t, c in seen.get("door_ins") or []]
+            self._door_live = float(seen.get("door_live") or 0)  # 重開不到一分鐘：大門口算沒斷過
+            self._door_cover = float(seen.get("door_cover") or 0)
+            self._door_in_pending = seen.get("door_in_pending") or None
             if seen.get("room_seen"):
                 self._room_seen = (float(seen["room_seen"][0]), str(seen["room_seen"][1]))
             for name in ("cam_moved", "cam_pending", "cam_alert", "cam_quiet"):
@@ -1473,7 +1481,6 @@ class Hub(PresenceMixin, OwedMixin):
             if ev == "on":
                 self._camera_seen(c, now)
         await self._face_tick(cams, now)
-        self._camera_pending(now)
         rm = self.room_motion()
         for r, v in rm.items():
             if v["score"] >= roommotion.ACTIVE:
@@ -1494,6 +1501,8 @@ class Hub(PresenceMixin, OwedMixin):
                     self._cam_moved[c["id"]] = now
             if c.get("role") == "entry":
                 self._door_feed(c, now)
+        self._door_in_check(now)
+        self._camera_pending(now)  # 要在大門口算完之後：有沒有人進門，大門口說了算
         self.activity.maybe_save()
         if getattr(self, "_dirty_cams", False):
             self._dirty_cams = False
@@ -2117,6 +2126,16 @@ class Hub(PresenceMixin, OwedMixin):
                 continue
             del self._cam_pending[cid]
             st = self.cameras.state.get(cid, {})
+            # 大門口從大家出門到現在一直有在看：有沒有陌生人，看的是有沒有人從家門進來（一進一出）
+            away = max((p.get("since") or 0) for p in people) - 600  # 往前多看 10 分鐘（手機斷線比人出門晚）
+            if (cam or {}).get("role", "room") == "room" and people and self.door_covered(away, now):
+                if not any(t >= away for t, _ in self._door_ins):
+                    _LOGGER.info("攝影機 %s 看到人，但大家出門後大門口沒看到人進來，不通知", name)
+                    self._presence_log({"alert": "none", "why": f"{name} {datetime.fromtimestamp(seen).strftime('%H:%M')} 看到人，但大門口沒看到人進來，沒有通知"})
+                    self._cam_quiet[cid] = now
+                    continue
+                if self._door_in_pending is not None:
+                    continue  # 進門那一筆已經在處理（通知過，或正在等手機）
             if (cam or {}).get("role", "room") == "room" and st.get("engine") == "stream" and self._cam_moved.get(cid, 0) < seen - 5:
                 _LOGGER.info("攝影機 %s 看到的「人」從頭到尾沒動過（多半是東西），不通知", name)
                 continue

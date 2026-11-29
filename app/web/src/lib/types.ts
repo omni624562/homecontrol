@@ -262,7 +262,8 @@ export interface Local {
     usual?: string; // 最近幾次實際到的時間（和表定差很多才有）
   } | null;
   stops: GarbageStop[];
-  outages: Outage[];
+  outages: Outage[]; // 只有範圍包含家裡地址的
+  outages_other?: number; // 同一區、但沒寫到家裡地址的公告有幾則
   roads: string[];
   place: string | null;
   errors: Record<string, string>;
@@ -331,6 +332,7 @@ export interface PresenceEvent {
   n?: number;
   door_t?: number; // 這次出門，大門口看到人出去的時間（看錄影用）
   cam?: string;
+  alert?: "in" | "inout" | "out" | "none"; // 沒人在家時：有人進了家門／進來又出去／那個人出去了／房間看到人但大門口沒人進來（沒通知）
   why: string;
 }
 
