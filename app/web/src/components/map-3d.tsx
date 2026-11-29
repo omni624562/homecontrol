@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AP_Z, DEV_Z, OBJ_KINDS, inRoom, roomPts, type Floorplan, type FpObj, type MapDev } from "@/lib/map-model";
+import { AP_Z, DEV_Z, OBJ_KINDS, inRoom, roomPts, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
+import { covColor, type CoverCell } from "@/lib/coverage";
 import type { MapPerson } from "@/components/map-canvas";
 import type { Plug } from "@/lib/types";
 import { Segmented } from "@/components/schedule-bits";
@@ -81,7 +82,10 @@ function furniture(o: FpObj, mat: THREE.Material): THREE.Group {
   return g;
 }
 
-export default function Map3D({ fp, devs, people, isOn }: { fp: Floorplan; devs: MapDev[]; people: MapPerson[]; isOn: (p: Plug) => boolean }) {
+export default function Map3D({ fp, devs, people, isOn, overlay = "none", links = [], cover }: {
+  fp: Floorplan; devs: MapDev[]; people: MapPerson[]; isOn: (p: Plug) => boolean;
+  overlay?: "none" | "signal" | "coverage"; links?: MapLink[]; cover?: { cells: CoverCell[]; step: number } | null;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; ctl: OrbitControls; root: THREE.Group; dirty: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -95,7 +99,8 @@ export default function Map3D({ fp, devs, people, isOn }: { fp: Floorplan; devs:
     const it = fp.items[`o:${p.id}`] || fp.items[d.key];
     return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
   }).filter((x) => x != null)), [devs, fp.items, isOn]);
-  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, plugs, people.map((p) => [p.id, p.name, p.room]), full, names, theme]);
+  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, plugs, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
+    overlay, overlay === "signal" ? links.map((l) => [l.dev.key, l.ap.id, l.q, l.guess]) : 0, overlay === "coverage" && cover ? [cover.step, cover.cells.length, cover.cells.reduce((a, c) => a + c.v, 0)] : 0]);
 
   // 開一次：畫布、鏡頭、可以轉的控制
   useEffect(() => {
@@ -202,6 +207,37 @@ export default function Map3D({ fp, devs, people, isOn }: { fp: Floorplan; devs:
       root.add(l);
     });
 
+    // 預估覆蓋：地板上一格一格照訊號強弱上色（跟平面圖同一套顏色）
+    if (overlay === "coverage" && cover?.cells.length) {
+      const pos: number[] = [], rgb: number[] = [], h = (cover.step * S) / 2;
+      for (const c of cover.cells) {
+        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(covColor(c.v));
+        if (!m) continue;
+        const k = new THREE.Color(+m[1] / 255, +m[2] / 255, +m[3] / 255).convertSRGBToLinear(), x = X(c.x), z = Z(c.y);
+        pos.push(x - h, 0, z - h, x - h, 0, z + h, x + h, 0, z + h, x - h, 0, z - h, x + h, 0, z + h, x + h, 0, z - h);
+        for (let i = 0; i < 6; i++) rgb.push(k.r, k.g, k.b);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute("color", new THREE.Float32BufferAttribute(rgb, 3));
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+      m.position.y = 0.03;
+      root.add(m);
+    }
+    // 訊號強度：每個裝置拉一條線到它連的基地台（照兩邊的高度），顏色是強弱
+    if (overlay === "signal") {
+      const tone = { good: cssColor("--primary"), ok: cssColor("--primary").lerp(cssColor("--card"), 0.5), poor: new THREE.Color(1, 0.33, 0) };
+      for (const l of links) {
+        const a = new THREE.Vector3(X(l.x1), fp.items[l.dev.key]?.z ?? DEV_Z, Z(l.y1)), b = new THREE.Vector3(X(l.x2), l.ap.z ?? AP_Z, Z(l.y2));
+        const len = a.distanceTo(b);
+        if (len < 0.05) continue;
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, len, 6), new THREE.MeshBasicMaterial({ color: tone[l.q], transparent: true, opacity: l.guess || !l.dev.online ? 0.35 : 0.9 }));
+        m.position.copy(a).add(b).multiplyScalar(0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+        root.add(m);
+      }
+    }
+
     // 牆：門的地方留開口（全高時門上面有一段），窗的地方只有窗台（全高時上面也有一段）
     const H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? 0.5 : 1 });
     for (const w of fp.walls || []) {
@@ -287,7 +323,11 @@ export default function Map3D({ fp, devs, people, isOn }: { fp: Floorplan; devs:
         <Segmented label="視角" value={top ? "top" : "side"} onChange={(v) => setTop(v === "top")} options={[["side", "斜著看"], ["top", "從上面看"]]} />
         <Segmented label="牆的高度" value={full ? "full" : "low"} onChange={(v) => setFull(v === "full")} options={[["low", "矮牆"], ["full", "全高"]]} />
         <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="size-5 accent-primary" checked={names} onChange={(e) => setNames(e.target.checked)} />顯示名稱</label>
-        <span className="text-xs text-muted-foreground">拖著轉，兩指或滾輪縮放。亮橘色是開著的，地板變亮的房間有燈開著。</span>
+        <span className="text-xs text-muted-foreground">
+          {overlay === "coverage" ? "地板的顏色是預估的 Wi-Fi 訊號：深藍最強，越淡越普通，黃到橘是弱。照距離和隔幾道牆估的，不是實際量的。"
+            : overlay === "signal" ? "每條線是一個裝置連到它用的基地台：藍的訊號強，淡的普通，橘的弱；半透明的是猜的或離線的。"
+            : "拖著轉，兩指或滾輪縮放。亮橘色是開著的，地板變亮的房間有燈開著。"}
+        </span>
       </div>
     </div>
   );
