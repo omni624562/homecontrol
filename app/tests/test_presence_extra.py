@@ -514,3 +514,24 @@ def test_arrive_keeps_off_what_someone_home_just_turned_off(app_module, monkeypa
     on.clear()
     asyncio.run(hub._arrive_plugs({"plugs": ["a", "b", "c"]}, "May回家了", occupied=False))
     assert on == ["a", "b", "c"]
+
+
+def test_probe_fast_after_door(hub, monkeypatch):
+    """門口剛看到人、有家人不在家：幾分鐘內每幾秒就問一次手機，不等一分鐘。"""
+    mac = "5E:00:F6:90:A6:49"
+    hub.store.data["people"] = [{"id": "p1", "name": "May", "macs": [mac]}]
+    hub._presence["p1"] = {"home": False, "since": time.time() - 3600}
+    hub.router.clients = {mac: {"mac": mac, "seen": time.time() - 20, "ip": "10.0.2.31"}}
+    asked = []
+    monkeypatch.setattr(sys.modules["plughub.hub"].arpprobe, "probe", lambda ip, m: asked.append(ip) or False)
+    monkeypatch.setattr(hub, "_home_door", lambda cam: {"id": "z"})
+    import asyncio
+
+    asyncio.run(hub._probe_people())
+    assert not asked and hub._probe_every() == 60  # 平常：20 秒前才看過，不問
+    hub._camera_seen({"id": "c1", "name": "大門口", "host": "h", "alert": False}, time.time())
+    assert hub._probe_every() == 5
+    asyncio.run(hub._probe_people())
+    assert asked == ["10.0.2.31"]
+    hub._probe_fast = time.time() - 1
+    assert hub._probe_every() == 60

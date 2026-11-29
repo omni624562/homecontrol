@@ -359,6 +359,8 @@ class PresenceMixin:
             self._door_outs = [x for x in self._door_outs if now - x[0] < 7200] + [(now - doorcount.GONE, cam["id"])] * n_out
         fresh = False
         if n_in:
+            if any(p.get("home") is False for p in self.people_report()):
+                self._probe_fast = now + 180  # 有人進門、又有家人不在家：手機問勤一點
             self._door_ins = [x for x in self._door_ins if now - x[0] < 7 * 86400] + [(now - doorcount.GONE, cam["id"])] * n_in
             if self._door_in_pending is None and self.everyone_out():
                 # 沒人在家卻有人進了家門：等等看是不是家人（手機連上 Wi-Fi）
