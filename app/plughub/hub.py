@@ -59,6 +59,8 @@ FACE_LINGER = 30  # 秒：門口的陌生人要待這麼久才通知（路人經
 FACE_LATE = (0, 6)  # 半夜：這段時間看到陌生人一律緊急通知、開門口燈
 CAMERA_SCORE = 1.5  # 攝影機看到人的房間，動靜分數至少這麼多（> 地圖上的「很明顯」）
 PROBE_EVERY = 60  # 路由器多久沒看到家人的手機，就由樹莓派直接問（ARP）
+PROBE_FAST = 5  # 門口剛看到人、又有家人不在家：這幾分鐘改成每幾秒問一次，手機一連上就知道
+PROBE_FAST_FOR = 180
 PROBE_MAX_AGE = 24 * 3600  # 超過一天沒看到的就不問了
 SOUNDS = {"alarm": "聽到煙霧／火災警報聲", "glass": "聽到玻璃破掉的聲音", "scream": "聽到有人大叫、呼救", "dog": "狗一直叫（超過 2 分鐘）"}
 SOUND_DEFAULT = {"alarm": "urgent", "glass": "urgent", "scream": "urgent", "dog": "normal"}
@@ -270,6 +272,7 @@ class Hub(PresenceMixin, OwedMixin):
         self.router = Router(lambda: self.store.data["settings"].get("router") or {},
                              str(store.dir / "router_known_hosts"), self._on_router)
         self._router_sig: Any = None
+        self._probe_fast = 0.0  # 在這個時間之前，手機問得比較勤（門口剛看到人）
         self._probe_at = 0.0  # 上次直接問家人手機（ARP）的時間
         self._probe_busy = False
         self._router_since = 0.0  # 這次連上路由器的時間（剛連上時資料不完整，先不判斷「出門」）
@@ -2094,6 +2097,8 @@ class Hub(PresenceMixin, OwedMixin):
         name = cam.get("name") or cam["host"]
         _LOGGER.info("攝影機 %s 看到人", name)
         people = self.people_report()
+        if self._home_door(cam) is not None and any(p.get("home") is False for p in people):
+            self._probe_fast = now + PROBE_FAST_FOR  # 可能是家人回來：手機一連上 Wi-Fi 就要知道，不要等一分鐘
         if any(p.get("home") for p in people):
             self._cam_quiet.clear()  # 有家人在家：之後再發生就是新的一件事
         if not cam.get("alert", True) or not self.everyone_out():
@@ -2949,19 +2954,23 @@ class Hub(PresenceMixin, OwedMixin):
             # 定時關閉也每秒檢查（澆水可以設到秒）；上一輪還在關就不重複
             if not self._timers_busy:
                 self._spawn(self._run_timers_once())
-            if self.router.ok and not self._probe_busy and time.time() - self._probe_at >= PROBE_EVERY:
+            if self.router.ok and not self._probe_busy and time.time() - self._probe_at >= self._probe_every():
                 self._probe_busy = True
                 self._spawn(self._probe_people())
             self._sync_failsafes()
+
+    def _probe_every(self) -> float:
+        return PROBE_FAST if time.time() < self._probe_fast else PROBE_EVERY
 
     async def _probe_people(self) -> None:
         """路由器一陣子沒看到家人的手機時，樹莓派直接問那台手機在不在（iPhone 睡著時常這樣）。"""
         try:
             now = time.time()
+            every = self._probe_every()
             for p in self.store.data["people"]:
                 for mac in p["macs"]:
                     c = self.router.clients.get(mac)
-                    if not c or now - c.get("seen", 0) < PROBE_EVERY or now - c.get("seen", 0) > PROBE_MAX_AGE:
+                    if not c or now - c.get("seen", 0) < every or now - c.get("seen", 0) > PROBE_MAX_AGE:
                         continue
                     ip = c.get("ip") or self._ip_of(mac)
                     if ip and await asyncio.to_thread(arpprobe.probe, ip, mac):
