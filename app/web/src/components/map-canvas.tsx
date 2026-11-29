@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { fmt } from "@/lib/format";
-import { doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
+import { doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, OBJ_KINDS, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
 import { deviceIcon } from "@/components/icons";
 import { Plug as PlugIcon } from "lucide-react";
 import type { Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { covColor, type CoverCell } from "@/lib/coverage";
 
-export type MapSel = { kind: "room" | "ap" | "dev" | "wall" | "door"; id: string } | null;
+export type MapSel = { kind: "room" | "ap" | "dev" | "wall" | "door" | "obj"; id: string } | null;
 // 編輯工具：選取／畫牆／放門
 export type MapTool = "select" | "wall" | "door" | "window";
 export type MapLayer = "signal" | "coverage" | "motion" | "activity";
@@ -16,7 +16,7 @@ export interface MapGhost { id: string; kind: "ap" | "plug"; x: number; y: numbe
 // 地圖上的人：猜到在哪個區域（sure=false 是把握不夠，只是最可能的那間）
 export type MapPerson = { id: string; name: string; room: string; roomName: string; sure: boolean; p: number; motion?: boolean };
 // corner／edge：拖區域的第 i 個轉角、第 i 道牆（轉角 i 到 i+1）
-type Drag = { kind: "item" | "room" | "corner" | "edge" | "wall" | "wallEnd" | "door" | "label"; id: string; i?: number };
+type Drag = { kind: "item" | "room" | "corner" | "edge" | "wall" | "wallEnd" | "door" | "label" | "obj"; id: string; i?: number };
 
 const STROKE: Record<string, string> = { good: "var(--primary)", mid: "color-mix(in srgb, var(--primary) 45%, var(--card))", weak: "var(--color-orange-500, #f97316)" };
 const WARN = "var(--color-orange-500, #f97316)";
@@ -317,6 +317,21 @@ export function MapCanvas({
     const f0 = fpRef.current;
     const start = point(e);
     if (d.kind === "wall" || d.kind === "wallEnd" || d.kind === "door") return dragWall(d, f0, start);
+    if (d.kind === "obj") {
+      // 家具：整件拖著走
+      const o = (f0.objs || []).find((x) => x.id === d.id);
+      if (!o) return;
+      onPick({ kind: "obj", id: d.id });
+      const mv = (ev: PointerEvent) => {
+        const pt = point(ev), f = fpRef.current;
+        const x = Math.max(0, Math.min(f.w, Math.round(o.x + pt.x - start.x))), y = Math.max(0, Math.min(f.h, Math.round(o.y + pt.y - start.y)));
+        onChange({ ...f, objs: (f.objs || []).map((q) => (q.id === d.id ? { ...q, x, y } : q)) });
+      };
+      const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); onDragEnd?.(); };
+      window.addEventListener("pointermove", mv);
+      window.addEventListener("pointerup", up);
+      return;
+    }
     const origItem = d.kind === "item" ? { ...(f0.items[d.id] || outlets.find((o) => o.key === d.id) || { x: 0, y: 0 }) } : null;
     const origRoom = d.kind === "item" ? null : f0.rooms!.find((r) => r.id === d.id)!;
     const P = origRoom ? roomPts(origRoom) : [];
@@ -607,6 +622,23 @@ export function MapCanvas({
             {h != null && h >= ROOM_ACTIVE && (
               <text x={lb.x} y={lb.y + 34 * k} className="pointer-events-none font-semibold" fill={WARN} style={{ fontSize: 12 * k }}>{h >= ROOM_STRONG ? "有人走動" : "有動靜"}</text>
             )}
+          </g>
+        );
+      })}
+      {(fp.objs || []).map((o) => {
+        // 家具：照實際大小畫成一塊，正面那一邊畫粗（看得出朝哪）
+        const u = fp.w / (fp.meters || 12), w = o.w * u, d = o.d * u;
+        const isSel = edit && sel?.kind === "obj" && sel.id === o.id;
+        const label = o.name || OBJ_KINDS[o.kind]?.name || "";
+        return (
+          <g key={o.id} transform={`translate(${o.x} ${o.y})`} className={edit ? "cursor-move" : "pointer-events-none"}
+            onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })}>
+            <g transform={`rotate(${o.rot})`}>
+              <rect x={-w / 2} y={-d / 2} width={w} height={d} rx={Math.min(4, w / 6, d / 6)}
+                className={cn("fill-muted", isSel ? "stroke-primary" : "stroke-muted-foreground/60")} strokeWidth={isSel ? 2.5 : 1.2} />
+              <line x1={-w / 2 + 2} y1={d / 2 - 1.5} x2={w / 2 - 2} y2={d / 2 - 1.5} className={isSel ? "stroke-primary" : "stroke-muted-foreground/60"} strokeWidth={3} strokeLinecap="round" />
+            </g>
+            {Math.min(w, d) > 14 * k && <text textAnchor="middle" y={4 * k} className="pointer-events-none select-none fill-muted-foreground" style={{ fontSize: 11 * k }}>{label}</text>}
           </g>
         );
       })}

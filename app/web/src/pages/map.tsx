@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AppWindow, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, ImagePlus, LayoutGrid, Minus, MousePointer2, Pencil, Plus, Square, Trash2, Wifi, WifiOff, X } from "lucide-react";
+import { AlertCircle, AppWindow, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Square, Trash2, Wifi, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -20,7 +20,7 @@ import { api } from "@/lib/api";
 import { fmt } from "@/lib/format";
 import { useHub, useMedia } from "@/lib/hub";
 import {
-  AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, type Floorplan, type FpAp, type MapSense, type MapReplay, type FpRoom,
+  AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, OBJ_KINDS, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
 } from "@/lib/map-model";
 import type { Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -247,6 +247,12 @@ export function MapPage() {
       if ((e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
       const f = fpRef.current;
       if (e.key === "Escape") setTool("select");
+      if ((e.key === "Delete" || e.key === "Backspace") && f && sel?.kind === "obj") {
+        e.preventDefault();
+        update({ ...f, objs: (f.objs || []).filter((x) => x.id !== sel.id) });
+        setSel(null);
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && f && sel && (sel.kind === "wall" || sel.kind === "door")) {
         e.preventDefault();
         update(sel.kind === "wall"
@@ -349,7 +355,7 @@ export function MapPage() {
   if (edit && !sel)
     picked = (
       <>
-        <Note>{tool === "wall" ? "畫牆：在地圖上按住，拖到牆的另一端放開。會自動對齊別的牆和區域的轉角；按住 Shift 可以畫斜的。畫完按「選取」或 Esc。" : tool === "door" ? "放門：點一道牆，就在那裡開一扇門（預設 90 公分）。之後可以選它改寬度、換開門方向。" : tool === "window" ? "放窗：點一道牆，就在那裡開一扇窗（預設一般窗 120 公分）。之後可以選它改成落地窗、改寬度。" : "點區域、裝置、牆、門或 Wi-Fi 基地台可以選取、拖曳移動。選了區域可以拖轉角、拖牆改形狀。上面的「畫牆」「放門」「放窗」可以加上實牆和門窗。"}</Note>
+        <Note>{tool === "wall" ? "畫牆：在地圖上按住，拖到牆的另一端放開。會自動對齊別的牆和區域的轉角；按住 Shift 可以畫斜的。畫完按「選取」或 Esc。" : tool === "door" ? "放門：點一道牆，就在那裡開一扇門（預設 90 公分）。之後可以選它改寬度、換開門方向。" : tool === "window" ? "放窗：點一道牆，就在那裡開一扇窗（預設一般窗 120 公分）。之後可以選它改成落地窗、改寬度。" : "點區域、裝置、家具、牆、門或 Wi-Fi 基地台可以選取、拖曳移動。按「家具」加一件，再選它是沙發、床還是別的。選了區域可以拖轉角、拖牆改形狀。上面的「畫牆」「放門」「放窗」可以加上實牆和門窗。"}</Note>
         <Q sub="用來算距離">地圖的實際寬度</Q>
         <div className="flex items-center gap-2">
           <CommitInput
@@ -437,6 +443,49 @@ export function MapPage() {
             <Button variant="outline" className="h-10 text-destructive hover:text-destructive" onClick={() => { update({ ...fp, doors: (fp.doors || []).filter((x) => x.id !== d.id) }); setSel(null); }}><Trash2 />刪掉</Button>
           </div>
           <Note>沿著牆拖曳可以移動門的位置。「換開門方向」每按一次換一種（往裡、往外、鉸鏈在左、在右）。</Note>
+        </>
+      );
+  } else if (sel?.kind === "obj" && edit) {
+    const o = (fp.objs || []).find((x) => x.id === sel.id);
+    const setObj = (patch: Partial<FpObj>) => update({ ...fp, objs: (fp.objs || []).map((x) => (x.id === sel.id ? { ...x, ...patch } : x)) });
+    const cm = (v: string, lo: number, hi: number, old: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.max(lo, Math.min(hi, n / 100)) : old; };
+    if (o)
+      picked = (
+        <>
+          <Q>這是什麼</Q>
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="種類">
+            {Object.entries(OBJ_KINDS).map(([k, v]) => (
+              <Button key={k} size="sm" variant={o.kind === k ? "default" : "outline"} className="h-10" role="radio" aria-checked={o.kind === k}
+                onClick={() => setObj({ kind: k, w: v.w, d: v.d, h: v.h })}>{v.name}</Button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">換種類會把大小改成那一種常見的尺寸。</p>
+          <Q>名稱</Q>
+          <CommitInput maxLength={20} aria-label="名稱" className="h-10" placeholder={OBJ_KINDS[o.kind]?.name || "物件"} value={o.name} onCommit={(v) => setObj({ name: v.trim().slice(0, 20) })} />
+          <Q>大小（公分）</Q>
+          <div className="grid grid-cols-3 gap-2">
+            {([["w", "寬", 10, 1000], ["d", "深", 10, 1000], ["h", "高", 5, 400]] as const).map(([key, text, lo, hi]) => (
+              <label key={key} className="flex flex-col gap-1 text-xs text-muted-foreground">{text}
+                <CommitInput inputMode="numeric" className="h-10 text-foreground" value={String(Math.round(o[key] * 100))} onCommit={(v) => setObj({ [key]: cm(v, lo / 100, hi / 100, o[key]) })} />
+              </label>
+            ))}
+          </div>
+          <Q>方向</Q>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="h-10" onClick={() => setObj({ rot: (o.rot + 90) % 360 })}><RotateCw />轉 90 度</Button>
+            <Button variant="outline" className="h-10" onClick={() => setObj({ rot: (o.rot + 15) % 360 })}>再轉 15 度</Button>
+            {o.rot % 90 !== 0 && <Button variant="outline" className="h-10" onClick={() => setObj({ rot: Math.round(o.rot / 90) * 90 % 360 })}>擺正</Button>}
+          </div>
+          <p className="text-xs text-muted-foreground">畫粗的那一邊是正面（沙發坐的那一面、櫃子開門的那一面）。</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="h-10" onClick={() => {
+              const id = `o${Date.now().toString(36)}`;
+              update({ ...fp, objs: [...(fp.objs || []), { ...o, id, x: Math.min(fp.w, o.x + 30), y: Math.min(fp.h, o.y + 30) }] });
+              setSel({ kind: "obj", id });
+            }}><Copy />再放一個一樣的</Button>
+            <Button variant="outline" className="h-10 text-destructive hover:text-destructive" onClick={() => { update({ ...fp, objs: (fp.objs || []).filter((x) => x.id !== o.id) }); setSel(null); }}><Trash2 />拿掉</Button>
+          </div>
+          <Note>在地圖上直接拖可以移動。按 Delete 也能拿掉。</Note>
         </>
       );
   } else if (sel?.kind === "ap") {
@@ -566,6 +615,12 @@ export function MapPage() {
                 update({ ...fp, aps: [...fp.aps, { id, name: `Wi-Fi 基地台 ${fp.aps.length + 1}` }], items: { ...fp.items, [`ap:${id}`]: { x: fp.w / 2, y: fp.h / 2 } } });
                 setSel({ kind: "ap", id });
               }}><Wifi />Wi-Fi 基地台</Button>
+              <Button variant="outline" size="sm" onClick={() => {
+                const id = `o${Date.now().toString(36)}`, k = OBJ_KINDS.sofa;
+                update({ ...fp, objs: [...(fp.objs || []), { id, kind: "sofa", name: "", x: Math.round(fp.w / 2), y: Math.round(fp.h / 2), w: k.w, d: k.d, h: k.h, rot: 0 }] });
+                setSel({ kind: "obj", id });
+                setTool("select");
+              }}><Armchair />家具</Button>
               <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}><ImagePlus />{fp.image ? "換" : "上傳"}平面圖</Button>
               {fp.image && (
                 <Confirm
