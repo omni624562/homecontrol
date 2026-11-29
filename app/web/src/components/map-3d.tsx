@@ -72,6 +72,8 @@ function furniture(o: FpObj, mat: THREE.Material): THREE.Group {
     box(w, 0.05, d, 0, h * 0.5, 0);
     box(w, h * 0.5, 0.05, 0, h * 0.75, -d / 2 + 0.025);
     legs(h * 0.5, 0.04);
+  } else if (o.kind === "tv" && o.z) {
+    box(w, h, d, 0, h / 2, 0); // 釘在牆上：只有螢幕那一片
   } else if (o.kind === "tv") {
     box(w, h * 0.38, d, 0, h * 0.19, 0);
     box(w * 0.85, h * 0.55, 0.06, 0, h * 0.38 + h * 0.3, 0);
@@ -227,12 +229,12 @@ export default function Map3D({ fp, devs, people, isOn }: { fp: Floorplan; devs:
     const furnMat = lam(col.furn);
     for (const o of fp.objs || []) {
       const g = furniture(o, furnMat);
-      g.position.set(X(o.x), 0, Z(o.y));
+      g.position.set(X(o.x), o.z || 0, Z(o.y));
       g.rotation.y = (-o.rot * Math.PI) / 180;
       root.add(g);
       if (names && (o.name || OBJ_KINDS[o.kind])) {
         const l = label(o.name || OBJ_KINDS[o.kind].name, 0.2, "rgba(18,24,34,0.8)");
-        l.position.set(X(o.x), o.h + 0.25, Z(o.y));
+        l.position.set(X(o.x), (o.z || 0) + o.h + 0.25, Z(o.y));
         root.add(l);
       }
     }

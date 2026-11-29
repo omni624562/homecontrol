@@ -68,8 +68,10 @@ export interface FpWall { id: string; x1: number; y1: number; x2: number; y2: nu
 export interface FpDoor { id: string; wall: string; t: number; w: number; flip?: number; kind?: "win" | "fwin" }
 export interface FpAp { id: string; name: string; ssid?: string | null; node?: string | null; z?: number | null }
 export interface FpItem { x: number; y: number; z?: number | null }
-// 家具、物件：x,y 是中心（地圖單位）；w 寬、d 深、h 高（公尺）；rot 轉幾度
-export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number }
+// 家具、物件：x,y 是中心（地圖單位）；w 寬、d 深、h 高（公尺）；rot 轉幾度；z 離地多高（公尺，釘在牆上的電視、吊櫃）
+export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number; z?: number }
+// 釘在牆上的電視：只有螢幕那一片
+export const TV_WALL = { w: 1.25, d: 0.08, h: 0.72, z: 1.0 };
 // 內建的種類：名稱、預設的寬／深／高（公尺）
 export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: number }> = {
   sofa: { name: "沙發", w: 2, d: 0.9, h: 0.8 },

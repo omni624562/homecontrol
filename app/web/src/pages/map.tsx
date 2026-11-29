@@ -20,7 +20,7 @@ import { api } from "@/lib/api";
 import { fmt } from "@/lib/format";
 import { useHub, useMedia } from "@/lib/hub";
 import {
-  AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, OBJ_KINDS, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
+  AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, OBJ_KINDS, TV_WALL, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
 } from "@/lib/map-model";
 import type { Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -461,7 +461,7 @@ export function MapPage() {
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="種類">
             {Object.entries(OBJ_KINDS).map(([k, v]) => (
               <Button key={k} size="sm" variant={o.kind === k ? "default" : "outline"} className="h-10" role="radio" aria-checked={o.kind === k}
-                onClick={() => setObj({ kind: k, w: v.w, d: v.d, h: v.h })}>{v.name}</Button>
+                onClick={() => setObj({ kind: k, w: v.w, d: v.d, h: v.h, z: 0 })}>{v.name}</Button>
             ))}
           </div>
           <p className="text-xs text-muted-foreground">換種類會把大小改成那一種常見的尺寸。</p>
@@ -475,6 +475,16 @@ export function MapPage() {
               </label>
             ))}
           </div>
+          {o.kind === "tv" && (
+            <Segmented label="電視怎麼放" value={o.z ? "wall" : "stand"}
+              onChange={(v) => setObj(v === "wall" ? { ...TV_WALL } : { w: OBJ_KINDS.tv.w, d: OBJ_KINDS.tv.d, h: OBJ_KINDS.tv.h, z: 0 })}
+              options={[["stand", "放在電視櫃上"], ["wall", "釘在牆上"]]} />
+          )}
+          <label className="flex max-w-40 flex-col gap-1 text-xs text-muted-foreground">離地（公分）
+            <CommitInput inputMode="numeric" className="h-10 text-foreground" value={String(Math.round((o.z || 0) * 100))}
+              onCommit={(v) => { const n = Number(v); setObj({ z: Number.isFinite(n) ? Math.max(0, Math.min(300, n)) / 100 : o.z || 0 }); }} />
+          </label>
+          <p className="text-xs text-muted-foreground">放在地上的是 0。釘在牆上的電視、吊櫃填底部離地多高，立體地圖會照這個高度畫。</p>
           <Q>方向</Q>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="h-10" onClick={() => setObj({ rot: (o.rot + 90) % 360 })}><RotateCw />轉 90 度</Button>
