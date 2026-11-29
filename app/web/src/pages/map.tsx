@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, AppWindow, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Square, Trash2, Wifi, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -24,6 +24,8 @@ import {
 } from "@/lib/map-model";
 import type { Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+const Map3D = lazy(() => import("@/components/map-3d"));
 
 const qText = { good: "適合偵測走動", ok: "勉強可以偵測走動", poor: "不太適合偵測走動" };
 
@@ -106,6 +108,9 @@ export function MapPage() {
   const [sense, setSense] = useState<MapSense | null>(null);
   const [edit, setEdit] = useState(false);
   const [layer, setLayer] = useState<MapLayer>("signal");
+  // 平面／立體：記在這台裝置上
+  const [view3d, setView3d] = useState(() => { try { return localStorage.getItem("map.3d") === "1"; } catch { return false; } });
+  const pickView = (v: string) => { setView3d(v === "3d"); try { localStorage.setItem("map.3d", v === "3d" ? "1" : "0"); } catch { /* 記不住沒關係 */ } };
   const [actRange, setActRange] = useState<ActRange>("today");
   const [act, setAct] = useState<ActData | null>(null);
   useEffect(() => {
@@ -645,8 +650,9 @@ export function MapPage() {
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <div className="max-w-full overflow-x-auto"><Segmented label="圖層" value={layer} onChange={setLayer} options={[["signal", "訊號強度"], ["coverage", "預估覆蓋"], ["motion", "動靜"], ["activity", "活動"]]} /></div>
-              <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-hidden>
+              <Segmented label="平面或立體" value={view3d ? "3d" : "2d"} onChange={pickView} options={[["2d", "平面"], ["3d", "立體"]]} />
+              <div className={cn("max-w-full overflow-x-auto", view3d && "hidden")}><Segmented label="圖層" value={layer} onChange={setLayer} options={[["signal", "訊號強度"], ["coverage", "預估覆蓋"], ["motion", "動靜"], ["activity", "活動"]]} /></div>
+              <div className={cn("ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground", view3d && "hidden")} aria-hidden>
                 {layer === "activity" ? (
                   <span className="inline-flex items-center gap-1">少{[0.15, 0.35, 0.6, 0.9].map((a) => <i key={a} className="size-3 rounded-sm bg-primary" style={{ opacity: a }} />)}常有人</span>
                 ) : layer === "coverage" ? (
@@ -677,6 +683,11 @@ export function MapPage() {
             <span className={cn(tip && "font-medium text-foreground")}>{tip || dflt}</span>
           </div>
           {/* 地圖一律縮到放得下（不用左右滑）；要看細節就放大 */}
+          {view3d && !edit ? (
+            <Suspense fallback={<p className="py-16 text-center text-sm text-muted-foreground">載入立體地圖…</p>}>
+              <Map3D fp={fp} devs={devs} people={past != null ? [] : people} isOn={isOn} />
+            </Suspense>
+          ) : (
           <div>
             <MapCanvas
               fp={fp} devs={devs} links={links} layer={layer} edit={edit} sel={sel} motion={motion} roomHeat={roomHeat} activity={actMap} cover={cover ? { cells: cover, step: covStep } : null} ghosts={ghosts} people={past != null ? [] : people} tool={tool}
@@ -689,6 +700,7 @@ export function MapPage() {
               }}
             />
           </div>
+          )}
           {wantReplay && replay && replay.n > 0 && (
             <ReplayBar replay={replay} frame={frame} playing={playing}
               onFrame={(f) => { setPlaying(false); setFrame(f); }}
