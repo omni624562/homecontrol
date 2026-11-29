@@ -324,6 +324,24 @@ function segHit(x1: number, y1: number, x2: number, y2: number, x3: number, y3: 
   return s > 0 && s < 1 && u >= 0 && u <= 1 ? { s, u } : null;
 }
 
+// 這道牆上的開口：自己的門窗，加上「疊在一起的另一道牆」的門窗（兩道牆畫在同一條線上、門只掛在其中一道：
+// 平面圖上門口是整個挖空的，立體圖和算訊號也要當成開的）。回傳的 t 是在這道牆上的位置
+export function wallDoors(fp: Floorplan, w: FpWall): FpDoor[] {
+  const vx = w.x2 - w.x1, vy = w.y2 - w.y1, L2 = vx * vx + vy * vy || 1, L = Math.sqrt(L2), out: FpDoor[] = [];
+  for (const d of fp.doors || []) {
+    if (d.wall === w.id) { out.push(d); continue; }
+    const o = (fp.walls || []).find((x) => x.id === d.wall);
+    if (!o) continue;
+    const ox = o.x2 - o.x1, oy = o.y2 - o.y1, oL = Math.hypot(ox, oy) || 1;
+    if (Math.abs(vx * oy - vy * ox) / (L * oL) > 0.05) continue; // 不平行
+    const half = Math.min(d.w, oL) / 2, c = Math.max(half, Math.min(oL - half, d.t * oL));
+    const cx = o.x1 + (ox / oL) * c, cy = o.y1 + (oy / oL) * c, t = ((cx - w.x1) * vx + (cy - w.y1) * vy) / L2;
+    if (t <= 0 || t >= 1 || Math.hypot(w.x1 + vx * t - cx, w.y1 + vy * t - cy) > 6) continue;
+    out.push({ ...d, wall: w.id, t });
+  }
+  return out;
+}
+
 // 兩點之間隔了幾道實牆；剛好從門口或窗戶穿過去的不算，矮牆（女兒牆）也不算
 // weighted：照牆厚算份量（估訊號用）——厚一倍的牆算兩道
 export function wallsCrossed(fp: Floorplan, x1: number, y1: number, x2: number, y2: number, weighted = false): number {
@@ -335,8 +353,7 @@ export function wallsCrossed(fp: Floorplan, x1: number, y1: number, x2: number, 
     if (!hit) continue;
     const L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
     const at = hit.u * L;
-    const open = (fp.doors || []).some((dr) => {
-      if (dr.wall !== w.id) return false;
+    const open = wallDoors(fp, w).some((dr) => {
       const half = Math.min(dr.w, L) / 2;
       const c = Math.max(half, Math.min(L - half, dr.t * L));
       return at >= c - half && at <= c + half;
