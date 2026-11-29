@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AP_Z, DEV_Z, FWIN_H, OBJ_KINDS, WIN_H, WIN_Z, inRoom, roomPts, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
+import { AP_Z, CEIL, DEV_Z, DOOR_H, FWIN_H, OBJ_KINDS, WIN_H, WIN_Z, inRoom, roomPts, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
 import { covColor, type CoverCell } from "@/lib/coverage";
 import type { MapPerson } from "@/components/map-canvas";
 import type { Plug } from "@/lib/types";
 import { Segmented } from "@/components/schedule-bits";
 
-const LOW = 1.0, FULL = 2.5, DOOR_TOP = 2.1;
+const LOW = 1.0;
 
 // 主題色（Tailwind 的 oklch three.js 看不懂）：畫到畫布上再讀回 RGB
 function cssColor(name: string, alpha = 1): THREE.Color {
@@ -99,7 +99,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     const it = fp.items[`o:${p.id}`] || fp.items[d.key];
     return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
   }).filter((x) => x != null)), [devs, fp.items, isOn]);
-  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, plugs, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
+  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
     overlay, overlay === "signal" ? links.map((l) => [l.dev.key, l.ap.id, l.q, l.guess]) : 0, overlay === "coverage" && cover ? [cover.step, cover.cells.length, cover.cells.reduce((a, c) => a + c.v, 0)] : 0]);
 
   // 開一次：畫布、鏡頭、可以轉的控制
@@ -239,7 +239,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     }
 
     // 牆：門的地方留開口（全高時門上面有一段），窗的地方只有窗台（全高時上面也有一段）
-    const H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? 0.5 : 1 });
+    const FULL = fp.ceil || CEIL, H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? 0.5 : 1 });
     const glass = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.65, 0.95), transparent: true, opacity: 0.35, depthWrite: false });
     for (const w of fp.walls || []) {
       const dx = w.x2 - w.x1, dy = w.y2 - w.y1, L = Math.hypot(dx, dy);
@@ -251,7 +251,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         m.rotation.y = -Math.atan2(dy, dx);
         root.add(m);
       };
-      const gaps = (fp.doors || []).filter((d) => d.wall === w.id).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: !!d.kind,
+      const gaps = (fp.doors || []).filter((d) => d.wall === w.id).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: !!d.kind, doorTop: Math.min(FULL, d.h ?? DOOR_H),
         z: d.kind === "win" ? d.z ?? WIN_Z : 0, top: (d.kind === "win" ? d.z ?? WIN_Z : 0) + (d.h ?? (d.kind === "win" ? WIN_H : FWIN_H)) })).sort((p, q) => p.a - q.a);
       let at = 0;
       for (const g of gaps) {
@@ -262,7 +262,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
           piece(g.a, g.b, 0, Math.min(H, g.z * k));
           piece(g.a, g.b, Math.min(H, g.z * k), Math.min(H, g.top * k), glass, 0.03);
           piece(g.a, g.b, Math.min(H, g.top * k), H);
-        } else if (full) piece(g.a, g.b, DOOR_TOP, H);
+        } else if (full) piece(g.a, g.b, g.doorTop, H);
         at = Math.max(at, g.b);
       }
       piece(at, L, 0, H);

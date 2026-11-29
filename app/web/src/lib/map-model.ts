@@ -67,7 +67,7 @@ export interface FpWall { id: string; x1: number; y1: number; x2: number; y2: nu
 // kind：win 一般窗、fwin 落地窗，沒有就是門
 // 窗：z 窗台離地多高、h 窗本身多高（公尺）；沒填用 WIN_Z、WIN_H（落地窗離地 0、高 FWIN_H）
 export interface FpDoor { id: string; wall: string; t: number; w: number; flip?: number; kind?: "win" | "fwin"; z?: number | null; h?: number | null }
-export const WIN_Z = 0.9, WIN_H = 1.2, FWIN_H = 2.1;
+export const WIN_Z = 0.9, WIN_H = 1.2, FWIN_H = 2.1, DOOR_H = 2.1, CEIL = 2.5; // 門高、天花板高度的預設
 export interface FpAp { id: string; name: string; ssid?: string | null; node?: string | null; z?: number | null }
 export interface FpItem { x: number; y: number; z?: number | null }
 // 家具、物件：x,y 是中心（地圖單位）；w 寬、d 深、h 高（公尺）；rot 轉幾度；z 離地多高（公尺，釘在牆上的電視、吊櫃）
@@ -90,6 +90,7 @@ export interface Floorplan {
   w: number;
   h: number;
   meters?: number;
+  ceil?: number; // 天花板多高（公尺）
   rooms: FpRoom[] | null;
   walls?: FpWall[];
   doors?: FpDoor[];
@@ -272,6 +273,7 @@ export function fpPayload(fp: Floorplan) {
     w: fp.w,
     h: fp.h,
     meters: fp.meters || 12,
+    ceil: fp.ceil ?? null,
     rooms: (fp.rooms || []).map((r) => ({ ...r, x: R(r.x), y: R(r.y), w: R(r.w), h: R(r.h), pts: r.pts ? r.pts.map(([x, y]) => [R(x), R(y)]) : null, label: r.label ? [R(r.label[0]), R(r.label[1])] : null })),
     items: Object.fromEntries(Object.entries(fp.items).map(([k, v]) => [k, { x: R(v.x), y: R(v.y), z: v.z ?? null }])),
     walls: (fp.walls || []).map((x) => ({ ...x, x1: R(x.x1), y1: R(x.y1), x2: R(x.x2), y2: R(x.y2) })),

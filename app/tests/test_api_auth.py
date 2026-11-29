@@ -265,4 +265,6 @@ def test_floorplan_window_heights(app_module, client):
     a, b, c = r.json()["doors"]
     assert (a["z"], a["h"]) == (1.8, 0.4)  # 氣窗
     assert "z" not in b and "h" not in b  # 沒填：用預設
-    assert "z" not in c and "h" not in c  # 門沒有這兩個
+    assert "z" not in c and c["h"] == 1.0  # 門只有高度，沒有離地
+    assert client.put("/api/floorplan", json={"ceil": 2.8}).json()["ceil"] == 2.8
+    assert client.put("/api/floorplan", json={"meters": 12}).json()["ceil"] == 2.8  # 沒帶就不動
