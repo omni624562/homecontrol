@@ -68,6 +68,20 @@ export interface FpWall { id: string; x1: number; y1: number; x2: number; y2: nu
 export interface FpDoor { id: string; wall: string; t: number; w: number; flip?: number; kind?: "win" | "fwin" }
 export interface FpAp { id: string; name: string; ssid?: string | null; node?: string | null; z?: number | null }
 export interface FpItem { x: number; y: number; z?: number | null }
+// 家具、物件：x,y 是中心（地圖單位）；w 寬、d 深、h 高（公尺）；rot 轉幾度
+export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number }
+// 內建的種類：名稱、預設的寬／深／高（公尺）
+export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: number }> = {
+  sofa: { name: "沙發", w: 2, d: 0.9, h: 0.8 },
+  bed: { name: "床", w: 1.5, d: 1.9, h: 0.5 },
+  table: { name: "餐桌", w: 1.4, d: 0.8, h: 0.75 },
+  desk: { name: "書桌", w: 1.2, d: 0.6, h: 0.75 },
+  chair: { name: "椅子", w: 0.45, d: 0.45, h: 0.9 },
+  tv: { name: "電視", w: 1.4, d: 0.4, h: 1.2 },
+  cabinet: { name: "櫃子", w: 0.9, d: 0.45, h: 1.8 },
+  fridge: { name: "冰箱", w: 0.7, d: 0.7, h: 1.8 },
+  box: { name: "其他", w: 0.6, d: 0.6, h: 0.6 },
+};
 export interface Floorplan {
   w: number;
   h: number;
@@ -75,6 +89,7 @@ export interface Floorplan {
   rooms: FpRoom[] | null;
   walls?: FpWall[];
   doors?: FpDoor[];
+  objs?: FpObj[];
   items: Record<string, FpItem>;
   aps: FpAp[];
   auto_nodes?: string[];
@@ -258,6 +273,7 @@ export function fpPayload(fp: Floorplan) {
     walls: (fp.walls || []).map((x) => ({ ...x, x1: R(x.x1), y1: R(x.y1), x2: R(x.x2), y2: R(x.y2) })),
     doors: (fp.doors || []).map((x) => ({ ...x, kind: x.kind || undefined, t: Math.round(x.t * 1000) / 1000, w: R(x.w), flip: x.flip || 0 })),
     aps: fp.aps,
+    objs: (fp.objs || []).map((o) => ({ ...o, x: R(o.x), y: R(o.y) })),
     auto_nodes: fp.auto_nodes || [],
   };
 }
