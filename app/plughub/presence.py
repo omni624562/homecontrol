@@ -29,6 +29,7 @@ ARRIVE_KEEP_OFF = 2 * 3600  # 秒：家裡有人時，這麼久內被人手動�
 ARRIVE_SOURCES = ("app", "matter", "button")
 DOOR_BEFORE = 600  # 秒：手機最後連線前這麼久內（到現在）大門口看到人出去，這個人才算出門（手機常比人早睡著）
 DOOR_WAIT = 1800  # 秒：大門口沒看到人出去，手機斷線這麼久、家裡也沒動靜，還是算出門（門口漏看）
+TOGETHER = 180  # 秒：兩支手機斷線的時間差在這以內、其中一個大門口有看到出去 → 當作一起出門（兩個人貼著走只會算到一個）
 PIN_MAX = 12 * 3600  # 秒：手動改成「其實在家」最多維持這麼久
 DOOR_LIVE = 60  # 秒：門口的攝影機這麼久內有在追蹤（Jetson 串流），進出人數才算數
 ROOM_MOVED = 0.05  # 追蹤中的人，腳離第一次看到的位置這麼遠（畫面寬高的比例）才算真的有人在動
@@ -208,6 +209,15 @@ class PresenceMixin:
             st.pop("stay", None)
             st.update(door_t=round(t), door_cam=cam)
             return f"，大門口 {datetime.fromtimestamp(t).strftime('%H:%M')} 看到人出去"
+        # 一起出門：兩個人貼著走，大門口只算到一個人（已經配給另一個家人）。
+        # 另一個家人剛剛才出門、大門口有看到，而且兩支手機幾乎同時斷線 → 是一起走的，同一筆也算他的
+        for q in self.store.data["people"]:
+            o = self._presence.get(q["id"]) or {}
+            if q["id"] != p["id"] and o.get("home") is False and o.get("door_t") and o["door_t"] >= last - DOOR_BEFORE \
+                    and abs((o.get("since") or 0) - last) <= TOGETHER:
+                st.pop("stay", None)
+                st.update(door_t=o["door_t"], door_cam=o.get("door_cam"))
+                return f"，大門口 {datetime.fromtimestamp(o['door_t']).strftime('%H:%M')} 看到人出去（跟{q['name']}一起，手機幾乎同時斷線）"
         if now - last >= DOOR_WAIT and now - self._room_seen[0] >= ROOM_SEEN_HOLD:
             st.pop("stay", None)
             return f"；大門口沒看到人出去，但 {DOOR_WAIT // 60} 分鐘了家裡也沒動靜"
