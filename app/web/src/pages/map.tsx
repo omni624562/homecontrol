@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AppWindow, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Square, Trash2, Wifi, WifiOff, X } from "lucide-react";
+import { AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Square, Trash2, Wifi, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -246,6 +246,28 @@ export function MapPage() {
 
   useEffect(() => () => clearTimeout(saveT.current), []);
 
+  // 微調：拖曳會吸到別的轉角和 5 格的倍數，移不了很小的距離；按鈕和方向鍵一次移 1 格（不吸附）
+  const nudge = useCallback((dx: number, dy: number) => {
+    const f = fpRef.current;
+    if (!f || !sel) return;
+    const cx = (v: number) => Math.max(0, Math.min(f.w, v)), cy = (v: number) => Math.max(0, Math.min(f.h, v));
+    if (sel.kind === "wall") update({ ...f, walls: (f.walls || []).map((x) => (x.id === sel.id ? { ...x, x1: cx(x.x1 + dx), y1: cy(x.y1 + dy), x2: cx(x.x2 + dx), y2: cy(x.y2 + dy) } : x)) });
+    else if (sel.kind === "obj") update({ ...f, objs: (f.objs || []).map((x) => (x.id === sel.id ? { ...x, x: cx(x.x + dx), y: cy(x.y + dy) } : x)) });
+  }, [sel, update]);
+  const nudgePad = (unitCm: number) => (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs text-muted-foreground">微調位置（一次約 {fmt(unitCm, 1)} 公分；電腦可以按方向鍵，按住 Shift 一次 5 格）</span>
+      <div className="grid w-[8.5rem] grid-cols-3 gap-1">
+        <span />
+        <Button variant="outline" size="icon" className="size-10" aria-label="往上移一格" onClick={() => nudge(0, -1)}><ArrowUp /></Button>
+        <span />
+        <Button variant="outline" size="icon" className="size-10" aria-label="往左移一格" onClick={() => nudge(-1, 0)}><ArrowLeft /></Button>
+        <Button variant="outline" size="icon" className="size-10" aria-label="往下移一格" onClick={() => nudge(0, 1)}><ArrowDown /></Button>
+        <Button variant="outline" size="icon" className="size-10" aria-label="往右移一格" onClick={() => nudge(1, 0)}><ArrowRight /></Button>
+      </div>
+    </div>
+  );
+
   // 編輯時按 Delete 刪掉選取的牆或門；Esc 回到選取工具
   useEffect(() => {
     if (!edit) return;
@@ -253,6 +275,13 @@ export function MapPage() {
       if ((e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
       const f = fpRef.current;
       if (e.key === "Escape") setTool("select");
+      const arrow = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+      if (arrow && sel && (sel.kind === "wall" || sel.kind === "obj")) {
+        e.preventDefault();
+        const n = e.shiftKey ? 5 : 1;
+        nudge(arrow[0] * n, arrow[1] * n);
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && f && sel?.kind === "obj") {
         e.preventDefault();
         update({ ...f, objs: (f.objs || []).filter((x) => x.id !== sel.id) });
@@ -269,7 +298,7 @@ export function MapPage() {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [edit, sel, update]);
+  }, [edit, sel, update, nudge]);
 
   const pick = (s: MapSel) => {
     setSel(s);
@@ -418,6 +447,7 @@ export function MapPage() {
       picked = (
         <>
           <Q sub={`長 ${fmt(Math.hypot(w.x2 - w.x1, w.y2 - w.y1) * mpu, 1)} 公尺`}>牆</Q>
+          {nudgePad(mpu * 100)}
           <Q sub="立體地圖用">牆高</Q>
           <Segmented label="牆高" value={w.h == null ? "full" : "part"}
             onChange={(v) => update({ ...fp, walls: (fp.walls || []).map((x) => (x.id === w.id ? { ...x, h: v === "full" ? null : 1.1 } : x)) })}
@@ -523,6 +553,7 @@ export function MapPage() {
     if (o)
       picked = (
         <>
+          {nudgePad(((fp.meters || 12) / fp.w) * 100)}
           <Q>這是什麼</Q>
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="種類">
             {Object.entries(OBJ_KINDS).map(([k, v]) => (
