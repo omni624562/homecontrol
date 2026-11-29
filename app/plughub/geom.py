@@ -41,11 +41,16 @@ def _hit(x1, y1, x2, y2, x3, y3, x4, y4) -> tuple[float, float] | None:  # noqa:
     return (s, u) if 0 < s < 1 and 0 <= u <= 1 else None
 
 
+LOW_WALL = 1.0  # 公尺；比這個矮的牆不擋訊號（跟 web/src/lib/map-model.ts 一樣）
+
+
 def walls_crossed(fp: dict[str, Any], x1: float, y1: float, x2: float, y2: float) -> int:
     """兩點之間隔了幾道實牆；剛好從門口穿過去的不算。"""
     n = 0
     doors = fp.get("doors") or []
     for w in fp.get("walls") or []:
+        if w.get("h") is not None and w["h"] < LOW_WALL:
+            continue  # 半牆、女兒牆：訊號從上面過去，不算
         hit = _hit(x1, y1, x2, y2, w["x1"], w["y1"], w["x2"], w["y2"])
         if not hit:
             continue

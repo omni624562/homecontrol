@@ -17,7 +17,7 @@ export function fitModel(fp: Floorplan, links: MapLink[]): SigModel | null {
   if (!aps.length) return null;
   const pts = links
     .filter((l) => l.dev.online && l.dev.rssi != null && l.dev.rssi < 0)
-    .map((l) => ({ ap: l.ap.id, d: l.L, walls: wallsCrossed(fp, l.x1, l.y1, l.x2, l.y2), rssi: l.dev.rssi!, x: l.x1, y: l.y1 }));
+    .map((l) => ({ ap: l.ap.id, d: l.L, walls: wallsCrossed(fp, l.x1, l.y1, l.x2, l.y2, true), rssi: l.dev.rssi!, x: l.x1, y: l.y1 }));
   if (pts.length < 3) return { p0: Object.fromEntries(aps.map((a) => [a.id, DEF.p0])), n: DEF.n, wall: DEF.wall, rmse: null, samples: pts.length, fitted: false, res: [] };
   let best: SigModel | null = null;
   let bestErr = Infinity;
@@ -65,7 +65,7 @@ function correction(fp: Floorplan, m: SigModel, x: number, y: number): number {
   for (const p of m.res) {
     const d = Math.hypot(p.x - x, p.y - y) * mpp;
     if (d > 4) continue;
-    const w = Math.exp(-((d / 1.5) ** 2)) * 0.35 ** wallsCrossed(fp, x, y, p.x, p.y);
+    const w = Math.exp(-((d / 1.5) ** 2)) * 0.35 ** wallsCrossed(fp, x, y, p.x, p.y, true);
     num += w * p.r;
     den += w;
   }
@@ -77,7 +77,7 @@ function correction(fp: Floorplan, m: SigModel, x: number, y: number): number {
 export function predictAt(fp: Floorplan, m: SigModel, apId: string, x: number, y: number, at?: { x: number; y: number }): number {
   const p = at || apPos(fp, apId);
   const d = Math.hypot(p.x - x, p.y - y) * mOf(fp);
-  return m.p0[apId] - pathLoss(m.n, d) - m.wall * wallsCrossed(fp, x, y, p.x, p.y);
+  return m.p0[apId] - pathLoss(m.n, d) - m.wall * wallsCrossed(fp, x, y, p.x, p.y, true);
 }
 
 // 區域裡的格子點（step 地圖單位一格）

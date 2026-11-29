@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fmt } from "@/lib/format";
-import { doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, OBJ_KINDS, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
+import { doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, OBJ_KINDS, WALL_T, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
 import { deviceIcon } from "@/components/icons";
 import { Plug as PlugIcon } from "lucide-react";
 import type { Plug } from "@/lib/types";
@@ -680,7 +680,7 @@ export function MapCanvas({
               {all.map((w) => {
                 const isSel = edit && sel?.kind === "wall" && sel.id === w.id;
                 return (
-                  <line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} strokeLinecap="square" strokeWidth={thick}
+                  <line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} strokeLinecap="square" strokeWidth={thick * Math.max(0.5, Math.min(4, (w.th ?? WALL_T) / WALL_T))}
                     className={cn(isSel ? "stroke-primary" : "stroke-foreground", w === draft && "opacity-60")} />
                 );
               })}
