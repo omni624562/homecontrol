@@ -22,13 +22,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
-from kasa import Device, Discover, Module
+from kasa import AuthenticationError, Device, Discover, Module
 
 from . import anomaly, arpprobe, camera, doorcount, faces, habits, reid, stillness, vision, zones as zonelib, locate, native, netlog, netprobe, roommotion, routine, sun, tariff
 from .sensing import INTERVAL as SENSE_INTERVAL, SAVE_EVERY as SENSE_SAVE_EVERY, Sensing
 from .notify import Notifier
 from .presence import (ARRIVE_LOOK, ARRIVE_SOURCES, DOOR_BEFORE, DOOR_FAR, DOOR_LIVE, DOOR_NEAR, DOOR_WAIT, PRESENCE_LOG_DAYS,  # noqa: F401
                        PRESENCE_LOG_MAX, ROOM_MOVED, ROOM_SEEN_HOLD, SOURCE, PresenceMixin, _in_window, arrive_rule)
+from .kasaauth import KasaAuth
 from .owed import OwedMixin
 from .usage import Usage
 from .recorder import Recorder
@@ -162,6 +163,7 @@ class Hub(PresenceMixin, OwedMixin):
         self.store = store
         self.notifier = notifier
         self.usage = Usage(store.dir)
+        self.kasa_auth = KasaAuth(store.dir)  # 新款插座要的 TP-Link 帳號密碼
         self.recorder = Recorder(store.dir / "secrets.json", lambda: self.store.data["settings"])  # 另一台主機全天錄影
         self.gpu = GpuVision(lambda: self.store.data["settings"], self.recorder.token)  # 另一台主機的 GPU 辨識
         notifier.on_send = lambda title: self.usage.hit("notify:" + _notify_key(title))
@@ -503,7 +505,8 @@ class Hub(PresenceMixin, OwedMixin):
             return
         self._discovering = True
         try:
-            found = await Discover.discover(discovery_timeout=4)
+            cred = self.kasa_auth.credentials()
+            found = await Discover.discover(discovery_timeout=4, credentials=cred)
         finally:
             self._discovering = False
         # 上次看過、廣播沒找到的插座：直接用上次的 IP 再試一次
@@ -512,7 +515,7 @@ class Hub(PresenceMixin, OwedMixin):
 
         async def direct(host: str) -> None:
             try:
-                dev = await asyncio.wait_for(Discover.discover_single(host, discovery_timeout=3), 5)
+                dev = await asyncio.wait_for(Discover.discover_single(host, discovery_timeout=3, credentials=cred), 5)
                 if dev is not None:
                     found[host] = dev
             except Exception:  # noqa: BLE001
@@ -529,9 +532,18 @@ class Hub(PresenceMixin, OwedMixin):
                 continue
             try:
                 await asyncio.wait_for(device.update(), DEVICE_TIMEOUT)
+            except AuthenticationError:
+                # 新款插座：要 TP-Link 帳號密碼（設定頁填）。記下來給設定頁顯示，同一個只記一次 log
+                if host not in self.kasa_auth.need:
+                    _LOGGER.warning("插座 %s 要 TP-Link 帳號密碼才連得上（%s）", host, "帳密不對" if cred else "還沒設定")
+                    self.kasa_auth.need[host] = str(getattr(device, "model", "") or "")
+                    added = True
+                await _quiet_disconnect(device)
+                continue
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("連不上 %s：%s", host, err)
                 continue
+            self.kasa_auth.need.pop(host, None)
             if entry:  # 換了 IP
                 await _quiet_disconnect(entry.device)
                 entry.device = device

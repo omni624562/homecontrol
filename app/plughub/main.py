@@ -2465,6 +2465,27 @@ async def test_notify() -> dict[str, Any]:
     return {"ok": True}
 
 
+@app.get("/api/kasa/auth")
+async def kasa_auth_get() -> dict[str, Any]:
+    """新款插座的 TP-Link 帳號：有沒有設定、哪些插座在等帳密。密碼不回傳。"""
+    return hub.kasa_auth.status()
+
+
+@app.put("/api/kasa/auth")
+async def kasa_auth_set(body: dict = Body(...)) -> dict[str, Any]:
+    """{"username": TP-Link 帳號（Email）, "password"}；都空白 = 刪除。存好馬上重新找一次插座。"""
+    user, pw = str(body.get("username", "")).strip()[:120], str(body.get("password", ""))[:200]
+    if not user and not pw:
+        await asyncio.to_thread(hub.kasa_auth.clear)
+    elif not user or not pw or "@" not in user:
+        raise HTTPException(400, "要填 TP-Link 帳號（Email）和密碼")
+    else:
+        await asyncio.to_thread(hub.kasa_auth.set, user, pw)
+        await hub.discover()
+    await hub.changed()
+    return hub.kasa_auth.status()
+
+
 @app.put("/api/notify")
 async def notify_set(body: dict = Body(...)) -> dict[str, Any]:
     """{"line_token": LINE 的 Channel access token}（空字串 = 刪除）；只存在樹莓派上，不會回傳。"""

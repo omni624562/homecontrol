@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -144,6 +145,52 @@ function netReport(s: HubState) {
   }
   const fwUnknown = [...devices.values()].some((d) => d.net.fw_check === "unavailable");
   return { main, devices: devices.size, issues, fwUnknown };
+}
+
+// 新款插座的 TP-Link 帳號密碼：只存在樹莓派上，只送給家裡的插座
+interface KasaAuthInfo { set: boolean; username: string; broken: boolean; need: { host: string; model: string }[] }
+function KasaAuthSheet({ open, onClose, info, onInfo }: { open: boolean; onClose: () => void; info: KasaAuthInfo | null; onInfo: (v: KasaAuthInfo) => void }) {
+  const [user, setUser] = useState("");
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const put = async (body: { username: string; password: string }, ok: string) => {
+    setBusy(true);
+    try {
+      const r = await api<KasaAuthInfo>("PUT", "/api/kasa/auth", body);
+      onInfo(r);
+      setPw("");
+      toast.success(r.need.length && body.username ? "已儲存，但還有插座連不上" : ok, r.need.length && body.username ? { description: "帳號或密碼可能不對，或那個插座登記在別的帳號" } : undefined);
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet open={open} onOpenChange={(v) => !v && onClose()} title="新款插座的帳號密碼" description={info?.set ? `已設定・${info.username}` : "還沒設定"} icon={<KeyRound />} wide
+      aside={info?.set ? <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">已設定</Badge> : undefined}>
+      <div className="space-y-4">
+        <p className="text-sm leading-relaxed text-muted-foreground">比較新的插座（例如 EP25、Tapo 系列）在家裡的網路也要用 TP-Link 帳號登入才能控制。舊款（HS103、HS105、KP303…）不用，沒有新款插座就不必填。</p>
+        {info?.broken && <p className="rounded-lg bg-orange-100 px-3 py-2 text-sm text-orange-900 dark:bg-orange-500/15 dark:text-orange-200">存著的密碼解不開（金鑰換過）：請重新輸入一次。</p>}
+        {!!info?.need.length && (
+          <div className="rounded-lg bg-orange-100 px-3 py-2 text-sm text-orange-900 dark:bg-orange-500/15 dark:text-orange-200">
+            找到 {info.need.length} 個要帳號密碼才連得上的插座：{info.need.map((x) => `${x.model || "插座"}（${x.host}）`).join("、")}。{info.set ? "現在的帳號密碼它不接受。" : "填好下面的帳號密碼就會接上。"}
+          </div>
+        )}
+        <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); if (user.trim() && pw) put({ username: user.trim(), password: pw }, "已儲存，正在重新找插座"); }}>
+          <Label htmlFor="kasa-user">TP-Link 帳號（Email）</Label>
+          <Input id="kasa-user" type="email" autoCapitalize="off" autoComplete="off" spellCheck={false} className="h-12" value={user} onChange={(e) => setUser(e.target.value)} placeholder={info?.set ? `要換帳號才填（現在是 ${info.username}）` : "Kasa App 登入用的 Email"} />
+          <Label htmlFor="kasa-pw">密碼</Label>
+          <Input id="kasa-pw" type="password" autoComplete="new-password" className="h-12" value={pw} onChange={(e) => setPw(e.target.value)} />
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button type="submit" variant="outline" className="h-11" disabled={busy || !user.trim() || !pw}>{busy && <Loader2 className="animate-spin" />}儲存</Button>
+            {info?.set && <Button type="button" variant="ghost" className="h-11 text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={() => put({ username: "", password: "" }, "已移除帳號密碼")}>移除</Button>}
+          </div>
+        </form>
+        <p className="text-xs leading-relaxed text-muted-foreground">帳號密碼只存在樹莓派上（密碼加密後才存），不會再傳回瀏覽器。登入是直接對家裡的插座做的，不會把密碼送到 TP-Link 的伺服器。</p>
+      </div>
+    </Sheet>
+  );
 }
 
 // 手機通知：LINE 官方的 Messaging API（自己的機器人；權杖只存在樹莓派上）
@@ -1168,7 +1215,9 @@ export function SettingsPage() {
   const navStyle = useNavStyle();
   const standby = useStandbyMin();
   const { state, connected } = useHub();
-  const [sheet, setSheet] = useState<"sense" | "cloud" | "weather" | "life" | "line" | "keys" | null>(null);
+  const [sheet, setSheet] = useState<"sense" | "cloud" | "weather" | "life" | "line" | "keys" | "kasa" | null>(null);
+  const [kasa, setKasa] = useState<KasaAuthInfo | null>(null);
+  useEffect(() => { api<KasaAuthInfo>("GET", "/api/kasa/auth").then(setKasa).catch(() => setKasa(null)); }, [state?.plugs.length]);
   const [finding, setFinding] = useState(false);
   if (!state)
     return (
@@ -1291,6 +1340,11 @@ export function SettingsPage() {
             <NetCheck s={state} />
             <LinkRow label={<>Wi-Fi 感測 <Badge variant="secondary">實驗</Badge></>} hint="用插座的訊號擾動，猜哪裡有人在走動" onClick={() => setSheet("sense")} />
             <LinkRow label="TP-Link 雲端" hint={`${bound ? `${bound} 個插座綁著 TP-Link 帳號` : "已和 TP-Link 帳號解除綁定"}・家庭中控和 Google Home 都不需要它`} onClick={() => setSheet("cloud")} />
+            <LinkRow
+              label={<>新款插座的帳號密碼{!!kasa?.need.length && <Badge className="bg-orange-100 text-orange-800 dark:bg-orange-500/15 dark:text-orange-300">{kasa.need.length} 個連不上</Badge>}</>}
+              hint={kasa?.set ? `已設定・${kasa.username}` : "EP25、Tapo 這類新款才需要・還沒設定"}
+              onClick={() => setSheet("kasa")}
+            />
             <SRow label="找新插座" hint="每分鐘會自動找一次；剛插上的插座可以按這裡馬上找">
               <Button
                 variant="outline"
@@ -1347,6 +1401,7 @@ export function SettingsPage() {
       <WeatherSheet open={sheet === "weather"} onClose={() => setSheet(null)} />
       <LifeSheet open={sheet === "life"} onClose={() => setSheet(null)} />
       <LineSheet open={sheet === "line"} onClose={() => setSheet(null)} />
+      <KasaAuthSheet open={sheet === "kasa"} onClose={() => setSheet(null)} info={kasa} onInfo={setKasa} />
       <Sheet open={sheet === "keys"} onOpenChange={(v) => !v && setSheet(null)} title="天氣資料的授權碼" description="只存在樹莓派上，不會再傳回瀏覽器" icon={<KeyRound />} wide>
         <div className="divide-y overflow-hidden rounded-xl border"><WeatherKeys part="keys" /></div>
       </Sheet>
