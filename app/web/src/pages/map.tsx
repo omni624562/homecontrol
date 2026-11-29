@@ -110,6 +110,7 @@ export function MapPage() {
   const [layer, setLayer] = useState<MapLayer>("signal");
   // 平面／立體：記在這台裝置上
   const [view3d, setView3d] = useState(() => { try { return localStorage.getItem("map.3d") === "1"; } catch { return false; } });
+  const [layer3d, setLayer3d] = useState<"none" | "signal" | "coverage">("none"); // 立體地圖上疊什麼
   const pickView = (v: string) => { setView3d(v === "3d"); try { localStorage.setItem("map.3d", v === "3d" ? "1" : "0"); } catch { /* 記不住沒關係 */ } };
   const [actRange, setActRange] = useState<ActRange>("today");
   const [act, setAct] = useState<ActData | null>(null);
@@ -161,7 +162,7 @@ export function MapPage() {
   const covFp = useMemo(() => (fp && idleAps.length ? { ...fp, aps: fp.aps.filter((a) => !idleAps.includes(a)) } : fp), [fp, idleAps]);
   const model = useMemo(() => (covFp?.rooms ? fitModel(covFp, links) : null), [covFp, links]);
   const covStep = fp ? fp.w / 50 : 20;
-  const cover = useMemo(() => (covFp?.rooms && model && layer === "coverage" ? coverage(covFp, model, covStep) : null), [covFp, model, layer, covStep]);
+  const cover = useMemo(() => (covFp?.rooms && model && (view3d && !edit ? layer3d === "coverage" : layer === "coverage") ? coverage(covFp, model, covStep) : null), [covFp, model, layer, covStep, view3d, edit, layer3d]);
   useEffect(() => setApSug(null), [fp, model]);
   const devsRef = useRef(devs);
   devsRef.current = devs;
@@ -661,6 +662,7 @@ export function MapPage() {
           ) : (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <Segmented label="平面或立體" value={view3d ? "3d" : "2d"} onChange={pickView} options={[["2d", "平面"], ["3d", "立體"]]} />
+              {view3d && <div className="max-w-full overflow-x-auto"><Segmented label="立體地圖上疊什麼" value={layer3d} onChange={setLayer3d} options={[["none", "不疊"], ["signal", "訊號強度"], ["coverage", "預估覆蓋"]]} /></div>}
               <div className={cn("max-w-full overflow-x-auto", view3d && "hidden")}><Segmented label="圖層" value={layer} onChange={setLayer} options={[["signal", "訊號強度"], ["coverage", "預估覆蓋"], ["motion", "動靜"], ["activity", "活動"]]} /></div>
               <div className={cn("ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground", view3d && "hidden")} aria-hidden>
                 {layer === "activity" ? (
@@ -695,7 +697,7 @@ export function MapPage() {
           {/* 地圖一律縮到放得下（不用左右滑）；要看細節就放大 */}
           {view3d && !edit ? (
             <Suspense fallback={<p className="py-16 text-center text-sm text-muted-foreground">載入立體地圖…</p>}>
-              <Map3D fp={fp} devs={devs} people={past != null ? [] : people} isOn={isOn} />
+              <Map3D fp={fp} devs={devs} people={past != null ? [] : people} isOn={isOn} overlay={layer3d} links={links} cover={cover ? { cells: cover, step: covStep } : null} />
             </Suspense>
           ) : (
           <div>
