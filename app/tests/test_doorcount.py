@@ -113,8 +113,8 @@ def test_wifi_off_but_nobody_left_holds(hub):
     now = time.time()
     home(hub, now, ("May", PIXEL), ("ERIC", "AA:BB:CC:00:00:01"))
     t = feed(hub, now, 7, OUT)
-    for c in hub.router.clients.values():
-        c["seen"] = t - 700
+    for i, c in enumerate(hub.router.clients.values()):
+        c["seen"] = t - 700 - 600 * i  # 兩支手機差 10 分鐘斷線：不是一起走的
     hub._door_feed(CAM, t + 1)
     hub._router_presence(t + 1)
     assert hub.ran == []
@@ -143,12 +143,12 @@ def test_everyone_seen_leaving_runs_at_once(hub):
 
 
 def test_missed_exit_gives_up_after_quiet_half_hour(hub):
-    """兩個人貼著走被算成一個（少算一個出去）：手機斷線 30 分鐘、家裡也沒動靜，還是算出門。"""
+    """大門口少算一個出去，兩支手機又不是同時斷線（對不上「一起出門」）：手機斷線 30 分鐘、家裡也沒動靜，還是算出門。"""
     now = time.time()
     home(hub, now, ("May", PIXEL), ("ERIC", "AA:BB:CC:00:00:01"))
     t = feed(hub, now, 7, OUT)
-    for c in hub.router.clients.values():
-        c["seen"] = t - 700
+    for i, c in enumerate(hub.router.clients.values()):
+        c["seen"] = t - 700 - 400 * i
     hub._router_presence(t + 1)
     assert hub.ran == []
     hub._door_feed(CAM, t + 1500)
@@ -263,3 +263,18 @@ def test_away_now_refused_when_someone_really_home(hub):
     home(hub, now, ("May", PIXEL))
     with pytest.raises(ValueError):
         hub.away_now()
+
+
+def test_two_leave_together_counted_once(hub):
+    """兩個人貼著走出門，大門口只算到 1 人；兩支手機差不到 3 分鐘斷線 → 兩個都算出門（2026-11-29 ERIC、May 一起出門）。"""
+    now = time.time()
+    home(hub, now, ("May", PIXEL), ("ERIC", "AA:BB:CC:00:00:01"))
+    t = feed(hub, now, 7, OUT)
+    for i, c in enumerate(hub.router.clients.values()):
+        c["seen"] = t - 700 + 60 * i  # 差 1 分鐘
+    hub._door_feed(CAM, t + 1)
+    hub._router_presence(t + 1)
+    assert [st["home"] for st in hub._presence.values()] == [False, False]
+    whys = [e["why"] for e in hub.store.data["presence_log"] if e.get("home") is False]
+    assert len(whys) == 2 and any("一起" in w for w in whys)
+    assert not any(e.get("stay") for e in hub.store.data["presence_log"])
