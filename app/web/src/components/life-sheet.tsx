@@ -432,7 +432,6 @@ function BusPicker({ names, nearby, save }: { names: string[]; nearby: { name: s
                   className="h-auto rounded-full py-1.5" disabled={busy || (!on && full)} onClick={() => toggle(x.name)}
                   title={`最近的站牌：${x.stop}・${x.m} 公尺`}
                 >
-                  {on && <Check />}
                   <span>{x.name}</span>
                   <span className={cn("text-xs font-normal tabular-nums", on ? "opacity-80" : "text-muted-foreground")}>{x.stop}・{x.m}m</span>
                 </Button>

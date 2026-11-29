@@ -119,8 +119,8 @@ export function ArriveRules({ s }: { s: HubState }) {
                 return (
                   <button key={p.id} type="button" aria-pressed={on} onClick={() => set({ plugs: on ? r.plugs.filter((x) => x !== p.id) : [...r.plugs, p.id] })}
                     className={cn("rounded-full border px-3 py-1 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      on ? "border-primary bg-primary/10 font-medium text-primary" : "bg-background text-muted-foreground hover:bg-muted")}>
-                    {on ? "✓ " : ""}{p.name}
+                      on ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted")}>
+                    {p.name}
                   </button>
                 );
               })}
