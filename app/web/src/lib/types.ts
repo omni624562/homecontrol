@@ -331,6 +331,7 @@ export interface PresenceEvent {
   n?: number;
   door_t?: number; // 這次出門，大門口看到人出去的時間（看錄影用）
   cam?: string;
+  alert?: "in" | "inout" | "out" | "none"; // 沒人在家時：有人進了家門／進來又出去／那個人出去了／房間看到人但大門口沒人進來（沒通知）
   why: string;
 }
 

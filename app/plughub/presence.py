@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from . import doorcount, zones as zonelib
+from . import camera, doorcount, zones as zonelib
 
 if TYPE_CHECKING:
     from .hub import Plug
@@ -329,6 +329,8 @@ class PresenceMixin:
         if door is None or st.get("engine") != "stream":
             self._doorcount.pop(cam["id"], None)  # 沒在追蹤：看到一半的不算
             return
+        if now - self._door_live >= DOOR_LIVE:  # 中間斷過：從現在起才算「一直有在看大門口」
+            self._door_cover = now
         self._door_live = now
         dc = self._doorcount.setdefault(cam["id"], doorcount.DoorCount())
         last = self._door_seen.get(cam["id"], 0.0)
@@ -345,11 +347,62 @@ class PresenceMixin:
             self._door_out = now
             # 記人消失那一刻往前幾秒（之後看錄影用）
             self._door_outs = [x for x in self._door_outs if now - x[0] < 7200] + [(now - doorcount.GONE, cam["id"])] * n_out
+        fresh = False
+        if n_in:
+            self._door_ins = [x for x in self._door_ins if now - x[0] < 7 * 86400] + [(now - doorcount.GONE, cam["id"])] * n_in
+            if self._door_in_pending is None and self.everyone_out():
+                # 沒人在家卻有人進了家門：等等看是不是家人（手機連上 Wi-Fi）
+                self._door_in_pending = {"t": now - doorcount.GONE, "cam": cam["id"], "k": n_in}
+                fresh = True
+                self._runtime_sig = ""
+                if not self._probe_busy:
+                    self._probe_busy = True
+                    self._spawn(self._probe_people())
+        if n_out and not fresh and self._door_in_pending and not self._door_in_pending.get("out"):
+            self._door_in_pending["out"] = now - doorcount.GONE  # 一進一出：進來的人又出去了
         name = cam.get("name") or cam["id"]
         for way, k in (("in", n_in), ("out", n_out)):
             if k:
                 self._presence_log({"door": way, "k": k, "why": name})
         _LOGGER.info("%s：進來 %d 人、出去 %d 人", name, n_in, n_out)
+
+    def door_covered(self, since: float, now: float) -> bool:
+        """從 since 到現在，大門口的攝影機一直有在追蹤（沒斷過）：這段時間有沒有人進門，它說了算。"""
+        return now - self._door_live < DOOR_LIVE and 0 < self._door_cover <= since
+
+    def _door_in_check(self, now: float) -> None:
+        """沒人在家時有人從家門進來：等 3 分鐘，沒有家人的手機連上 Wi-Fi 就緊急通知；他出去了再講一次。
+        「有沒有陌生人」看的是大門口的一進一出，不是房間的攝影機覺得有沒有人。"""
+        p = self._door_in_pending
+        if p is None:
+            return
+        hm = lambda t: datetime.fromtimestamp(t).strftime("%H:%M")  # noqa: E731
+        home = [x["name"] for x in self.people_report() if x.get("home")]
+        if home:
+            self._door_in_pending = None
+            _LOGGER.info("大門口 %s 進來的是家人（%s 的手機連上 Wi-Fi 了）", hm(p["t"]), "、".join(home))
+            return
+        wait = camera.ARRIVE_WAIT // 60
+        if not p.get("sent"):
+            if now - p["t"] < camera.ARRIVE_WAIT:
+                return
+            if p.get("out"):
+                self._presence_log({"alert": "inout", "door_t": round(p["t"]), "cam": p["cam"], "why": f"大門口 {hm(p['t'])} 有人進門，{hm(p['out'])} 出去"})
+                self.notifier.send("⚠️ 沒人在家，有人進了家門又出去",
+                                   f"大門口 {hm(p['t'])} 看到有人進門，{hm(p['out'])} 出去；這段時間沒有家人的手機連上 Wi-Fi", "urgent")
+                self._door_in_pending = None
+                return
+            p["sent"] = now
+            self._presence_log({"alert": "in", "door_t": round(p["t"]), "cam": p["cam"], "why": f"大門口 {hm(p['t'])} 有人進門，還沒出去"})
+            self.notifier.send("⚠️ 沒人在家，有人進了家門",
+                               f"大門口 {hm(p['t'])} 看到有人進門，之後 {wait} 分鐘沒有家人的手機連上 Wi-Fi，也沒看到他出去。"
+                               "如果是家人沒帶手機（或手機沒開 Wi-Fi）就不用理會；他出去的時候會再講", "urgent")
+        elif p.get("out"):
+            self._presence_log({"alert": "out", "door_t": round(p["out"]), "cam": p["cam"], "why": f"{hm(p['t'])} 進門的人 {hm(p['out'])} 出去了"})
+            self.notifier.send("進家門的人出去了", f"大門口 {hm(p['out'])} 看到人出去（{hm(p['t'])} 進門的）", "high")
+            self._door_in_pending = None
+        elif now - p["sent"] > PIN_MAX:
+            self._door_in_pending = None
 
     def _home_door_visit(self, cam: dict[str, Any], v: dict[str, Any]) -> bool:
         """這次一開始或最後，人的腳在家門口（「大門」區域附近）。家裡都沒人時不算（有人闖進家門不能當成家人）。"""
