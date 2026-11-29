@@ -790,7 +790,7 @@ def _fp_room(r: dict, w: float, h: float) -> dict[str, Any]:
 
 @app.put("/api/floorplan")
 async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
-    """{"w","h","meters","objs":[{id,kind,name,x,y,w,d,h,rot}],"rooms":[{id,name,x,y,w,h,pts}],"walls":[{id,x1,y1,x2,y2}],"doors":[{id,wall,t,w,flip}],"items":{key:{x,y,z}},"aps":[{id,name,ssid,z}]}
+    """{"w","h","meters","objs":[{id,kind,name,x,y,w,d,h,rot,z}],"rooms":[{id,name,x,y,w,h,pts}],"walls":[{id,x1,y1,x2,y2}],"doors":[{id,wall,t,w,flip}],"items":{key:{x,y,z}},"aps":[{id,name,ssid,z}]}
 
     meters = 地圖寬度是幾公尺（算距離用）；z = 離地高度（公尺），None = 用預設值。
     """
@@ -821,7 +821,8 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
     if "objs" in body:  # 家具、物件：中心 x,y（地圖單位）；寬 w、深 d、高 h（公尺）；rot 角度；kind 種類（畫成什麼樣子）
         fp["objs"] = [{"id": str(x.get("id"))[:20], "kind": str(x.get("kind") or "box")[:12], "name": str(x.get("name") or "")[:20],
                        "x": _num(x.get("x"), 0, w), "y": _num(x.get("y"), 0, h), "w": _num(x.get("w"), 0.1, 10),
-                       "d": _num(x.get("d"), 0.1, 10), "h": _num(x.get("h"), 0.05, 4), "rot": _num(x.get("rot") or 0, 0, 359)}
+                       "d": _num(x.get("d"), 0.1, 10), "h": _num(x.get("h"), 0.05, 4), "rot": _num(x.get("rot") or 0, 0, 359),
+                       "z": _num(x.get("z") or 0, 0, 3)}  # z：離地多高（釘在牆上的電視、吊櫃）
                       for x in (body["objs"] or [])[:200] if isinstance(x, dict)]
     if "meters" in body:
         fp["meters"] = _num(body["meters"], 2, 100)
