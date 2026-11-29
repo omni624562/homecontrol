@@ -253,3 +253,16 @@ def test_floorplan_objects(app_module, client):
     assert len(client.put("/api/floorplan", json={"meters": 12}).json()["objs"]) == 2
     r = client.put("/api/floorplan", json={"objs": [{"id": "tv", "kind": "tv", "x": 10, "y": 10, "w": 1.25, "d": 0.08, "h": 0.72, "z": 1.0}]})
     assert r.json()["objs"][0]["z"] == 1.0  # 釘在牆上的電視：離地 1 公尺
+
+
+def test_floorplan_window_heights(app_module, client):
+    token, _ = app_module.auth.pair(app_module.auth.new_code())
+    client.cookies.set("plughub_token", token)
+    r = client.put("/api/floorplan", json={"walls": [{"id": "w1", "x1": 0, "y1": 0, "x2": 300, "y2": 0}], "doors": [
+        {"id": "a", "wall": "w1", "t": 0.2, "w": 100, "kind": "win", "z": 1.8, "h": 0.4},
+        {"id": "b", "wall": "w1", "t": 0.5, "w": 100, "kind": "win"},
+        {"id": "c", "wall": "w1", "t": 0.8, "w": 75, "z": 1.0, "h": 1.0}]})
+    a, b, c = r.json()["doors"]
+    assert (a["z"], a["h"]) == (1.8, 0.4)  # 氣窗
+    assert "z" not in b and "h" not in b  # 沒填：用預設
+    assert "z" not in c and "h" not in c  # 門沒有這兩個

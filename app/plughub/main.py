@@ -807,7 +807,9 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
         walls = {x["id"] for x in fp.get("walls") or []}
         fp["doors"] = [{"id": str(x.get("id"))[:20], "wall": str(x.get("wall"))[:20], "t": _num(x.get("t"), 0, 1),
                         "w": _num(x.get("w"), 10, 600), "flip": int(_num(x.get("flip") or 0, 0, 3)),
-                        **({"kind": x["kind"]} if x.get("kind") in ("win", "fwin") else {})}
+                        **({"kind": x["kind"]} if x.get("kind") in ("win", "fwin") else {}),
+                        # 窗：z 窗台離地多高、h 窗本身多高（公尺）；沒填就用預設（一般窗離地 0.9、高 1.2）
+                        **({k: _num(x[k], lo, hi) for k, lo, hi in (("z", 0, 2.5), ("h", 0.2, 3)) if x.get("kind") in ("win", "fwin") and x.get(k) is not None})}
                        for x in (body["doors"] or [])[:150] if isinstance(x, dict) and str(x.get("wall")) in walls]
     z = lambda v: None if v is None else _num(v, 0, 5)  # noqa: E731
     if "items" in body:

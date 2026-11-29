@@ -20,7 +20,7 @@ import { api } from "@/lib/api";
 import { fmt } from "@/lib/format";
 import { useHub, useMedia } from "@/lib/hub";
 import {
-  AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, OBJ_KINDS, TV_WALL, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
+  AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, FWIN_H, OBJ_KINDS, TV_WALL, WIN_H, WIN_Z, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
 } from "@/lib/map-model";
 import type { Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -426,12 +426,26 @@ export function MapPage() {
       picked = (
         <>
           <Q>哪一種窗</Q>
-          <Segmented label="窗的種類" value={d.kind!} onChange={(v) => setDoor({ kind: v as "win" | "fwin" })} options={[["win", "一般窗"], ["fwin", "落地窗"]]} />
+          <Segmented label="窗的種類" value={d.kind!} onChange={(v) => setDoor({ kind: v as "win" | "fwin", z: null, h: null })} options={[["win", "一般窗"], ["fwin", "落地窗"]]} />
           <Q>窗寬</Q>
           <Segmented label="窗寬" value={String(widths.reduce((a, b) => (Math.abs(b * u - d.w) < Math.abs(a * u - d.w) ? b : a)))}
             onChange={(v) => setDoor({ w: Math.round(Number(v) * u) })}
             options={widths.map((x) => [String(x), String(Math.round(x * 100))] as [string, string])} />
           <p className="text-xs text-muted-foreground">公分。</p>
+          <Q>高度（公分）</Q>
+          <div className="grid max-w-64 grid-cols-2 gap-2">
+            {d.kind === "win" && (
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">窗台離地
+                <CommitInput inputMode="numeric" className="h-10 text-foreground" value={String(Math.round((d.z ?? WIN_Z) * 100))}
+                  onCommit={(v) => { const n = Number(v); if (Number.isFinite(n)) setDoor({ z: Math.max(0, Math.min(250, n)) / 100 }); }} />
+              </label>
+            )}
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">窗高
+              <CommitInput inputMode="numeric" className="h-10 text-foreground" value={String(Math.round((d.h ?? (d.kind === "win" ? WIN_H : FWIN_H)) * 100))}
+                onCommit={(v) => { const n = Number(v); if (Number.isFinite(n) && n > 0) setDoor({ h: Math.max(20, Math.min(300, n)) / 100 }); }} />
+            </label>
+          </div>
+          <p className="text-xs text-muted-foreground">立體地圖會照這個高度畫：下面是窗台、中間是玻璃。氣窗可以填離地 180、窗高 40 這樣。</p>
           <Button variant="outline" className="h-10 w-fit text-destructive hover:text-destructive" onClick={() => { update({ ...fp, doors: (fp.doors || []).filter((x) => x.id !== d.id) }); setSel(null); }}><Trash2 />刪掉</Button>
           <Note>沿著牆拖曳可以移動窗的位置。一般窗畫成牆上的細框，落地窗多畫兩片拉門的樣子。</Note>
         </>
