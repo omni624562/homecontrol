@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AP_Z, CEIL, DEV_Z, DOOR_H, FWIN_H, OBJ_KINDS, WALL_T, WIN_H, WIN_Z, inRoom, roomPts, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
+import { AP_Z, CEIL, DEV_Z, DOOR_H, FWIN_H, OBJ_KINDS, WALL_T, WIN_H, WIN_Z, inRoom, roomPts, wallDoors, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
 import { covColor, type CoverCell } from "@/lib/coverage";
 import type { MapPerson } from "@/components/map-canvas";
 import type { Plug } from "@/lib/types";
@@ -364,7 +364,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         m.rotation.y = -Math.atan2(dy, dx);
         root.add(m);
       };
-      const gaps = (fp.doors || []).filter((d) => d.wall === w.id).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: !!d.kind, doorTop: Math.min(FULL, d.h ?? DOOR_H),
+      const gaps = wallDoors(fp, src[i]).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: !!d.kind, doorTop: Math.min(FULL, d.h ?? DOOR_H),
         z: d.kind === "win" ? d.z ?? WIN_Z : 0, top: (d.kind === "win" ? d.z ?? WIN_Z : 0) + (d.h ?? (d.kind === "win" ? WIN_H : FWIN_H)) })).sort((p, q) => p.a - q.a);
       // 這道牆自己的高度（陽台的女兒牆、半牆）；矮牆模式整個照比例縮，還是看得出誰高誰低
       const k = full ? 1 : LOW / FULL, Hw = Math.min(H, (src[i].h ?? FULL) * k);

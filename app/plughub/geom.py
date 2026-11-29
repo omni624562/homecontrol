@@ -44,10 +44,37 @@ def _hit(x1, y1, x2, y2, x3, y3, x4, y4) -> tuple[float, float] | None:  # noqa:
 LOW_WALL = 1.0  # 公尺；比這個矮的牆不擋訊號（跟 web/src/lib/map-model.ts 一樣）
 
 
+def wall_doors(fp: dict[str, Any], w: dict[str, Any]) -> list[tuple[dict[str, Any], float]]:
+    """這道牆上的開口 [(門, 在這道牆上的位置 0～1)]：自己的門窗，加上疊在同一條線上的另一道牆的門窗
+    （門只掛在其中一道，另一道也要當成開的；跟 web/src/lib/map-model.ts 的 wallDoors 一樣）。"""
+    vx, vy = w["x2"] - w["x1"], w["y2"] - w["y1"]
+    l2 = vx * vx + vy * vy or 1
+    length = math.sqrt(l2)
+    walls = {x["id"]: x for x in fp.get("walls") or []}
+    out = []
+    for d in fp.get("doors") or []:
+        if d.get("wall") == w["id"]:
+            out.append((d, d["t"]))
+            continue
+        o = walls.get(d.get("wall"))
+        if not o:
+            continue
+        ox, oy = o["x2"] - o["x1"], o["y2"] - o["y1"]
+        ol = math.hypot(ox, oy) or 1
+        if abs(vx * oy - vy * ox) / (length * ol) > 0.05:
+            continue
+        half = min(d["w"], ol) / 2
+        c = max(half, min(ol - half, d["t"] * ol))
+        cx, cy = o["x1"] + ox / ol * c, o["y1"] + oy / ol * c
+        t = ((cx - w["x1"]) * vx + (cy - w["y1"]) * vy) / l2
+        if 0 < t < 1 and math.hypot(w["x1"] + vx * t - cx, w["y1"] + vy * t - cy) <= 6:
+            out.append((d, t))
+    return out
+
+
 def walls_crossed(fp: dict[str, Any], x1: float, y1: float, x2: float, y2: float) -> int:
     """兩點之間隔了幾道實牆；剛好從門口穿過去的不算。"""
     n = 0
-    doors = fp.get("doors") or []
     for w in fp.get("walls") or []:
         if w.get("h") is not None and w["h"] < LOW_WALL:
             continue  # 半牆、女兒牆：訊號從上面過去，不算
@@ -57,11 +84,9 @@ def walls_crossed(fp: dict[str, Any], x1: float, y1: float, x2: float, y2: float
         length = math.hypot(w["x2"] - w["x1"], w["y2"] - w["y1"]) or 1
         at = hit[1] * length
         opened = False
-        for dr in doors:
-            if dr.get("wall") != w["id"]:
-                continue
+        for dr, t in wall_doors(fp, w):
             half = min(dr["w"], length) / 2
-            c = max(half, min(length - half, dr["t"] * length))
+            c = max(half, min(length - half, t * length))
             if c - half <= at <= c + half:
                 opened = True
                 break

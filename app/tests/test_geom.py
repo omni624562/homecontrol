@@ -32,3 +32,12 @@ def test_rooms_along():
 def test_walls_crossed_low_wall_does_not_count():
     fp = {"walls": [{"id": "w1", "x1": 100, "y1": 0, "x2": 100, "y2": 200, "h": 0.9}, {"id": "w2", "x1": 200, "y1": 0, "x2": 200, "y2": 200, "h": 1.5}]}
     assert geom.walls_crossed(fp, 50, 50, 250, 50) == 1  # 90 公分的女兒牆不擋訊號；150 公分的算
+
+
+def test_door_opens_overlapping_wall_too():
+    # 兩道牆疊在同一條線上，門只掛在短的那道：從門口穿過去，兩道都不算
+    fp = {"walls": [{"id": "a", "x1": 477, "y1": 200, "x2": 477, "y2": 310}, {"id": "b", "x1": 479, "y1": 230, "x2": 479, "y2": 298}],
+          "doors": [{"id": "d", "wall": "b", "t": 0.5, "w": 60}]}
+    assert geom.walls_crossed(fp, 400, 264, 550, 264) == 0
+    assert geom.walls_crossed(fp, 400, 215, 550, 215) == 1  # 門口以外：只有長的那道
+    assert geom.walls_crossed(fp, 400, 231, 550, 231) == 2  # 短牆上門旁邊那一小段（門口是 234～294）：兩道都在
