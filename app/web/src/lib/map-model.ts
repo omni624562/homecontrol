@@ -64,7 +64,12 @@ export function topEdge(r: FpRoom): { y: number; left: number; right: number } {
 }
 // 實牆：一條線段；門：開在某道牆上，t = 門的中心在牆的哪裡（0～1），w = 門寬（地圖單位），flip = 開的方向（0～3：哪一側、鉸鏈在哪頭）
 // h：這道牆多高（公尺），沒有 = 到天花板（陽台的女兒牆、半牆、吧台才要填）
-export interface FpWall { id: string; x1: number; y1: number; x2: number; y2: number; h?: number | null }
+// h：這道牆多高（公尺，沒有 = 到天花板）；th：多厚（公尺，沒有 = WALL_T）
+export interface FpWall { id: string; x1: number; y1: number; x2: number; y2: number; h?: number | null; th?: number | null }
+export const WALL_T = 0.1;
+export const LOW_WALL = 1.0; // 比這個矮的牆（女兒牆、半牆）不擋訊號
+// 這道牆擋訊號的份量：一般厚度 = 1，越厚擋越多（同樣材質大致跟厚度成正比；0.5～3），矮牆 = 0
+export const wallWeight = (w: FpWall): number => (w.h != null && w.h < LOW_WALL ? 0 : Math.max(0.5, Math.min(3, (w.th ?? WALL_T) / WALL_T)));
 // kind：win 一般窗、fwin 落地窗，沒有就是門
 // 窗：z 窗台離地多高、h 窗本身多高（公尺）；沒填用 WIN_Z、WIN_H（落地窗離地 0、高 FWIN_H）
 export interface FpDoor { id: string; wall: string; t: number; w: number; flip?: number; kind?: "win" | "fwin"; z?: number | null; h?: number | null }
@@ -319,10 +324,13 @@ function segHit(x1: number, y1: number, x2: number, y2: number, x3: number, y3: 
   return s > 0 && s < 1 && u >= 0 && u <= 1 ? { s, u } : null;
 }
 
-// 兩點之間隔了幾道實牆；剛好從門口或窗戶穿過去的不算
-export function wallsCrossed(fp: Floorplan, x1: number, y1: number, x2: number, y2: number): number {
+// 兩點之間隔了幾道實牆；剛好從門口或窗戶穿過去的不算，矮牆（女兒牆）也不算
+// weighted：照牆厚算份量（估訊號用）——厚一倍的牆算兩道
+export function wallsCrossed(fp: Floorplan, x1: number, y1: number, x2: number, y2: number, weighted = false): number {
   let n = 0;
   for (const w of fp.walls || []) {
+    const wt = wallWeight(w);
+    if (!wt) continue;
     const hit = segHit(x1, y1, x2, y2, w.x1, w.y1, w.x2, w.y2);
     if (!hit) continue;
     const L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
@@ -333,7 +341,7 @@ export function wallsCrossed(fp: Floorplan, x1: number, y1: number, x2: number, 
       const c = Math.max(half, Math.min(L - half, dr.t * L));
       return at >= c - half && at <= c + half;
     });
-    if (!open) n++;
+    if (!open) n += weighted ? wt : 1;
   }
   return n;
 }

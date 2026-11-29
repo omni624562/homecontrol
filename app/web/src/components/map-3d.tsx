@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AP_Z, CEIL, DEV_Z, DOOR_H, FWIN_H, OBJ_KINDS, WIN_H, WIN_Z, inRoom, roomPts, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
+import { AP_Z, CEIL, DEV_Z, DOOR_H, FWIN_H, OBJ_KINDS, WALL_T, WIN_H, WIN_Z, inRoom, roomPts, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
 import { covColor, type CoverCell } from "@/lib/coverage";
 import type { MapPerson } from "@/components/map-canvas";
 import type { Plug } from "@/lib/types";
@@ -244,7 +244,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     const glass = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.65, 0.95), transparent: true, opacity: 0.35, depthWrite: false });
     // 轉角要接得乾淨：差一兩格的端點先當成同一點；兩道牆接成轉角時一道多伸半個牆厚、另一道縮半個牆厚
     // （各畫到對方的中線會缺一個角；兩道都伸出去又會疊在一起，半透明時疊的地方比較深）
-    const src = fp.walls || [], half = 0.05 / S, ends: { x: number; y: number; n: number[] }[] = [];
+    const src = fp.walls || [], th = (j: number) => src[j].th ?? WALL_T, ends: { x: number; y: number; n: number[] }[] = [];
     const knot = (x: number, y: number, i: number) => {
       let e = ends.find((q) => Math.hypot(q.x - x, q.y - y) <= 4);
       if (!e) ends.push(e = { x, y, n: [] });
@@ -252,19 +252,28 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       return e;
     };
     const tied = src.map((w, i) => ({ id: w.id, a: knot(w.x1, w.y1, i), b: knot(w.x2, w.y2, i) }));
-    const onBody = (x: number, y: number, skip: number) => tied.some((t, j) => {
+    // 這個端點接在哪道牆的中段（T 字）：回傳那道牆的編號，沒有就 -1
+    const onBody = (x: number, y: number, skip: number) => tied.findIndex((t, j) => {
       if (j === skip) return false;
       const vx = t.b.x - t.a.x, vy = t.b.y - t.a.y, L2 = vx * vx + vy * vy || 1, u = ((x - t.a.x) * vx + (y - t.a.y) * vy) / L2;
       return u > 0.02 && u < 0.98 && Math.hypot(t.a.x + vx * u - x, t.a.y + vy * u - y) <= 4;
     });
     // 轉角由最高的那道牆補滿（矮牆補的話，高牆那一頭上半截會缺一塊）
     const owner = (e: { n: number[] }) => e.n.reduce((b, j) => ((src[j].h ?? 99) > (src[b].h ?? 99) ? j : b));
-    const stretch = (e: { x: number; y: number; n: number[] }, i: number) => (e.n.length > 1 ? (owner(e) === i ? half : -half) : onBody(e.x, e.y, i) ? -half : 0);
+    // 補滿轉角的那道多伸「別道牆的半個厚度」，其他的縮「補滿那道的半個厚度」；牆厚不一樣也接得起來
+    const stretch = (e: { x: number; y: number; n: number[] }, i: number) => {
+      if (e.n.length > 1) {
+        const o = owner(e);
+        return (o === i ? Math.max(...e.n.filter((j) => j !== i).map(th)) : -th(o)) / 2 / S;
+      }
+      const b = onBody(e.x, e.y, i);
+      return b >= 0 ? -th(b) / 2 / S : 0;
+    };
     for (const [i, t] of tied.entries()) {
       const w = { id: t.id, x1: t.a.x, y1: t.a.y, x2: t.b.x, y2: t.b.y }, s0 = stretch(t.a, i), s1 = stretch(t.b, i);
       const dx = w.x2 - w.x1, dy = w.y2 - w.y1, L = Math.hypot(dx, dy);
       if (L < 1) continue;
-      const piece = (a: number, b: number, y0: number, y1: number, mat: THREE.Material = wallMat, thick = 0.1) => {
+      const piece = (a: number, b: number, y0: number, y1: number, mat: THREE.Material = wallMat, thick = th(i)) => {
         if (b - a < 0.5 || y1 - y0 < 0.02) return;
         const m = new THREE.Mesh(new THREE.BoxGeometry((b - a) * S, y1 - y0, thick), mat), mid = (a + b) / 2 / L;
         m.renderOrder = mat === wallMat ? 0 : 1;

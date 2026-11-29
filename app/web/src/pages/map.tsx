@@ -428,7 +428,12 @@ export function MapPage() {
                 onCommit={(v) => { const n = Number(v); if (Number.isFinite(n) && n > 0) update({ ...fp, walls: (fp.walls || []).map((x) => (x.id === w.id ? { ...x, h: Math.max(10, Math.min(600, n)) / 100 } : x)) }); }} />
             </label>
           )}
-          <p className="text-xs text-muted-foreground">陽台外側那道牆通常只有 110 公分左右，選「半牆、女兒牆」再填高度。</p>
+          <p className="text-xs text-muted-foreground">陽台外側那道牆通常只有 110 公分左右，選「半牆、女兒牆」再填高度。比 100 公分矮的牆，估 Wi-Fi 訊號時不算。</p>
+          <label className="flex max-w-32 flex-col gap-1 text-xs text-muted-foreground">牆厚（公分）
+            <CommitInput inputMode="numeric" className="h-10 text-foreground" value={String(Math.round((w.th ?? 0.1) * 100))}
+              onCommit={(v) => { const n = Number(v); if (Number.isFinite(n) && n > 0) update({ ...fp, walls: (fp.walls || []).map((x) => (x.id === w.id ? { ...x, th: Math.max(3, Math.min(60, n)) / 100 } : x)) }); }} />
+          </label>
+          <p className="text-xs text-muted-foreground">輕隔間約 10、磚牆約 12～15、外牆和承重牆約 20～25。越厚的牆，預估覆蓋會算它擋掉越多訊號（厚一倍算兩道）。</p>
           {(() => {
             // 這道牆中間有別道牆接上來的地方：可以從那裡切開，各段才能設不同的高度（一整道外牆只有陽台那一段是矮的）
             const vx = w.x2 - w.x1, vy = w.y2 - w.y1, L2 = vx * vx + vy * vy || 1, L = Math.sqrt(L2);
@@ -446,7 +451,7 @@ export function MapPage() {
                   const p = parts.find((q) => d.t >= q.t0 && d.t <= q.t1) || parts[0];
                   return { ...d, wall: p.id, t: Math.max(0, Math.min(1, (d.t - p.t0) / (p.t1 - p.t0))) };
                 });
-                update({ ...fp, walls: (fp.walls || []).flatMap((x) => (x.id === w.id ? parts.map((q) => ({ id: q.id, x1: q.x1, y1: q.y1, x2: q.x2, y2: q.y2, h: q.h ?? null })) : [x])), doors });
+                update({ ...fp, walls: (fp.walls || []).flatMap((x) => (x.id === w.id ? parts.map((q) => ({ id: q.id, x1: q.x1, y1: q.y1, x2: q.x2, y2: q.y2, h: q.h ?? null, th: q.th ?? null })) : [x])), doors });
                 toast.success(`切成 ${parts.length} 段`, { description: `每段大約 ${fmt((L * mpu) / parts.length, 1)} 公尺上下，可以各自設高度` });
               }}><Minus />在別道牆接上來的地方切開（{cuts.length + 1} 段）</Button>
             );

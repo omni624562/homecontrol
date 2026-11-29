@@ -27,3 +27,8 @@ def test_walls_crossed_door_does_not_count():
 def test_rooms_along():
     assert geom.rooms_along(FP, 50, 50, 280, 50) == ["L 房", "右"]
     assert geom.rooms_along(FP, 50, 150, 50, 10) == ["L 房"]
+
+
+def test_walls_crossed_low_wall_does_not_count():
+    fp = {"walls": [{"id": "w1", "x1": 100, "y1": 0, "x2": 100, "y2": 200, "h": 0.9}, {"id": "w2", "x1": 200, "y1": 0, "x2": 200, "y2": 200, "h": 1.5}]}
+    assert geom.walls_crossed(fp, 50, 50, 250, 50) == 1  # 90 公分的女兒牆不擋訊號；150 公分的算
