@@ -1,0 +1,292 @@
+// 立體的家中地圖：用平面地圖的資料（區域、牆、門窗、家具、裝置、人）直接長出來，不用另外畫模型。
+// three.js 很大，這個檔案只在切到「立體」時才載入（map.tsx 用 lazy）。
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { AP_Z, DEV_Z, OBJ_KINDS, inRoom, roomPts, type Floorplan, type FpObj, type MapDev } from "@/lib/map-model";
+import type { MapPerson } from "@/components/map-canvas";
+import type { Plug } from "@/lib/types";
+import { Segmented } from "@/components/schedule-bits";
+
+const LOW = 1.0, FULL = 2.5, DOOR_TOP = 2.1, SILL = 0.9;
+
+// 主題色（Tailwind 的 oklch three.js 看不懂）：畫到畫布上再讀回 RGB
+function cssColor(name: string, alpha = 1): THREE.Color {
+  const c = document.createElement("canvas");
+  c.width = c.height = 1;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#888";
+  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
+  g.globalAlpha = alpha;
+  g.fillRect(0, 0, 1, 1);
+  const [r, gg, b] = g.getImageData(0, 0, 1, 1).data;
+  return new THREE.Color(r / 255, gg / 255, b / 255).convertSRGBToLinear();
+}
+
+const isLight = (p: Plug) => (p.icon ? /lamp|light|led|bulb/.test(p.icon) : /燈|lamp|light/i.test(p.name || ""));
+
+function label(text: string, h: number, bg: string): THREE.Sprite {
+  const c = document.createElement("canvas"), g = c.getContext("2d")!, fs = 44, pad = 20;
+  const font = `500 ${fs}px system-ui, "Noto Sans TC", sans-serif`;
+  g.font = font;
+  c.width = Math.ceil(g.measureText(text).width) + pad * 2;
+  c.height = fs + pad;
+  g.font = font;
+  g.fillStyle = bg;
+  g.beginPath();
+  g.roundRect(0, 0, c.width, c.height, 16);
+  g.fill();
+  g.fillStyle = "#fff";
+  g.textBaseline = "middle";
+  g.fillText(text, pad, c.height / 2 + 2);
+  const t = new THREE.CanvasTexture(c);
+  t.minFilter = THREE.LinearFilter;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  s.scale.set((h * c.width) / c.height, h, 1);
+  s.renderOrder = 10;
+  return s;
+}
+
+// 家具：照寬 w、深 d、高 h 拼幾個方塊；正面朝 +Z（平面圖上畫粗的那一邊）
+function furniture(o: FpObj, mat: THREE.Material): THREE.Group {
+  const g = new THREE.Group(), { w, d, h } = o;
+  const box = (bw: number, bh: number, bd: number, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
+    m.position.set(x, y, z);
+    g.add(m);
+  };
+  const legs = (top: number, t: number) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => box(t, top, t, a * (w / 2 - t), top / 2, b * (d / 2 - t)));
+  if (o.kind === "sofa") {
+    box(w, h * 0.5, d, 0, h * 0.25, 0);
+    box(w, h, d * 0.22, 0, h / 2, -d * 0.39);
+    box(w * 0.09, h * 0.75, d, -w * 0.455, h * 0.375, 0);
+    box(w * 0.09, h * 0.75, d, w * 0.455, h * 0.375, 0);
+  } else if (o.kind === "bed") {
+    box(w, h, d, 0, h / 2, 0);
+    box(w, h * 1.9, 0.07, 0, h * 0.95, -d / 2 + 0.035);
+    box(w * 0.8, 0.12, d * 0.2, 0, h + 0.06, -d * 0.34);
+  } else if (o.kind === "table" || o.kind === "desk") {
+    box(w, 0.05, d, 0, h - 0.025, 0);
+    legs(h - 0.05, 0.06);
+  } else if (o.kind === "chair") {
+    box(w, 0.05, d, 0, h * 0.5, 0);
+    box(w, h * 0.5, 0.05, 0, h * 0.75, -d / 2 + 0.025);
+    legs(h * 0.5, 0.04);
+  } else if (o.kind === "tv") {
+    box(w, h * 0.38, d, 0, h * 0.19, 0);
+    box(w * 0.85, h * 0.55, 0.06, 0, h * 0.38 + h * 0.3, 0);
+  } else box(w, h, d, 0, h / 2, 0);
+  return g;
+}
+
+export default function Map3D({ fp, devs, people, isOn }: { fp: Floorplan; devs: MapDev[]; people: MapPerson[]; isOn: (p: Plug) => boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; ctl: OrbitControls; root: THREE.Group; dirty: boolean } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [top, setTop] = useState(false);
+  const [full, setFull] = useState(false);
+  const [names, setNames] = useState(false);
+  const [theme, setTheme] = useState(0);
+
+  // 只有畫面上看得出差別的東西變了才重畫（開關狀態、人在哪）
+  const plugs = useMemo(() => devs.flatMap((d) => d.plugs.map((p, i) => {
+    const it = fp.items[`o:${p.id}`] || fp.items[d.key];
+    return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
+  }).filter((x) => x != null)), [devs, fp.items, isOn]);
+  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, plugs, people.map((p) => [p.id, p.name, p.room]), full, names, theme]);
+
+  // 開一次：畫布、鏡頭、可以轉的控制
+  useEffect(() => {
+    const el = box.current!;
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch {
+      setFailed(true);
+      return;
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    el.appendChild(renderer.domElement);
+    renderer.domElement.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
+    const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, 1, 0.1, 300), root = new THREE.Group();
+    scene.add(root, new THREE.AmbientLight(0xffffff, 1.7));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+    sun.position.set(6, 12, 4);
+    scene.add(sun);
+    const ctl = new OrbitControls(cam, renderer.domElement);
+    ctl.enableDamping = true;
+    ctl.maxPolarAngle = Math.PI / 2 - 0.08;
+    ctl.minDistance = 3;
+    ctl.maxDistance = 80;
+    const T = { renderer, scene, cam, ctl, root, dirty: true };
+    three.current = T;
+    ctl.addEventListener("change", () => { T.dirty = true; });
+    const fit = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      if (!w || !h) return;
+      renderer.setSize(w, h, false);
+      cam.aspect = w / h;
+      cam.updateProjectionMatrix();
+      T.dirty = true;
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    fit();
+    // 換深色／淺色：顏色重讀
+    const mo = new MutationObserver(() => setTheme((n) => n + 1));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
+    let raf = 0;
+    const loop = () => {
+      ctl.update();
+      if (T.dirty) { T.dirty = false; renderer.render(scene, cam); }
+      raf = requestAnimationFrame(loop);
+    };
+    loop();
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      mo.disconnect();
+      ctl.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+      three.current = null;
+    };
+  }, []);
+
+  // 鏡頭：斜著看／從上面看；地圖大小變了也重新對好
+  const span = (fp.meters || 12) * Math.max(1, (fp.h / fp.w) * 1.4);
+  useEffect(() => {
+    const T = three.current;
+    if (!T) return;
+    const k = (span / 12) * Math.max(1, 1.5 / (T.cam.aspect || 1));
+    if (top) T.cam.position.set(0, 14 * k, 0.01);
+    else T.cam.position.set(-1 * k, 9 * k, 8.5 * k);
+    T.ctl.target.set(0, 0, 0);
+    T.ctl.update();
+    T.dirty = true;
+  }, [top, span, failed]);
+
+  // 場景：資料變了整個重蓋（東西不多，很快）
+  useEffect(() => {
+    const T = three.current;
+    if (!T) return;
+    const root = T.root;
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      const mat = m.material as THREE.Material & { map?: THREE.Texture } | undefined;
+      mat?.map?.dispose();
+      mat?.dispose();
+    });
+    root.clear();
+    const S = (fp.meters || 12) / fp.w, X = (x: number) => (x - fp.w / 2) * S, Z = (y: number) => (y - fp.h / 2) * S;
+    const col = { floor: cssColor("--card"), lit: new THREE.Color(1, 0.62, 0.12), wall: cssColor("--muted-foreground"), furn: new THREE.Color(0.52, 0.36, 0.2), on: new THREE.Color(1, 0.33, 0.0), off: cssColor("--muted-foreground"), ap: cssColor("--primary"), person: cssColor("--primary") };
+    T.renderer.setClearColor(cssColor("--muted"));
+    const dark = cssColor("--card").getHSL({ h: 0, s: 0, l: 0 }).l < 0.2;
+    const lam = (c: THREE.Color, extra: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color: c, ...extra });
+    const rooms = fp.rooms || [];
+
+    rooms.forEach((r, i) => {
+      const pts = roomPts(r);
+      const geo = new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(X(x), Z(y)))));
+      geo.rotateX(Math.PI / 2);
+      const lit = plugs.some((p) => p.on && p.light && inRoom(r, p.x, p.y));
+      const m = new THREE.Mesh(geo, lam(lit ? col.floor.clone().lerp(col.lit, dark ? 0.3 : 0.4) : col.floor, { side: THREE.DoubleSide }));
+      m.position.y = 0.001 * i;
+      root.add(m);
+      const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      const l = label(r.name, 0.32, "rgba(18,24,34,0.8)");
+      l.position.set(X(cx), 0.22, Z(cy));
+      root.add(l);
+    });
+
+    // 牆：門的地方留開口（全高時門上面有一段），窗的地方只有窗台（全高時上面也有一段）
+    const H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? 0.5 : 1 });
+    for (const w of fp.walls || []) {
+      const dx = w.x2 - w.x1, dy = w.y2 - w.y1, L = Math.hypot(dx, dy);
+      if (L < 1) continue;
+      const piece = (a: number, b: number, y0: number, y1: number) => {
+        if (b - a < 0.5 || y1 - y0 < 0.02) return;
+        const m = new THREE.Mesh(new THREE.BoxGeometry((b - a) * S, y1 - y0, 0.1), wallMat), mid = (a + b) / 2 / L;
+        m.position.set(X(w.x1 + dx * mid), (y0 + y1) / 2, Z(w.y1 + dy * mid));
+        m.rotation.y = -Math.atan2(dy, dx);
+        root.add(m);
+      };
+      const gaps = (fp.doors || []).filter((d) => d.wall === w.id).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: d.kind === "win" })).sort((p, q) => p.a - q.a);
+      let at = 0;
+      for (const g of gaps) {
+        piece(at, g.a, 0, H);
+        if (g.win) piece(g.a, g.b, 0, Math.min(H, full ? SILL : SILL / 2));
+        if (full) piece(g.a, g.b, DOOR_TOP, H);
+        at = Math.max(at, g.b);
+      }
+      piece(at, L, 0, H);
+    }
+
+    // 家具
+    const furnMat = lam(col.furn);
+    for (const o of fp.objs || []) {
+      const g = furniture(o, furnMat);
+      g.position.set(X(o.x), 0, Z(o.y));
+      g.rotation.y = (-o.rot * Math.PI) / 180;
+      root.add(g);
+      if (names && (o.name || OBJ_KINDS[o.kind])) {
+        const l = label(o.name || OBJ_KINDS[o.kind].name, 0.2, "rgba(18,24,34,0.8)");
+        l.position.set(X(o.x), o.h + 0.25, Z(o.y));
+        root.add(l);
+      }
+    }
+
+    // 裝置：開著的亮橘色，關著的灰；細桿子連到地板（看得出高度）
+    const thing = (x: number, y: number, z: number, mat: THREE.Material, geo: THREE.BufferGeometry, name: string) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(X(x), z, Z(y));
+      root.add(m);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, z, 6), mat);
+      stem.position.set(X(x), z / 2, Z(y));
+      root.add(stem);
+      if (names && name) {
+        const l = label(name, 0.2, "rgba(18,24,34,0.8)");
+        l.position.set(X(x), z + 0.28, Z(y));
+        root.add(l);
+      }
+    };
+    for (const p of plugs) thing(p.x, p.y, p.z, lam(p.on ? col.on : col.off, p.on ? { emissive: col.on, emissiveIntensity: 0.2 } : {}), new THREE.BoxGeometry(0.16, 0.16, 0.16), p.name);
+    for (const a of fp.aps) {
+      const it = fp.items[`ap:${a.id}`];
+      if (it) thing(it.x, it.y, a.z ?? AP_Z, lam(col.ap), new THREE.CylinderGeometry(0.11, 0.11, 0.07, 20), a.name);
+    }
+
+    // 人：站在所在區域的中間，同一間好幾個人就排開
+    const seen: Record<string, number> = {};
+    for (const p of people) {
+      const r = rooms.find((x) => x.id === p.room);
+      if (!r) continue;
+      const pts = roomPts(r), n = seen[r.id] = (seen[r.id] ?? -1) + 1;
+      const px = X(pts.reduce((a, q) => a + q[0], 0) / pts.length) + n * 0.5, pz = Z(pts.reduce((a, q) => a + q[1], 0) / pts.length) + 0.35;
+      const mat = lam(col.person, p.sure ? {} : { transparent: true, opacity: 0.55 });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 1.1, 20), mat), head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 16), mat);
+      body.position.set(px, 0.55, pz);
+      head.position.set(px, 1.28, pz);
+      const l = label(p.sure ? p.name : `${p.name}？`, 0.32, "rgba(31,95,209,0.95)");
+      l.position.set(px, 1.8, pz);
+      root.add(body, head, l);
+    }
+    T.dirty = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, failed]);
+
+  return (
+    <div className="space-y-3">
+      <div ref={box} className="relative h-[min(62vh,36rem)] min-h-80 overflow-hidden rounded-xl border bg-muted" aria-label="立體的家中地圖，可以拖著轉">
+        {failed && <p className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">這個瀏覽器開不了立體畫面，請切回「平面」。</p>}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Segmented label="視角" value={top ? "top" : "side"} onChange={(v) => setTop(v === "top")} options={[["side", "斜著看"], ["top", "從上面看"]]} />
+        <Segmented label="牆的高度" value={full ? "full" : "low"} onChange={(v) => setFull(v === "full")} options={[["low", "矮牆"], ["full", "全高"]]} />
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="size-5 accent-primary" checked={names} onChange={(e) => setNames(e.target.checked)} />顯示名稱</label>
+        <span className="text-xs text-muted-foreground">拖著轉，兩指或滾輪縮放。亮橘色是開著的，地板變亮的房間有燈開著。</span>
+      </div>
+    </div>
+  );
+}
