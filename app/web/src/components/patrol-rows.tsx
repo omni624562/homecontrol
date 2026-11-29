@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, Check, Loader2, Power, ShieldCheck } from "lucide-react";
+import { Bell, Loader2, Power, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -89,8 +89,8 @@ export function PatrolRows() {
                 return (
                   <button key={k} type="button" aria-pressed={on}
                     onClick={() => put({ items: on ? c.items.filter((x) => x !== k) : [...c.items, k] })}
-                    className={cn("inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-sm", on ? "border-primary/40 bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent")}>
-                    {on && <Check className="size-3.5" />}{label}
+                    className={cn("inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-sm", on ? "border-primary bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent")}>
+                    {label}
                   </button>
                 );
               })}

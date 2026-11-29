@@ -876,7 +876,7 @@ function ClaudeVisionRows() {
               {cams.map((x) => {
                 const on = c.cams.includes(x.id);
                 return <button key={x.id} type="button" aria-pressed={on} onClick={() => put({ cams: on ? c.cams.filter((y) => y !== x.id) : [...c.cams, x.id] })}
-                  className={cn("rounded-full border px-2.5 py-0.5 text-sm", on ? "border-primary bg-primary/10 text-primary" : "bg-background text-muted-foreground hover:bg-muted")}>{on ? "✓ " : ""}{x.name}</button>;
+                  className={cn("rounded-full border px-2.5 py-0.5 text-sm", on ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted")}>{x.name}</button>;
               })}
             </div>
           </SRow>

@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from "react";
-import { Check, Clock, Moon, Sun } from "lucide-react";
+import { Clock, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { pad2 } from "@/lib/format";
 import { useHub } from "@/lib/hub";
@@ -81,10 +81,9 @@ export function ChoiceChip({ selected, onClick, children, disabled, title, size 
         "inline-flex items-center gap-1.5 rounded-full border bg-background transition-all",
         size === "sm" ? "h-9 px-3 text-sm" : "h-10 px-3.5 text-[15px]",
         "hover:bg-muted active:scale-[.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45",
-        selected && "border-primary bg-primary/10 font-medium text-primary hover:bg-primary/15",
+        selected && "border-primary bg-primary text-primary-foreground hover:bg-primary/90",
       )}
     >
-      {selected && <Check className="size-4" />}
       {children}
     </button>
   );

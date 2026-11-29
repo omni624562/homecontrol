@@ -556,7 +556,7 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setRules, setCams, upd, 
               const sel = eo.plugs.includes(pl.id);
               return (
                 <button key={pl.id} type="button" aria-pressed={sel} onClick={() => setEo({ plugs: sel ? eo.plugs.filter((x) => x !== pl.id) : [...eo.plugs, pl.id] })}
-                  className={cn("rounded-full border px-2.5 py-0.5 text-sm", sel ? "border-primary bg-primary/10 text-primary" : "bg-background text-muted-foreground hover:bg-muted")}>{pl.name}</button>
+                  className={cn("rounded-full border px-2.5 py-0.5 text-sm", sel ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted")}>{pl.name}</button>
               );
             })}
           </div>
