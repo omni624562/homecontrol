@@ -117,28 +117,92 @@ function tvSet(w: number, h: number, d: number, on: boolean): THREE.Group {
 // 家具：照寬 w、深 d、高 h 拼幾個方塊；正面朝 +Z（平面圖上畫粗的那一邊）
 function furniture(o: FpObj, mat: THREE.Material, tvOn = false): THREE.Group {
   const g = new THREE.Group(), { w, d, h } = o;
-  const box = (bw: number, bh: number, bd: number, x: number, y: number, z: number) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
-    m.position.set(x, y, z);
-    g.add(m);
+  const M = (c: number) => new THREE.MeshLambertMaterial({ color: c });
+  const box = (bw: number, bh: number, bd: number, x: number, y: number, z: number, m: THREE.Material = mat) => {
+    if (bw <= 0 || bh <= 0 || bd <= 0) return;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), m);
+    b.position.set(x, y, z);
+    g.add(b);
   };
-  const legs = (top: number, t: number) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => box(t, top, t, a * (w / 2 - t), top / 2, b * (d / 2 - t)));
+  const legs = (top: number, t: number, m: THREE.Material = mat, inset = 0) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => box(t, top, t, a * (w / 2 - t / 2 - inset), top / 2, b * (d / 2 - t / 2 - inset), m));
+  const dark = M(0x23262d), metal = M(0xa9afb8);
   if (o.kind === "sofa") {
-    box(w, h * 0.5, d, 0, h * 0.25, 0);
-    box(w, h, d * 0.22, 0, h / 2, -d * 0.39);
-    box(w * 0.09, h * 0.75, d, -w * 0.455, h * 0.375, 0);
-    box(w * 0.09, h * 0.75, d, w * 0.455, h * 0.375, 0);
+    // 布沙發：底座、一格一格的坐墊和靠墊、兩邊扶手、短腳
+    const fab = M(0x74808f), cush = M(0x8794a4), foot = 0.07, arm = Math.min(0.18, w * 0.1), seat = h * 0.5, back = d * 0.24;
+    legs(foot, 0.05, dark, 0.03);
+    box(w, seat - foot - 0.12, d, 0, foot + (seat - foot - 0.12) / 2, 0, fab);
+    box(w, h - foot, back, 0, foot + (h - foot) / 2, -d / 2 + back / 2, fab);
+    for (const sx of [-1, 1]) box(arm, h * 0.72 - foot, d, sx * (w / 2 - arm / 2), foot + (h * 0.72 - foot) / 2, 0, fab);
+    const inner = w - arm * 2, n = Math.max(1, Math.round(inner / 0.7)), cw = inner / n;
+    for (let k = 0; k < n; k++) {
+      const x = -inner / 2 + cw * (k + 0.5);
+      box(cw - 0.02, 0.13, d - back - 0.03, x, seat - 0.055, back / 2 + 0.015, cush);
+      box(cw - 0.03, h * 0.42, 0.13, x, seat + h * 0.21, -d / 2 + back + 0.055, cush);
+    }
   } else if (o.kind === "bed") {
-    box(w, h, d, 0, h / 2, 0);
-    box(w, h * 1.9, 0.07, 0, h * 0.95, -d / 2 + 0.035);
-    box(w * 0.8, 0.12, d * 0.2, 0, h + 0.06, -d * 0.34);
-  } else if (o.kind === "table" || o.kind === "desk") {
-    box(w, 0.05, d, 0, h - 0.025, 0);
-    legs(h - 0.05, 0.06);
+    // 床：木頭床架和床頭板、白床墊、蓋到胸口的被子、枕頭（床頭在背面那一側）
+    const frame = Math.min(0.28, h * 0.55), mt = Math.max(0.12, h - frame), head = 0.06;
+    box(w, frame, d, 0, frame / 2, 0);
+    box(w, h + 0.55, head, 0, (h + 0.55) / 2, -d / 2 + head / 2);
+    box(w - 0.06, mt, d - head - 0.04, 0, frame + mt / 2, head / 2, M(0xf1efe9));
+    box(w - 0.02, 0.07, (d - head) * 0.66, 0, frame + mt + 0.02, d / 2 - (d - head) * 0.33 - 0.01, M(0x8fa7c4));
+    box(w - 0.02, 0.075, 0.16, 0, frame + mt + 0.022, d / 2 - (d - head) * 0.66 - 0.02, M(0xe6ecf4));
+    const n = w >= 1.3 ? 2 : 1, pw = Math.min(0.62, (w - 0.2) / n);
+    for (let k = 0; k < n; k++) box(pw - 0.06, 0.1, 0.36, (k - (n - 1) / 2) * pw, frame + mt + 0.05, -d / 2 + head + 0.26, M(0xfbfbf8));
+  } else if (o.kind === "table") {
+    box(w, 0.04, d, 0, h - 0.02, 0);
+    box(w - 0.16, 0.07, d - 0.16, 0, h - 0.075, 0, M(0x6b4a2b));
+    legs(h - 0.04, 0.06, mat, 0.05);
+  } else if (o.kind === "desk") {
+    // 書桌：桌面、一邊是抽屜櫃（三格、有把手）、另一邊是桌腳，後面一片擋板
+    const dw = Math.min(0.42, w * 0.34), top = h - 0.03;
+    box(w, 0.03, d, 0, h - 0.015, 0);
+    box(dw, top, d - 0.04, w / 2 - dw / 2 - 0.01, top / 2, 0);
+    box(0.04, top, d - 0.04, -w / 2 + 0.03, top / 2, 0);
+    box(w - dw - 0.06, top * 0.45, 0.02, -dw / 2, top * 0.72, -d / 2 + 0.04);
+    for (let k = 0; k < 3; k++) {
+      const y = top * (0.17 + k * 0.33);
+      box(dw - 0.03, top * 0.29, 0.012, w / 2 - dw / 2 - 0.01, y, d / 2 - 0.02 + 0.006, M(0x9a744a));
+      box(dw * 0.35, 0.014, 0.02, w / 2 - dw / 2 - 0.01, y, d / 2 - 0.004, metal);
+    }
   } else if (o.kind === "chair") {
-    box(w, 0.05, d, 0, h * 0.5, 0);
-    box(w, h * 0.5, 0.05, 0, h * 0.75, -d / 2 + 0.025);
-    legs(h * 0.5, 0.04);
+    const seat = Math.min(0.46, h * 0.5);
+    box(w, 0.05, d, 0, seat, 0, M(0x74808f));
+    box(w, h - seat - 0.12, 0.04, 0, seat + 0.12 + (h - seat - 0.12) / 2, -d / 2 + 0.02, M(0x74808f));
+    for (const sx of [-1, 1]) box(0.035, h - seat, 0.035, sx * (w / 2 - 0.0175), seat + (h - seat) / 2, -d / 2 + 0.0175);
+    legs(seat - 0.025, 0.035);
+  } else if (o.kind === "cabinet") {
+    // 櫃子：踢腳、櫃體、一片一片的門（中間留縫）、把手；矮櫃是橫的抽屜
+    const kick = Math.min(0.08, h * 0.08), door = M(0xa67c4f), gap = 0.008;
+    box(w - 0.04, kick, d - 0.05, 0, kick / 2, -0.01, dark);
+    box(w, h - kick, d - 0.02, 0, kick + (h - kick) / 2, -0.01);
+    if (h < 1) {
+      const rows = h < 0.55 ? 1 : 2, cols = Math.max(1, Math.round(w / 0.6)), cw = w / cols, rh = (h - kick) / rows;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const x = -w / 2 + cw * (c + 0.5), y = kick + rh * (r + 0.5);
+        box(cw - gap * 2, rh - gap * 2, 0.018, x, y, d / 2 - 0.011, door);
+        box(Math.min(0.16, cw * 0.4), 0.014, 0.02, x, y + rh * 0.22, d / 2 + 0.006, metal);
+      }
+    } else {
+      const cols = Math.max(1, Math.round(w / 0.5)), cw = w / cols, split = h > 1.5 ? kick + (h - kick) * 0.62 : 0;
+      for (let c = 0; c < cols; c++) {
+        const x = -w / 2 + cw * (c + 0.5), hx = x + (c % 2 ? -1 : 1) * (cw / 2 - 0.05) * (cols > 1 ? 1 : 0.8);
+        const parts = split ? [[kick, split], [split, h]] : [[kick, h]];
+        for (const [y0, y1] of parts) {
+          box(cw - gap * 2, y1 - y0 - gap * 2, 0.018, x, (y0 + y1) / 2, d / 2 - 0.011, door);
+          box(0.014, Math.min(0.22, (y1 - y0) * 0.3), 0.02, hx, y0 === kick ? Math.min(y1 - 0.2, 1.0) : y0 + 0.18, d / 2 + 0.006, metal);
+        }
+      }
+    }
+  } else if (o.kind === "fridge") {
+    // 冰箱：銀白機身、上冷凍下冷藏兩片門（中間一道縫）、直的把手、底下一條通風格柵
+    const body = M(0xd9dde2), door = M(0xeef0f3), split = h * 0.68, kick = 0.05;
+    box(w, h - kick, d - 0.05, 0, kick + (h - kick) / 2, -0.025, body);
+    box(w - 0.02, kick, d - 0.1, 0, kick / 2, -0.03, dark);
+    box(w - 0.012, split - kick - 0.008, 0.045, 0, (kick + split) / 2, d / 2 - 0.0275, door);
+    box(w - 0.012, h - split - 0.008, 0.045, 0, (split + h) / 2, d / 2 - 0.0275, door);
+    box(0.022, (split - kick) * 0.45, 0.03, -w / 2 + 0.06, split - (split - kick) * 0.3, d / 2 + 0.01, metal);
+    box(0.022, (h - split) * 0.55, 0.03, -w / 2 + 0.06, split + (h - split) * 0.45, d / 2 + 0.01, metal);
   } else if (o.kind === "tv" && o.z) {
     g.add(tvSet(w, h, d, tvOn)); // 釘在牆上：只有電視那一片（背面有壁掛架）
   } else if (o.kind === "tv") {
@@ -426,7 +490,19 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     for (const p of plugs) thing(p.x, p.y, p.z, lam(p.on ? col.on : col.off, p.on ? { emissive: col.on, emissiveIntensity: 0.2 } : {}), new THREE.BoxGeometry(0.16, 0.16, 0.16), p.name);
     for (const a of fp.aps) {
       const it = fp.items[`ap:${a.id}`];
-      if (it) thing(it.x, it.y, a.z ?? AP_Z, lam(col.ap), new THREE.CylinderGeometry(0.11, 0.11, 0.07, 20), a.name);
+      if (!it) continue;
+      // 基地台：扁扁的機身、四支天線、前面一顆亮著的燈；顏色維持主色，在圖上才找得到
+      const z = a.z ?? AP_Z;
+      thing(it.x, it.y, z, lam(col.ap), new THREE.BoxGeometry(0.26, 0.05, 0.17), a.name);
+      for (const [ax, az, tilt] of [[-0.11, -0.07, 0.22], [-0.04, -0.075, 0.07], [0.04, -0.075, -0.07], [0.11, -0.07, -0.22]]) {
+        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.011, 0.17, 8), lam(col.ap));
+        ant.position.set(X(it.x) + ax - Math.sin(tilt) * 0.085, z + 0.025 + 0.085, Z(it.y) + az);
+        ant.rotation.z = tilt;
+        root.add(ant);
+      }
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.008, 0.004), new THREE.MeshBasicMaterial({ color: 0x7dffb0 }));
+      led.position.set(X(it.x), z, Z(it.y) + 0.087);
+      root.add(led);
     }
 
     // 人：站在所在區域的中間，同一間好幾個人就排開
