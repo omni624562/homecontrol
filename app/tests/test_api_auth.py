@@ -268,3 +268,11 @@ def test_floorplan_window_heights(app_module, client):
     assert "z" not in c and c["h"] == 1.0  # 門只有高度，沒有離地
     assert client.put("/api/floorplan", json={"ceil": 2.8}).json()["ceil"] == 2.8
     assert client.put("/api/floorplan", json={"meters": 12}).json()["ceil"] == 2.8  # 沒帶就不動
+
+
+def test_floorplan_wall_height(app_module, client):
+    token, _ = app_module.auth.pair(app_module.auth.new_code())
+    client.cookies.set("plughub_token", token)
+    r = client.put("/api/floorplan", json={"walls": [{"id": "w1", "x1": 0, "y1": 0, "x2": 300, "y2": 0, "h": 1.1}, {"id": "w2", "x1": 0, "y1": 0, "x2": 0, "y2": 300, "h": None}]})
+    a, b = r.json()["walls"]
+    assert a["h"] == 1.1 and "h" not in b  # 女兒牆 110 公分；另一道到天花板

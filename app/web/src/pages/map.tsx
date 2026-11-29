@@ -418,6 +418,39 @@ export function MapPage() {
       picked = (
         <>
           <Q sub={`長 ${fmt(Math.hypot(w.x2 - w.x1, w.y2 - w.y1) * mpu, 1)} 公尺`}>牆</Q>
+          <Q sub="立體地圖用">牆高</Q>
+          <Segmented label="牆高" value={w.h == null ? "full" : "part"}
+            onChange={(v) => update({ ...fp, walls: (fp.walls || []).map((x) => (x.id === w.id ? { ...x, h: v === "full" ? null : 1.1 } : x)) })}
+            options={[["full", "到天花板"], ["part", "半牆、女兒牆"]]} />
+          {w.h != null && (
+            <label className="flex max-w-32 flex-col gap-1 text-xs text-muted-foreground">高度（公分）
+              <CommitInput inputMode="numeric" className="h-10 text-foreground" value={String(Math.round(w.h * 100))}
+                onCommit={(v) => { const n = Number(v); if (Number.isFinite(n) && n > 0) update({ ...fp, walls: (fp.walls || []).map((x) => (x.id === w.id ? { ...x, h: Math.max(10, Math.min(600, n)) / 100 } : x)) }); }} />
+            </label>
+          )}
+          <p className="text-xs text-muted-foreground">陽台外側那道牆通常只有 110 公分左右，選「半牆、女兒牆」再填高度。</p>
+          {(() => {
+            // 這道牆中間有別道牆接上來的地方：可以從那裡切開，各段才能設不同的高度（一整道外牆只有陽台那一段是矮的）
+            const vx = w.x2 - w.x1, vy = w.y2 - w.y1, L2 = vx * vx + vy * vy || 1, L = Math.sqrt(L2);
+            const cuts = [...new Set((fp.walls || []).filter((x) => x.id !== w.id).flatMap((x) => [[x.x1, x.y1], [x.x2, x.y2]]).map(([x, y]) => {
+              const t = ((x - w.x1) * vx + (y - w.y1) * vy) / L2;
+              return t > 0.02 && t < 0.98 && Math.hypot(w.x1 + vx * t - x, w.y1 + vy * t - y) <= 4 ? Math.round(t * 1000) / 1000 : null;
+            }).filter((t): t is number => t != null))].sort((p, q) => p - q);
+            if (!cuts.length) return null;
+            return (
+              <Button variant="outline" className="h-10 self-start" onClick={() => {
+                const ts = [0, ...cuts, 1], base = Date.now().toString(36);
+                const parts = ts.slice(0, -1).map((t0, n) => ({ ...w, id: n ? `w${base}${n}` : w.id, x1: Math.round(w.x1 + vx * t0), y1: Math.round(w.y1 + vy * t0), x2: Math.round(w.x1 + vx * ts[n + 1]), y2: Math.round(w.y1 + vy * ts[n + 1]), t0, t1: ts[n + 1] }));
+                const doors = (fp.doors || []).map((d) => {
+                  if (d.wall !== w.id) return d;
+                  const p = parts.find((q) => d.t >= q.t0 && d.t <= q.t1) || parts[0];
+                  return { ...d, wall: p.id, t: Math.max(0, Math.min(1, (d.t - p.t0) / (p.t1 - p.t0))) };
+                });
+                update({ ...fp, walls: (fp.walls || []).flatMap((x) => (x.id === w.id ? parts.map((q) => ({ id: q.id, x1: q.x1, y1: q.y1, x2: q.x2, y2: q.y2, h: q.h ?? null })) : [x])), doors });
+                toast.success(`切成 ${parts.length} 段`, { description: `每段大約 ${fmt((L * mpu) / parts.length, 1)} 公尺上下，可以各自設高度` });
+              }}><Minus />在別道牆接上來的地方切開（{cuts.length + 1} 段）</Button>
+            );
+          })()}
           <Note>拖牆移動、拖兩端的圓點改長度（會對齊別的牆和轉角，按住 Shift 可以斜的）。按 Delete 也能刪掉。</Note>
           <Button variant="outline" className="h-10 self-start text-destructive hover:text-destructive"
             onClick={() => { update({ ...fp, walls: (fp.walls || []).filter((x) => x.id !== w.id), doors: (fp.doors || []).filter((x) => x.wall !== w.id) }); setSel(null); }}>

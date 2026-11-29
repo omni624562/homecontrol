@@ -63,7 +63,8 @@ export function topEdge(r: FpRoom): { y: number; left: number; right: number } {
   return best.y === Infinity ? { y: r.y, left: r.x, right: r.x + r.w } : best;
 }
 // 實牆：一條線段；門：開在某道牆上，t = 門的中心在牆的哪裡（0～1），w = 門寬（地圖單位），flip = 開的方向（0～3：哪一側、鉸鏈在哪頭）
-export interface FpWall { id: string; x1: number; y1: number; x2: number; y2: number }
+// h：這道牆多高（公尺），沒有 = 到天花板（陽台的女兒牆、半牆、吧台才要填）
+export interface FpWall { id: string; x1: number; y1: number; x2: number; y2: number; h?: number | null }
 // kind：win 一般窗、fwin 落地窗，沒有就是門
 // 窗：z 窗台離地多高、h 窗本身多高（公尺）；沒填用 WIN_Z、WIN_H（落地窗離地 0、高 FWIN_H）
 export interface FpDoor { id: string; wall: string; t: number; w: number; flip?: number; kind?: "win" | "fwin"; z?: number | null; h?: number | null }

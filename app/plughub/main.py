@@ -801,7 +801,8 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
         fp["rooms"] = [_fp_room(r, w, h) for r in body["rooms"][:40]] if body["rooms"] is not None else None
     if "walls" in body:  # 實牆：線段
         fp["walls"] = [{"id": str(x.get("id"))[:20], "x1": _num(x.get("x1"), 0, w), "y1": _num(x.get("y1"), 0, h),
-                        "x2": _num(x.get("x2"), 0, w), "y2": _num(x.get("y2"), 0, h)}
+                        "x2": _num(x.get("x2"), 0, w), "y2": _num(x.get("y2"), 0, h),
+                        **({"h": _num(x["h"], 0.1, 6)} if x.get("h") is not None else {})}  # h：這道牆多高（公尺）；沒有 = 到天花板
                        for x in (body["walls"] or [])[:300] if isinstance(x, dict)]
     if "doors" in body:  # 門窗：開在哪道牆、在牆的哪裡（0～1）、多寬、往哪開；kind：win 一般窗、fwin 落地窗，沒有就是門
         walls = {x["id"] for x in fp.get("walls") or []}
