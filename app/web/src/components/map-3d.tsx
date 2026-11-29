@@ -257,7 +257,9 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       const vx = t.b.x - t.a.x, vy = t.b.y - t.a.y, L2 = vx * vx + vy * vy || 1, u = ((x - t.a.x) * vx + (y - t.a.y) * vy) / L2;
       return u > 0.02 && u < 0.98 && Math.hypot(t.a.x + vx * u - x, t.a.y + vy * u - y) <= 4;
     });
-    const stretch = (e: { x: number; y: number; n: number[] }, i: number) => (e.n.length > 1 ? (e.n[0] === i ? half : -half) : onBody(e.x, e.y, i) ? -half : 0);
+    // 轉角由最高的那道牆補滿（矮牆補的話，高牆那一頭上半截會缺一塊）
+    const owner = (e: { n: number[] }) => e.n.reduce((b, j) => ((src[j].h ?? 99) > (src[b].h ?? 99) ? j : b));
+    const stretch = (e: { x: number; y: number; n: number[] }, i: number) => (e.n.length > 1 ? (owner(e) === i ? half : -half) : onBody(e.x, e.y, i) ? -half : 0);
     for (const [i, t] of tied.entries()) {
       const w = { id: t.id, x1: t.a.x, y1: t.a.y, x2: t.b.x, y2: t.b.y }, s0 = stretch(t.a, i), s1 = stretch(t.b, i);
       const dx = w.x2 - w.x1, dy = w.y2 - w.y1, L = Math.hypot(dx, dy);
@@ -280,19 +282,20 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       };
       const gaps = (fp.doors || []).filter((d) => d.wall === w.id).map((d) => ({ a: Math.max(0, d.t * L - d.w / 2), b: Math.min(L, d.t * L + d.w / 2), win: !!d.kind, doorTop: Math.min(FULL, d.h ?? DOOR_H),
         z: d.kind === "win" ? d.z ?? WIN_Z : 0, top: (d.kind === "win" ? d.z ?? WIN_Z : 0) + (d.h ?? (d.kind === "win" ? WIN_H : FWIN_H)) })).sort((p, q) => p.a - q.a);
+      // 這道牆自己的高度（陽台的女兒牆、半牆）；矮牆模式整個照比例縮，還是看得出誰高誰低
+      const k = full ? 1 : LOW / FULL, Hw = Math.min(H, (src[i].h ?? FULL) * k);
       let at = -s0;
       for (const g of gaps) {
-        piece(at, g.a, 0, H);
-        // 窗：下面是窗台、上面補到天花板，中間一片玻璃；矮牆時整個照比例縮（看得出窗台高低）
-        const k = full ? 1 : LOW / FULL;
+        piece(at, g.a, 0, Hw);
+        // 窗：下面是窗台、上面補到牆頂，中間一片玻璃
         if (g.win) {
-          piece(g.a, g.b, 0, Math.min(H, g.z * k));
-          piece(g.a, g.b, Math.min(H, g.z * k), Math.min(H, g.top * k), glass, 0.03);
-          piece(g.a, g.b, Math.min(H, g.top * k), H);
-        } else if (full) piece(g.a, g.b, g.doorTop, H);
+          piece(g.a, g.b, 0, Math.min(Hw, g.z * k));
+          piece(g.a, g.b, Math.min(Hw, g.z * k), Math.min(Hw, g.top * k), glass, 0.03);
+          piece(g.a, g.b, Math.min(Hw, g.top * k), Hw);
+        } else if (full) piece(g.a, g.b, Math.min(Hw, g.doorTop), Hw);
         at = Math.max(at, g.b);
       }
-      piece(at, L + s1, 0, H);
+      piece(at, L + s1, 0, Hw);
     }
 
     // 家具
