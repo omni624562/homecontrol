@@ -761,11 +761,17 @@ export function MapCanvas({
             {edit && tool === "select" && doors.map(({ dr, w }) => {
               const g = doorGeom(w!, dr);
               return (
-                <circle key={`hit-${dr.id}`} cx={(g.a[0] + g.b[0]) / 2} cy={(g.a[1] + g.b[1]) / 2} r={Math.max(g.w / 2, 12 * k)} fill="transparent"
+                // 點得到的範圍只有開口那一段牆（加寬一點好點）。以前是一個跟門窗一樣寬的圓，寬的窗會蓋住旁邊的家具，點家具變成選到窗
+                <line key={`hit-${dr.id}`} x1={g.a[0]} y1={g.a[1]} x2={g.b[0]} y2={g.b[1]} stroke="transparent" strokeWidth={Math.max(ww(w!) + 8 * k, 20 * k)}
                   className={Math.abs(w!.x1 - w!.x2) > Math.abs(w!.y1 - w!.y2) ? "cursor-ew-resize" : "cursor-ns-resize"}
-                  onPointerDown={(e) => startDrag(e, { kind: "door", id: dr.id })}><title>{dr.kind ? "窗" : "門"}：沿著牆拖曳</title></circle>
+                  onPointerDown={(e) => startDrag(e, { kind: "door", id: dr.id })}><title>{dr.kind ? "窗" : "門"}：沿著牆拖曳</title></line>
               );
             })}
+            {/* 很薄的東西（掛在牆上的電視）整個在牆的點選範圍裡，會點不到：在最上面再補一塊它自己的 */}
+            {edit && tool === "select" && (fp.objs || []).filter((o) => Math.min(o.w, o.d) * meterU < 16 * k).map((o) => (
+              <rect key={`hit-${o.id}`} transform={`translate(${o.x} ${o.y}) rotate(${o.rot})`} x={(-o.w * meterU) / 2} y={(-o.d * meterU) / 2} width={o.w * meterU} height={o.d * meterU}
+                fill="transparent" className="cursor-move" onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })} />
+            ))}
           </g>
         );
       })()}
