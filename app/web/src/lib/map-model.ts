@@ -77,7 +77,7 @@ export const WIN_Z = 0.9, WIN_H = 1.2, FWIN_H = 2.1, DOOR_H = 2.1, CEIL = 2.5; /
 export interface FpAp { id: string; name: string; ssid?: string | null; node?: string | null; z?: number | null }
 export interface FpItem { x: number; y: number; z?: number | null }
 // 家具、物件：x,y 是中心（地圖單位）；w 寬、d 深、h 高（公尺）；rot 轉幾度；z 離地多高（公尺，釘在牆上的電視、吊櫃）
-export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number; z?: number; plug?: string | null; manual?: boolean }
+export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number; z?: number; plug?: string | null; manual?: boolean; watts?: number | null; cct?: "warm" | "neutral" | "cool" | null }
 // 釘在牆上的電視：只有螢幕那一片
 export const TV_WALL = { w: 1.25, d: 0.08, h: 0.72, z: 1.0 };
 // 內建的種類：名稱、預設的寬／深／高（公尺）

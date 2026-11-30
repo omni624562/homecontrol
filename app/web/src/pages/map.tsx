@@ -616,6 +616,18 @@ export function MapPage() {
               {plugOpts.map((x) => <SelectItem key={x.id} value={x.id}>{x.label}</SelectItem>)}
             </SelectContent>
           </Select>
+          {["lamp", "uplamp", "desklamp", "downlight", "striplight"].includes(o.kind) && (
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex max-w-28 flex-col gap-1 text-xs text-muted-foreground">瓦數
+                <CommitInput inputMode="decimal" className="h-10 text-foreground" placeholder="不知道" value={o.watts ? String(o.watts) : ""}
+                  onCommit={(v) => { const n = Number(v); setObj({ watts: v.trim() && Number.isFinite(n) && n > 0 ? Math.min(500, n) : null }); }} />
+              </label>
+              <div className="flex flex-col gap-1 text-xs text-muted-foreground">色溫
+                <Segmented label="色溫" value={o.cct || "warm"} onChange={(v) => setObj({ cct: v })} options={[["warm", "黃光"], ["neutral", "自然光"], ["cool", "白光"]]} />
+              </div>
+              <p className="w-full text-xs text-muted-foreground">立體圖「晚上」照多亮、什麼顏色，照這兩個算（估的，不是實際照度）。</p>
+            </div>
+          )}
           {o.plug && (
             <>
               <Q>插座開了，它會自己開嗎</Q>
@@ -844,7 +856,7 @@ export function MapPage() {
           {/* 地圖一律縮到放得下（不用左右滑）；要看細節就放大 */}
           {view3d && !edit ? (
             <Suspense fallback={<p className="py-16 text-center text-sm text-muted-foreground">載入立體地圖…</p>}>
-              <Map3D fp={fp} devs={devs} people={past != null ? [] : people} isOn={isOn} overlay={layer3d} links={links} cover={cover ? { cells: cover, step: covStep } : null} />
+              <Map3D sun={state?.sun} fp={fp} devs={devs} people={past != null ? [] : people} isOn={isOn} overlay={layer3d} links={links} cover={cover ? { cells: cover, step: covStep } : null} />
             </Suspense>
           ) : (
           <div>
