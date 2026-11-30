@@ -53,21 +53,35 @@ const Note = ({ children, icon: I, tone }: { children: ReactNode; icon?: React.E
 );
 
 // 高度選單（公尺）；目前的值不在選項裡就多一個
-function HeightSelect({ value, opts, onChange }: { value: number; opts: [number, string][]; onChange: (v: number) => void }) {
-  const known = opts.some(([v]) => Math.abs(v - value) < 0.01);
-  const cur = known ? String(opts.find(([v]) => Math.abs(v - value) < 0.01)![0]) : String(value);
+// 高度：先挑常見的，挑「自己填」就出現公分欄位。same 有給的話多一個「跟本體一樣」（值是 null）
+function HeightSelect({ value, opts, onChange, same, label = "高度" }: { value: number | null; opts: [number, string][]; onChange: (v: number | null) => void; same?: string; label?: string }) {
+  const hit = value == null ? null : opts.find(([v]) => Math.abs(v - value) < 0.005);
+  const [custom, setCustom] = useState(value != null && !hit);
+  const cur = value == null ? "same" : custom || !hit ? "custom" : String(hit[0]);
   return (
-    <Select value={cur} onValueChange={(v) => onChange(Number(v))}>
-      <SelectTrigger className="w-full bg-background" aria-label="高度"><SelectValue /></SelectTrigger>
-      <SelectContent>
-        {opts.map(([v, l]) => <SelectItem key={v} value={String(v)}>{l}（{v} 公尺）</SelectItem>)}
-        {!known && <SelectItem value={String(value)}>{value} 公尺</SelectItem>}
-      </SelectContent>
-    </Select>
+    <div className="flex gap-2">
+      <Select value={cur} onValueChange={(v) => {
+        if (v === "custom") { setCustom(true); if (value == null) onChange(opts[0][0]); return; }
+        setCustom(false);
+        onChange(v === "same" ? null : Number(v));
+      }}>
+        <SelectTrigger className="min-w-0 flex-1 bg-background" aria-label={label}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {same && <SelectItem value="same">{same}</SelectItem>}
+          {opts.map(([v, l]) => <SelectItem key={v} value={String(v)}>{l}（{v} 公尺）</SelectItem>)}
+          <SelectItem value="custom">自己填</SelectItem>
+        </SelectContent>
+      </Select>
+      {cur === "custom" && value != null && (
+        <label className="flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground">
+          <CommitInput inputMode="numeric" className="h-9 w-20 text-foreground" aria-label={`${label}（公分）`} value={String(Math.round(value * 100))}
+            onCommit={(v) => { const n = Number(v); if (Number.isFinite(n)) onChange(Math.max(0, Math.min(400, Math.round(n))) / 100); }} />
+          公分
+        </label>
+      )}
+    </div>
   );
 }
-
-// 失焦或按 Enter 才存的文字欄
 function CommitInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void } & Omit<React.ComponentProps<typeof Input>, "value" | "onChange">) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
@@ -664,7 +678,7 @@ export function MapPage() {
             </>
           )}
           <Q sub="放高一點，訊號線才會穿過人的身體">放的高度</Q>
-          <HeightSelect value={a.z ?? AP_Z} opts={AP_HEIGHTS} onChange={(z) => setAp({ z })} />
+          <HeightSelect key={a.id} value={a.z ?? AP_Z} opts={AP_HEIGHTS} onChange={(z) => setAp({ z })} />
           <Note>{links.filter((l) => l.ap.id === a.id).length} 台裝置連到這裡</Note>
         </>
       );
@@ -684,20 +698,13 @@ export function MapPage() {
           <div className="text-base font-semibold leading-snug">{d.full}</div>
           <Note>訊號 {d.rssi ?? "—"} dBm{linkTxt ? <>・{linkTxt}</> : null}</Note>
           <Q>{d.router ? "放在多高" : d.plugs.some((p) => fp.items[`o:${p.id}`]) ? "本體（收 Wi-Fi 的那一頭）在多高" : "插在多高"}</Q>
-          <HeightSelect value={fp.items[d.key].z ?? DEV_Z} opts={DEV_HEIGHTS} onChange={(z) => update({ ...fp, items: { ...fp.items, [d.key]: { ...fp.items[d.key], z } } })} />
+          <HeightSelect key={d.key} value={fp.items[d.key].z ?? DEV_Z} opts={DEV_HEIGHTS} onChange={(z) => update({ ...fp, items: { ...fp.items, [d.key]: { ...fp.items[d.key], z } } })} />
           {d.plugs.filter((p) => fp.items[`o:${p.id}`]).map((p) => {
             const k = `o:${p.id}`, z = fp.items[k].z;
             return (
               <div key={k}>
                 <Q sub="這一孔用延長線拉到別的地方，高度可以跟本體不一樣">「{p.name}」這一孔在多高</Q>
-                <Select value={z == null ? "same" : String(z)} onValueChange={(v) => update({ ...fp, items: { ...fp.items, [k]: { ...fp.items[k], z: v === "same" ? null : Number(v) } } })}>
-                  <SelectTrigger className="w-full bg-background" aria-label={`${p.name}的高度`}><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="same">跟本體一樣</SelectItem>
-                    {DEV_HEIGHTS.map(([v, l]) => <SelectItem key={v} value={String(v)}>{l}（{v} 公尺）</SelectItem>)}
-                    {z != null && !DEV_HEIGHTS.some(([v]) => v === z) && <SelectItem value={String(z)}>{z} 公尺</SelectItem>}
-                  </SelectContent>
-                </Select>
+                <HeightSelect value={z ?? null} opts={DEV_HEIGHTS} same="跟本體一樣" label={`${p.name}的高度`} onChange={(v) => update({ ...fp, items: { ...fp.items, [k]: { ...fp.items[k], z: v } } })} />
               </div>
             );
           })}
