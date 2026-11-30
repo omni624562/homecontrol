@@ -684,10 +684,10 @@ export function MapCanvas({
             onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })}>
             <g transform={`rotate(${o.rot})`}>
               <rect x={-w / 2} y={-d / 2} width={w} height={d} rx={Math.min(4, w / 6, d / 6)}
-                className={cn("fill-muted", isSel ? "stroke-primary" : "stroke-muted-foreground/60")} strokeWidth={isSel ? 2.5 : 1.2} />
-              <line x1={-w / 2 + 2} y1={d / 2 - 1.5} x2={w / 2 - 2} y2={d / 2 - 1.5} className={isSel ? "stroke-primary" : "stroke-muted-foreground/60"} strokeWidth={3} strokeLinecap="round" />
+                className={cn(o.kind === "pillar" ? "fill-foreground" : "fill-muted", isSel ? "stroke-primary" : o.kind === "pillar" ? "stroke-foreground" : "stroke-muted-foreground/60")} fillOpacity={o.kind === "pillar" ? 0.75 : 1} strokeWidth={isSel ? 2.5 : 1.2} />
+              {o.kind !== "pillar" && <line x1={-w / 2 + 2} y1={d / 2 - 1.5} x2={w / 2 - 2} y2={d / 2 - 1.5} className={isSel ? "stroke-primary" : "stroke-muted-foreground/60"} strokeWidth={3} strokeLinecap="round" />}
             </g>
-            {Math.min(w, d) > 14 * k && <text textAnchor="middle" y={4 * k} className="pointer-events-none select-none fill-muted-foreground" style={{ fontSize: 11 * k }}>{label}</text>}
+            {Math.min(w, d) > 14 * k && (o.kind !== "pillar" || o.name) && <text textAnchor="middle" y={4 * k} className={cn("pointer-events-none select-none", o.kind === "pillar" ? "fill-background" : "fill-muted-foreground")} style={{ fontSize: 11 * k }}>{label}</text>}
           </g>
         );
       })}

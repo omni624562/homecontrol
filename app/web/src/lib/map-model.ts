@@ -92,6 +92,7 @@ export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: 
   fridge: { name: "冰箱", w: 0.7, d: 0.7, h: 1.8 },
   dishwasher: { name: "洗碗機", w: 0.6, d: 0.57, h: 0.82 },
   oven: { name: "烤箱", w: 1.0, d: 0.85, h: 1.5 }, // 層爐加發酵箱；尺寸是預設值，照實際的改
+  pillar: { name: "柱子", w: 0.6, d: 0.6, h: 2.8 }, // 結構柱：畫成跟牆一樣、頂到天花板；可以跟牆疊在一起
   box: { name: "其他", w: 0.6, d: 0.6, h: 0.6 },
 };
 export interface Floorplan {
@@ -328,7 +329,8 @@ function segHit(x1: number, y1: number, x2: number, y2: number, x3: number, y3: 
 
 // 家具不能卡在牆裡：放在 (x, y) 會壓到牆的話，往它那一側推到貼著牆面。回傳可以放的位置。
 // 家具用轉過之後的外框算（斜放的會寬一點）；只看水平、垂直的牆（斜牆不管）
-export function clearOfWalls(fp: Floorplan, o: Pick<FpObj, "w" | "d" | "rot">, x: number, y: number): { x: number; y: number } {
+export function clearOfWalls(fp: Floorplan, o: Pick<FpObj, "w" | "d" | "rot"> & { kind?: string }, x: number, y: number): { x: number; y: number } {
+  if (o.kind === "pillar") return { x: Math.round(Math.max(0, Math.min(fp.w, x))), y: Math.round(Math.max(0, Math.min(fp.h, y))) }; // 柱子本來就在牆裡、牆角
   const u = fp.w / (fp.meters || 12), r = (o.rot * Math.PI) / 180, c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r));
   const hx = ((o.w * c + o.d * s) * u) / 2, hy = ((o.w * s + o.d * c) * u) / 2, EPS = 0.5;
   for (let pass = 0; pass < 4; pass++) {
