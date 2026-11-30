@@ -367,7 +367,9 @@ export function MapCanvas({
       const dy = pt.y - start.y;
       const f = fpRef.current;
       if (origItem) {
-        onChange({ ...f, items: { ...f.items, [d.id]: { ...(f.items[d.id] || {}), x: clamp(origItem.x + dx, 0, f.w), y: clamp(origItem.y + dy, 0, f.h) } } });
+        // 插座、基地台不會在牆裡面：拖進牆就停在牆面（牆上的插座就是貼著牆面）
+        const at = clearOfWalls(f, { w: 0, d: 0, rot: 0 }, clamp(origItem.x + dx, 0, f.w), clamp(origItem.y + dy, 0, f.h));
+        onChange({ ...f, items: { ...f.items, [d.id]: { ...(f.items[d.id] || {}), x: at.x, y: at.y } } });
         return;
       }
       const o = origRoom!;
