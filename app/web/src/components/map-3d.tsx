@@ -256,9 +256,13 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
   // 只有畫面上看得出差別的東西變了才重畫（開關狀態、人在哪）
   const plugs = useMemo(() => devs.flatMap((d) => d.plugs.map((p, i) => {
     const it = fp.items[`o:${p.id}`] || fp.items[d.key];
-    return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
+    // 拉出去的孔沒有自己的高度，跟本體一樣高
+    return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? fp.items[d.key]?.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
   }).filter((x) => x != null)), [devs, fp.items, isOn]);
-  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
+  // 多孔插座的孔全都拉出去了，本體（收 Wi-Fi 的地方）原地就沒東西，要另外畫
+  const bodies = useMemo(() => devs.filter((d) => fp.items[d.key] && d.plugs.length > 1 && d.plugs.every((p) => fp.items[`o:${p.id}`]))
+    .map((d) => ({ name: d.name || d.full, x: fp.items[d.key].x, y: fp.items[d.key].y, z: fp.items[d.key].z ?? DEV_Z })), [devs, fp.items]);
+  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
     overlay, overlay === "signal" ? links.map((l) => [l.dev.key, l.ap.id, l.q, l.guess]) : 0, overlay === "coverage" && cover ? [cover.step, cover.cells.length, cover.cells.reduce((a, c) => a + c.v, 0)] : 0]);
 
   // 開一次：畫布、鏡頭、可以轉的控制
@@ -537,6 +541,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       }
     };
     for (const p of plugs) thing(p.x, p.y, p.z, lam(p.on ? col.on : col.off, p.on ? { emissive: col.on, emissiveIntensity: 0.2 } : {}), new THREE.BoxGeometry(0.16, 0.16, 0.16), p.name);
+    for (const b of bodies) thing(b.x, b.y, b.z, lam(col.off), new THREE.BoxGeometry(0.3, 0.06, 0.08), b.name);
     for (const a of fp.aps) {
       const it = fp.items[`ap:${a.id}`];
       if (!it) continue;
