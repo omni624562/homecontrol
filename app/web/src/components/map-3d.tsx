@@ -405,6 +405,19 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         return (o === i ? Math.max(...e.n.filter((j) => j !== i).map(th)) : -th(o)) / 2 / S;
       }
       const b = onBody(e.x, e.y, i);
+      if (b < 0) {
+        // 差一小段（25 公分以內）沒畫到前面那道牆：伸過去接起來，不然立體圖會留一條人過不去的細縫
+        const t = tied[i], out = e === t.a ? -1 : 1, L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y) || 1, ux = ((t.b.x - t.a.x) / L) * out, uy = ((t.b.y - t.a.y) / L) * out;
+        for (let d = 1; d <= 0.25 / S; d++) {
+          const px = e.x + ux * d, py = e.y + uy * d;
+          const j = tied.findIndex((q, k) => {
+            if (k === i) return false;
+            const vx = q.b.x - q.a.x, vy = q.b.y - q.a.y, u = Math.max(0, Math.min(1, ((px - q.a.x) * vx + (py - q.a.y) * vy) / (vx * vx + vy * vy || 1)));
+            return Math.abs(ux * vx + uy * vy) < 0.3 * Math.hypot(vx, vy) && Math.hypot(q.a.x + vx * u - px, q.a.y + vy * u - py) <= 1; // 只接橫在前面的牆，同方向的不算
+          });
+          if (j >= 0) return Math.max(d + 1 - th(j) / 2 / S, th(i) / 2 / S); // 伸到那道牆的牆面；本來就伸得到的（對面是厚牆）不變
+        }
+      }
       // 沒接到別道牆的那一頭多伸半個牆厚（跟平面圖的方頭一樣）：端點差一點沒對到的厚牆，看起來才會連在一起
       return (b >= 0 ? -th(b) : th(i)) / 2 / S;
     };
