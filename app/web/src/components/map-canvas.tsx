@@ -685,8 +685,8 @@ export function MapCanvas({
         const at = o.plug ? plugAt[o.plug] : null;
         return at ? <line key={`cord-${o.id}`} x1={at.x} y1={at.y} x2={o.x} y2={o.y} stroke="var(--muted-foreground)" strokeOpacity={0.6} strokeWidth={1.2 * k} strokeDasharray={`${3 * k} ${3 * k}`} className="pointer-events-none" /> : null;
       })}
-      {(fp.objs || []).map((o) => {
-        // 家具：照實際大小畫成一塊，正面那一邊畫粗（看得出朝哪）
+      {[...(fp.objs || [])].sort((a, b) => (a.z || 0) - (b.z || 0)).map((o) => {
+        // 家具：照實際大小畫成一塊（放得高的後畫，例如櫃子上的電視疊在櫃子上面），正面那一邊畫粗（看得出朝哪）
         const u = fp.w / (fp.meters || 12), w = o.w * u, d = o.d * u;
         const isSel = edit && sel?.kind === "obj" && sel.id === o.id;
         const label = o.name || OBJ_KINDS[o.kind]?.name || "";
