@@ -495,6 +495,8 @@ class Hub(PresenceMixin, OwedMixin):
         """Chromecast：每 10 分鐘在家裡的裝置裡找一次，平常每 5 秒讀一次狀態，有變才通知前端。"""
         if not self.casts.ok:
             return
+        if self.casts.last_scan == 0:
+            await asyncio.to_thread(self.casts.listen)
         if time.time() - self.casts.last_scan > castlib.SCAN_EVERY:
             ips = {c.get("ip") for c in self.router.clients.values() if c.get("ip")}
             try:
