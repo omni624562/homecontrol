@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Square, Trash2, Wifi, WifiOff, X } from "lucide-react";
+import { AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Wifi, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -159,10 +159,33 @@ export function MapPage() {
       api("PUT", "/api/floorplan", fpPayload(fpRef.current)).catch((err) => toast.error("地圖沒有存到", { description: (err as Error).message }));
     }, 400);
   }, []);
+  // 復原／重做：每次改動前把舊的地圖記下來；連續的改動（拖曳中每一步）間隔不到 0.7 秒算同一步
+  const hist = useRef<{ undo: Floorplan[]; redo: Floorplan[]; t: number }>({ undo: [], redo: [], t: 0 });
+  const [histN, setHistN] = useState({ u: 0, r: 0 });
   const update = useCallback((f: Floorplan) => {
+    const h = hist.current, now = Date.now();
+    if (fpRef.current && now - h.t > 700) {
+      h.undo.push(fpRef.current);
+      if (h.undo.length > 100) h.undo.shift();
+    }
+    h.t = now;
+    h.redo = [];
+    setHistN({ u: h.undo.length, r: 0 });
     setFp(f);
     save();
   }, [setFp, save]);
+  const undo = useCallback((back = true) => {
+    const h = hist.current, from = back ? h.undo : h.redo, to = back ? h.redo : h.undo;
+    const f = from.pop();
+    if (!f || !fpRef.current) return;
+    to.push(fpRef.current);
+    h.t = 0;
+    setHistN({ u: h.undo.length, r: h.redo.length });
+    setFp(f);
+    save();
+  }, [setFp, save]);
+  // 刪掉東西後下面跳出「復原」
+  const removed = useCallback((what: string) => toast(`已${what}`, { action: { label: "復原", onClick: () => undo() }, duration: 6000 }), [undo]);
 
   const devs = useMemo(() => mapDevices(state?.plugs || [], sense), [state?.plugs, sense]);
   // 連線、訊號模型、預估覆蓋（地圖或裝置變了才重算）
@@ -295,6 +318,11 @@ export function MapPage() {
       if ((e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
       const f = fpRef.current;
       if (e.key === "Escape") setTool("select");
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
+        e.preventDefault();
+        undo(e.key.toLowerCase() === "z" && !e.shiftKey);
+        return;
+      }
       const arrow = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
       if (arrow && sel && (sel.kind === "wall" || sel.kind === "obj")) {
         e.preventDefault();
@@ -306,6 +334,7 @@ export function MapPage() {
         e.preventDefault();
         update({ ...f, objs: (f.objs || []).filter((x) => x.id !== sel.id) });
         setSel(null);
+        removed("拿掉");
         return;
       }
       if ((e.key === "Delete" || e.key === "Backspace") && f && sel && (sel.kind === "wall" || sel.kind === "door")) {
@@ -314,11 +343,12 @@ export function MapPage() {
           ? { ...f, walls: (f.walls || []).filter((x) => x.id !== sel.id), doors: (f.doors || []).filter((x) => x.wall !== sel.id) }
           : { ...f, doors: (f.doors || []).filter((x) => x.id !== sel.id) });
         setSel(null);
+        removed(sel.kind === "wall" ? "刪掉牆" : "刪掉");
       }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [edit, sel, update, nudge]);
+  }, [edit, sel, update, nudge, undo, removed]);
 
   const pick = (s: MapSel) => {
     setSel(s);
@@ -410,7 +440,7 @@ export function MapPage() {
   if (edit && !sel)
     picked = (
       <>
-        <Note>{tool === "wall" ? "畫牆：在地圖上按住，拖到牆的另一端放開。會自動對齊別的牆和區域的轉角；按住 Shift 可以畫斜的。畫完按「選取」或 Esc。" : tool === "door" ? "放門：點一道牆，就在那裡開一扇門（預設 90 公分）。之後可以選它改寬度、換開門方向。" : tool === "window" ? "放窗：點一道牆，就在那裡開一扇窗（預設一般窗 120 公分）。之後可以選它改成落地窗、改寬度。" : "點區域、裝置、家具、牆、門或 Wi-Fi 基地台可以選取、拖曳移動。按「家具」加一件，再選它是沙發、床還是別的。選了區域可以拖轉角、拖牆改形狀。上面的「畫牆」「放門」「放窗」可以加上實牆和門窗。"}</Note>
+        <Note>{tool === "wall" ? "畫牆：在地圖上按住，拖到牆的另一端放開。會自動對齊別的牆和區域的轉角；按住 Shift 可以畫斜的。畫完按「選取」或 Esc。" : tool === "door" ? "放門：點一道牆，就在那裡開一扇門（預設 90 公分）。之後可以選它改寬度、換開門方向。" : tool === "window" ? "放窗：點一道牆，就在那裡開一扇窗（預設一般窗 120 公分）。之後可以選它改成落地窗、改寬度。" : "點區域、裝置、家具、牆、門或 Wi-Fi 基地台可以選取、拖曳移動；區域要先點一下選起來才拖得動。放大後，按住沒選的區域或空白處拖曳是移動整張圖（手機也可以兩指）。按錯了按上面的 ↶ 復原。按「家具」加一件，再選它是沙發、床還是別的。選了區域可以拖轉角、拖牆改形狀。上面的「畫牆」「放門」「放窗」可以加上實牆和門窗。"}</Note>
         <Q sub="用來算距離">地圖的實際寬度</Q>
         <div className="flex items-center gap-2">
           <CommitInput
@@ -443,7 +473,7 @@ export function MapPage() {
             <Confirm
               trigger={<Button variant="outline" className="h-10 text-destructive hover:text-destructive"><Trash2 />移除</Button>}
               title="從地圖移除這個區域？" text="只影響地圖，家庭中控的區域設定不變。" ok="移除"
-              onOk={() => { update({ ...fp, rooms: fp.rooms!.filter((x) => x.id !== r.id) }); setSel(null); }}
+              onOk={() => { update({ ...fp, rooms: fp.rooms!.filter((x) => x.id !== r.id) }); setSel(null); removed("移除區域"); }}
             />
           </div>
           <Note>拖<b>圓點</b>（轉角）改大小、形狀；拖<b>牆中間的短條</b>把整道牆推進、拉出。<br />L 形：在要缺一塊的那個<b>圓點上按兩下</b>，角會切掉一塊，再拖新的圓點調整大小。<br />凹字形：在<b>短條上按兩下</b>，那道牆多兩個轉角，再把中間那段推進去或拉出來。<br />推平的轉角會自動消失。</Note>
@@ -508,7 +538,7 @@ export function MapPage() {
           })()}
           <Note>拖牆移動、拖兩端的圓點改長度（會對齊別的牆和轉角，按住 Shift 可以斜的）。按 Delete 也能刪掉。</Note>
           <Button variant="outline" className="h-10 self-start text-destructive hover:text-destructive"
-            onClick={() => { update({ ...fp, walls: (fp.walls || []).filter((x) => x.id !== w.id), doors: (fp.doors || []).filter((x) => x.wall !== w.id) }); setSel(null); }}>
+            onClick={() => { update({ ...fp, walls: (fp.walls || []).filter((x) => x.id !== w.id), doors: (fp.doors || []).filter((x) => x.wall !== w.id) }); setSel(null); removed("刪掉牆"); }}>
             <Trash2 />刪掉這道牆{(fp.doors || []).some((x) => x.wall === w.id) ? "（和上面的門窗）" : ""}
           </Button>
         </>
@@ -543,7 +573,7 @@ export function MapPage() {
             </label>
           </div>
           <p className="text-xs text-muted-foreground">立體地圖會照這個高度畫：下面是窗台、中間是玻璃。氣窗可以填離地 180、窗高 40 這樣。</p>
-          <Button variant="outline" className="h-10 w-fit text-destructive hover:text-destructive" onClick={() => { update({ ...fp, doors: (fp.doors || []).filter((x) => x.id !== d.id) }); setSel(null); }}><Trash2 />刪掉</Button>
+          <Button variant="outline" className="h-10 w-fit text-destructive hover:text-destructive" onClick={() => { update({ ...fp, doors: (fp.doors || []).filter((x) => x.id !== d.id) }); setSel(null); removed(d.kind ? "刪掉窗" : "刪掉門"); }}><Trash2 />刪掉</Button>
           <Note>沿著牆拖曳可以移動窗的位置。一般窗畫成牆上的細框，落地窗多畫兩片拉門的樣子。</Note>
         </>
       );
@@ -561,7 +591,7 @@ export function MapPage() {
           </label>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="h-10" onClick={() => setDoor({ flip: ((d.flip || 0) + 1) % 4 })}><FlipHorizontal2 />換開門方向</Button>
-            <Button variant="outline" className="h-10 text-destructive hover:text-destructive" onClick={() => { update({ ...fp, doors: (fp.doors || []).filter((x) => x.id !== d.id) }); setSel(null); }}><Trash2 />刪掉</Button>
+            <Button variant="outline" className="h-10 text-destructive hover:text-destructive" onClick={() => { update({ ...fp, doors: (fp.doors || []).filter((x) => x.id !== d.id) }); setSel(null); removed(d.kind ? "刪掉窗" : "刪掉門"); }}><Trash2 />刪掉</Button>
           </div>
           <Note>沿著牆拖曳可以移動門的位置。「換開門方向」每按一次換一種（往裡、往外、鉸鏈在左、在右）。</Note>
         </>
@@ -677,7 +707,7 @@ export function MapPage() {
               update({ ...fp, objs: [...(fp.objs || []), { ...o, id, ...clearOfWalls(fp, o, Math.min(fp.w, o.x + 30), Math.min(fp.h, o.y + 30)) }] });
               setSel({ kind: "obj", id });
             }}><Copy />再放一個一樣的</Button>
-            <Button variant="outline" className="h-10 text-destructive hover:text-destructive" onClick={() => { update({ ...fp, objs: (fp.objs || []).filter((x) => x.id !== o.id) }); setSel(null); }}><Trash2 />拿掉</Button>
+            <Button variant="outline" className="h-10 text-destructive hover:text-destructive" onClick={() => { update({ ...fp, objs: (fp.objs || []).filter((x) => x.id !== o.id) }); setSel(null); removed("拿掉"); }}><Trash2 />拿掉</Button>
           </div>
           <Note>在地圖上直接拖可以移動。按 Delete 也能拿掉。</Note>
         </>
@@ -770,7 +800,7 @@ export function MapPage() {
             );
           })}
           {edit && (
-            <Button variant="outline" size="sm" onClick={() => { const items = { ...fp.items }; delete items[d.key]; update({ ...fp, items }); setSel(null); }}>
+            <Button variant="outline" size="sm" onClick={() => { const items = { ...fp.items }; delete items[d.key]; update({ ...fp, items }); setSel(null); removed("從地圖拿下來"); }}>
               從地圖拿下來
             </Button>
           )}
@@ -807,6 +837,10 @@ export function MapPage() {
                 {([["select", MousePointer2, "選取"], ["wall", Minus, "畫牆"], ["door", DoorOpen, "放門"], ["window", AppWindow, "放窗"]] as const).map(([t, I, label]) => (
                   <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} className="h-8" aria-pressed={tool === t} onClick={() => setTool(t)}><I />{label}</Button>
                 ))}
+              </div>
+              <div className="flex gap-1">
+                <Button variant="outline" size="icon" className="size-8" aria-label="復原" title="復原（Ctrl+Z）" disabled={!histN.u} onClick={() => undo()}><Undo2 /></Button>
+                <Button variant="outline" size="icon" className="size-8" aria-label="重做" title="重做（Ctrl+Shift+Z）" disabled={!histN.r} onClick={() => undo(false)}><Redo2 /></Button>
               </div>
               <Button variant="outline" size="sm" onClick={() => {
                 const id = `r${Date.now().toString(36)}`;
