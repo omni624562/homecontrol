@@ -326,11 +326,12 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
   overlay?: "none" | "signal" | "coverage"; links?: MapLink[]; cover?: { cells: CoverCell[]; step: number } | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; ctl: OrbitControls; root: THREE.Group; dirty: boolean; spin: THREE.Object3D[] } | null>(null);
+  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; ctl: OrbitControls; root: THREE.Group; dirty: boolean; spin: THREE.Object3D[]; amb: THREE.AmbientLight; sun: THREE.DirectionalLight } | null>(null);
   const [failed, setFailed] = useState(false);
   const [top, setTop] = useState(false);
   const [full, setFull] = useState(false);
   const [names, setNames] = useState(false);
+  const [night, setNight] = useState(false);
   const [theme, setTheme] = useState(0);
 
   // 只有畫面上看得出差別的東西變了才重畫（開關狀態、人在哪）
@@ -350,7 +351,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
   // 多孔插座的孔全都拉出去了，本體（收 Wi-Fi 的地方）原地就沒東西，要另外畫
   const bodies = useMemo(() => devs.filter((d) => fp.items[d.key] && d.plugs.length > 1 && d.plugs.every((p) => fp.items[`o:${p.id}`]))
     .map((d) => ({ name: d.name || d.full, x: fp.items[d.key].x, y: fp.items[d.key].y, z: fp.items[d.key].z ?? DEV_Z })), [devs, fp.items]);
-  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, cords, plugState, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
+  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, cords, plugState, people.map((p) => [p.id, p.name, p.room]), full, names, night, theme,
     overlay, overlay === "signal" ? links.map((l) => [l.dev.key, l.ap.id, l.q, l.guess]) : 0, overlay === "coverage" && cover ? [cover.step, cover.cells.length, cover.cells.reduce((a, c) => a + c.v, 0)] : 0]);
 
   // 開一次：畫布、鏡頭、可以轉的控制
@@ -367,7 +368,12 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     el.appendChild(renderer.domElement);
     renderer.domElement.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
     const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, 1, 0.1, 300), root = new THREE.Group();
-    scene.add(root, new THREE.AmbientLight(0xffffff, 1.7));
+    const amb = new THREE.AmbientLight(0xffffff, 1.7);
+    scene.add(root, amb);
+    // 晚上模式的燈會照出影子；影子只在場景重蓋時算一次，轉視角不用重算
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
     const sun = new THREE.DirectionalLight(0xffffff, 1.0);
     sun.position.set(6, 12, 4);
     scene.add(sun);
@@ -376,7 +382,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     ctl.maxPolarAngle = Math.PI / 2 - 0.08;
     ctl.minDistance = 3;
     ctl.maxDistance = 80;
-    const T = { renderer, scene, cam, ctl, root, dirty: true, spin: [] as THREE.Object3D[] };
+    const T = { renderer, scene, cam, ctl, root, dirty: true, spin: [] as THREE.Object3D[], amb, sun };
     three.current = T;
     ctl.addEventListener("change", () => { T.dirty = true; });
     const fit = () => {
@@ -442,7 +448,12 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     root.clear();
     const S = (fp.meters || 12) / fp.w, X = (x: number) => (x - fp.w / 2) * S, Z = (y: number) => (y - fp.h / 2) * S;
     const col = { floor: cssColor("--card"), lit: new THREE.Color(1, 0.62, 0.12), wall: cssColor("--muted-foreground"), furn: new THREE.Color(0.52, 0.36, 0.2), on: new THREE.Color(1, 0.33, 0.0), off: cssColor("--muted-foreground"), ap: cssColor("--primary"), person: cssColor("--primary") };
-    T.renderer.setClearColor(cssColor("--muted"));
+    // 晚上：環境光幾乎關掉，只剩一點偏藍的月光；開著的燈在後面加成真的光源
+    T.renderer.setClearColor(night ? new THREE.Color(0x070b16) : cssColor("--muted"));
+    T.amb.intensity = night ? 0.16 : 1.7;
+    T.amb.color.set(night ? 0x9fb4ff : 0xffffff);
+    T.sun.intensity = night ? 0.06 : 1.0;
+    const lamps: { x: number; y: number; z: number; spot: boolean; color: number; power: number }[] = [];
     const dark = cssColor("--card").getHSL({ h: 0, s: 0, l: 0 }).l < 0.2;
     // 淺色主題：牆用暖白、地板淺灰，灰色的沙發和家電才不會跟牆混在一起（深色主題維持原樣，暖色牆會跟木頭家具撞色）
     const hex = (h: number) => new THREE.Color(h).convertSRGBToLinear();
@@ -456,7 +467,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       const geo = new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(X(x), Z(y)))));
       geo.rotateX(Math.PI / 2);
       const lit = plugs.some((p) => p.on && p.light && inRoom(r, p.x, p.y));
-      const m = new THREE.Mesh(geo, lam(lit ? col.floor.clone().lerp(col.lit, dark ? 0.3 : 0.4) : col.floor, { side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(geo, lam(lit && !night ? col.floor.clone().lerp(col.lit, dark ? 0.3 : 0.4) : col.floor, { side: THREE.DoubleSide }));
       m.position.y = 0.001 * i;
       root.add(m);
       const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
@@ -499,7 +510,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     // 牆：門的地方留開口（全高時門上面有一段），窗的地方只有窗台（全高時上面也有一段）
     const FULL = fp.ceil || CEIL, H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? (dark ? 0.5 : 0.3) : 1 });
     const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
-    const glass = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.65, 0.95), transparent: true, opacity: 0.35, depthWrite: false });
+    const glass = new THREE.MeshBasicMaterial({ color: night ? new THREE.Color(0.03, 0.05, 0.12) : new THREE.Color(0.35, 0.65, 0.95), transparent: true, opacity: 0.35, depthWrite: false });
     // 轉角要接得乾淨：差一兩格的端點先當成同一點；兩道牆接成轉角時一道多伸半個牆厚、另一道縮半個牆厚
     // （各畫到對方的中線會缺一個角；兩道都伸出去又會疊在一起，半透明時疊的地方比較深）
     const src = (fp.walls || []).filter((w) => Math.hypot(w.x2 - w.x1, w.y2 - w.y1) >= 1), th = (j: number) => src[j].th ?? WALL_T, ends: { x: number; y: number; n: number[] }[] = [];
@@ -602,6 +613,16 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         continue;
       }
       const g = furniture(o, furnMat, tvOn);
+      g.userData.kind = o.kind;
+      if (tvOn) {
+        const b = o.z || 0, at = (y: number, spot: boolean, color: number, power: number) => lamps.push({ x: X(o.x), y, z: Z(o.y), spot, color, power });
+        if (o.kind === "downlight") at(b - 0.03, true, 0xffe2b0, 1 + Math.min(o.w, o.d) * 4);
+        else if (o.kind === "striplight") at(b - 0.03, true, 0xffe2b0, 0.8 + o.w * 0.6);
+        else if (o.kind === "uplamp") at(b + o.h + 0.25, false, 0xffd9a0, 1.3);
+        else if (o.kind === "lamp") at(b + o.h * 0.9, false, 0xffcf8a, 1);
+        else if (o.kind === "desklamp") at(b + o.h * 0.8, false, 0xffcf8a, 0.35);
+        else if (o.kind === "tv") at(b + o.h * 0.6, false, 0x9fc0ff, 0.3);
+      }
       // 每一塊描一圈深色細線，物件之間、物件和牆之間都分得出來
       g.traverse((c) => { if (c instanceof THREE.Mesh && c.geometry.type === "BoxGeometry") c.add(new THREE.LineSegments(new THREE.EdgesGeometry(c.geometry), edgeMat)); });
       g.position.set(X(o.x), o.z || 0, Z(o.y));
@@ -652,6 +673,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     for (const o of fp.objs || []) if (o.plug && !objOf[o.plug]) objOf[o.plug] = o;
     for (const p of plugs) {
       if (p.light && objOf[p.id]) continue;
+      if (p.light && p.on) lamps.push({ x: X(p.x), y: p.z, z: Z(p.y), spot: false, color: 0xffcf8a, power: 0.8 });
       const mat = lam(p.on ? col.on : col.off, p.on ? { emissive: col.on, emissiveIntensity: p.light ? 0.6 : 0.2 } : {});
       thing(p.x, p.y, p.z, mat, p.light ? new THREE.SphereGeometry(0.1, 16, 12) : new THREE.BoxGeometry(0.16, 0.16, 0.16), p.name);
       if (p.light) {
@@ -705,6 +727,31 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       l.position.set(px, 1.8, pz);
       root.add(body, head, l);
     }
+    if (night) {
+      // 開著的燈變成真的光源（最多 8 盞，手機才跑得動）；牆和家具會擋光
+      for (const l of lamps.slice(0, 8)) {
+        const light = l.spot ? new THREE.SpotLight(l.color, 26 * l.power, 0, 1.05, 0.75, 2) : new THREE.PointLight(l.color, 7 * l.power, 0, 2);
+        light.position.set(l.x, l.y, l.z);
+        if (light instanceof THREE.SpotLight) { light.target.position.set(l.x, 0, l.z); root.add(light.target); }
+        light.castShadow = true;
+        light.shadow.mapSize.set(512, 512);
+        light.shadow.bias = -0.003;
+        light.shadow.camera.near = 0.05;
+        root.add(light);
+      }
+      const LAMPS = new Set(["lamp", "uplamp", "desklamp", "downlight", "striplight"]);
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        let own = false; // 燈自己的外殼不擋自己的光
+        for (let q: THREE.Object3D | null = m; q; q = q.parent) if (LAMPS.has(q.userData.kind)) own = true;
+        const basic = m.material instanceof THREE.MeshBasicMaterial;
+        if (own && basic) m.visible = false; // 白天用的假光圈、光束：晚上有真的光，不用了
+        m.castShadow = !own && !basic;
+        m.receiveShadow = !basic;
+      });
+    }
+    T.renderer.shadowMap.needsUpdate = true;
     T.spin = [];
     root.traverse((o) => { if (o.userData.spin) T.spin.push(o); });
     T.dirty = true;
@@ -716,6 +763,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       {/* 按鈕放在圖的上面：圖會吃掉手指的拖動，放下面在手機上捲不到 */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Segmented label="視角" value={top ? "top" : "side"} onChange={(v) => setTop(v === "top")} options={[["side", "斜著看"], ["top", "從上面看"]]} />
+        <Segmented label="時段" value={night ? "night" : "day"} onChange={(v) => setNight(v === "night")} options={[["day", "白天"], ["night", "晚上"]]} />
         <Segmented label="牆的高度" value={full ? "full" : "low"} onChange={(v) => setFull(v === "full")} options={[["low", "矮牆"], ["full", "全高"]]} />
         <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="size-5 accent-primary" checked={names} onChange={(e) => setNames(e.target.checked)} />顯示名稱</label>
       </div>
@@ -725,7 +773,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       <p className="text-xs text-muted-foreground">
           {overlay === "coverage" ? "地板的顏色是預估的 Wi-Fi 訊號：深藍最強，越淡越普通，黃到橘是弱。照距離和隔幾道牆估的，不是實際量的。"
             : overlay === "signal" ? "每條線是一個裝置連到它用的基地台：藍的訊號強，淡的普通，橘的弱；半透明的是猜的或離線的。"
-            : "拖著轉，兩指或滾輪縮放。亮橘色是開著的，地板變亮的房間有燈開著。"}
+            : night ? "晚上：開著的燈會真的照亮四周，牆和家具會擋光；「全高」比較接近實際。拖著轉，兩指或滾輪縮放。" : "拖著轉，兩指或滾輪縮放。亮橘色是開著的，地板變亮的房間有燈開著。"}
       </p>
     </div>
   );
