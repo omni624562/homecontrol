@@ -695,21 +695,22 @@ export function MapCanvas({
         // 實牆（門的地方挖空）和門
         const walls = (fp.walls || []).filter((w) => Math.hypot(w.x2 - w.x1, w.y2 - w.y1) >= 1); // 沒有長度的牆不畫：只會留一個點不到的黑點
         const doors = (fp.doors || []).map((dr) => ({ dr, w: walls.find((x) => x.id === dr.wall) })).filter((x) => x.w);
-        const thick = Math.max(6, 3 * k);
+        // 牆照實際厚度畫（跟立體圖、家具貼牆的位置一致）；太細看不到，最少留一點寬度
+        const ww = (w: FpWall) => Math.max((w.th ?? WALL_T) * meterU, 2.5 * k);
         const all = draft ? [...walls, draft] : walls;
         if (!all.length) return null;
         return (
           <g>
             <mask id="map-door-gaps" maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}>
               <rect x={0} y={0} width={W} height={H} fill="white" />
-              {doors.map(({ dr, w }) => { const g = doorGeom(w!, dr); return <line key={dr.id} x1={g.a[0]} y1={g.a[1]} x2={g.b[0]} y2={g.b[1]} stroke="black" strokeWidth={thick + 4} />; })}
+              {doors.map(({ dr, w }) => { const g = doorGeom(w!, dr); return <line key={dr.id} x1={g.a[0]} y1={g.a[1]} x2={g.b[0]} y2={g.b[1]} stroke="black" strokeWidth={ww(w!) + 4} />; })}
             </mask>
             {/* 整組一起變淡：一道一道各自半透明的話，牆接在一起的地方會疊成比較深的方塊 */}
             <g mask="url(#map-door-gaps)" opacity={0.75}>
               {all.map((w) => {
                 const isSel = edit && sel?.kind === "wall" && sel.id === w.id;
                 return (
-                  <line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} strokeLinecap="square" strokeWidth={thick * Math.max(0.5, Math.min(4, (w.th ?? WALL_T) / WALL_T))}
+                  <line key={w.id} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} strokeLinecap="square" strokeWidth={ww(w)}
                     className={cn(isSel ? "stroke-primary" : "stroke-foreground", w === draft && "opacity-60")} />
                 );
               })}
@@ -721,7 +722,7 @@ export function MapCanvas({
                 // 窗：牆上的細框＋中間一條玻璃；落地窗再加兩片錯開的拉門
                 const L = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1;
                 const nx = -(g.b[1] - g.a[1]) / L, ny = (g.b[0] - g.a[0]) / L;
-                const o = thick / 2;
+                const o = ww(w!) / 2;
                 const ln = (s0: number, s1: number, off: number, sw: number, key: string) => (
                   <line key={key} x1={g.a[0] + (g.b[0] - g.a[0]) * s0 + nx * off} y1={g.a[1] + (g.b[1] - g.a[1]) * s0 + ny * off}
                     x2={g.a[0] + (g.b[0] - g.a[0]) * s1 + nx * off} y2={g.a[1] + (g.b[1] - g.a[1]) * s1 + ny * off} strokeWidth={sw} />
