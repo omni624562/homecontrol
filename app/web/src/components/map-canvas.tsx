@@ -16,7 +16,7 @@ export interface MapGhost { id: string; kind: "ap" | "plug"; x: number; y: numbe
 // 地圖上的人：猜到在哪個區域（sure=false 是把握不夠，只是最可能的那間）
 export type MapPerson = { id: string; name: string; room: string; roomName: string; sure: boolean; p: number; motion?: boolean };
 // corner／edge：拖區域的第 i 個轉角、第 i 道牆（轉角 i 到 i+1）
-type Drag = { kind: "item" | "room" | "corner" | "edge" | "wall" | "wallEnd" | "door" | "label" | "obj"; id: string; i?: number };
+type Drag = { kind: "item" | "room" | "corner" | "edge" | "wall" | "wallEnd" | "door" | "label" | "obj" | "objSize"; id: string; i?: number };
 
 const STROKE: Record<string, string> = { good: "var(--primary)", mid: "color-mix(in srgb, var(--primary) 45%, var(--card))", weak: "var(--color-orange-500, #f97316)" };
 const WARN = "var(--color-orange-500, #f97316)";
@@ -317,6 +317,26 @@ export function MapCanvas({
     const f0 = fpRef.current;
     const start = point(e);
     if (d.kind === "wall" || d.kind === "wallEnd" || d.kind === "door") return dragWall(d, f0, start);
+    if (d.kind === "objSize") {
+      // 拉家具的邊改大小：對面那一邊不動，以 5 公分為一格；拉到牆就停
+      const o = (f0.objs || []).find((x) => x.id === d.id);
+      if (!o) return;
+      const u = f0.w / (f0.meters || 12), r = (o.rot * Math.PI) / 180, i = d.i || 0, wide = i < 2, sign = i % 2 ? -1 : 1;
+      const ax = (wide ? Math.cos(r) : -Math.sin(r)) * sign, ay = (wide ? Math.sin(r) : Math.cos(r)) * sign, half = ((wide ? o.w : o.d) * u) / 2;
+      const fx = o.x - ax * half, fy = o.y - ay * half; // 不動的那一邊的中點
+      const mv = (ev: PointerEvent) => {
+        const pt = point(ev), f = fpRef.current;
+        const len = Math.max(0.1, Math.min(10, Math.round((((pt.x - fx) * ax + (pt.y - fy) * ay) / u) * 20) / 20));
+        const n = { ...o, [wide ? "w" : "d"]: len, x: fx + (ax * len * u) / 2, y: fy + (ay * len * u) / 2 };
+        const ok = clearOfWalls(f, n, n.x, n.y);
+        if (Math.hypot(ok.x - n.x, ok.y - n.y) > 1.5) return; // 會壓到牆：不再變大
+        onChange({ ...f, objs: (f.objs || []).map((q) => (q.id === d.id ? { ...q, w: n.w, d: n.d, x: Math.round(n.x * 10) / 10, y: Math.round(n.y * 10) / 10 } : q)) });
+      };
+      const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); onDragEnd?.(); };
+      window.addEventListener("pointermove", mv);
+      window.addEventListener("pointerup", up);
+      return;
+    }
     if (d.kind === "obj") {
       // 家具：整件拖著走
       const o = (f0.objs || []).find((x) => x.id === d.id);
@@ -772,6 +792,21 @@ export function MapCanvas({
               <rect key={`hit-${o.id}`} transform={`translate(${o.x} ${o.y}) rotate(${o.rot})`} x={(-o.w * meterU) / 2} y={(-o.d * meterU) / 2} width={o.w * meterU} height={o.d * meterU}
                 fill="transparent" className="cursor-move" onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })} />
             ))}
+            {/* 選到的家具：四邊各一個把手，拉它改寬、改深 */}
+            {edit && tool === "select" && sel?.kind === "obj" && (fp.objs || []).filter((o) => o.id === sel.id).map((o) => {
+              const hw = (o.w * meterU) / 2, hd = (o.d * meterU) / 2, s = 5 * k;
+              return (
+                <g key={`size-${o.id}`} transform={`translate(${o.x} ${o.y}) rotate(${o.rot})`}>
+                  {([[hw, 0], [-hw, 0], [0, hd], [0, -hd]] as const).map(([x, y], i) => (
+                    <g key={i} className={(i < 2) === (Math.round(o.rot / 90) % 2 === 0) ? "cursor-ew-resize" : "cursor-ns-resize"} onPointerDown={(e) => startDrag(e, { kind: "objSize", id: o.id, i })}>
+                      <circle cx={x} cy={y} r={s * 2.4} fill="transparent" />
+                      <rect x={x - s} y={y - s} width={s * 2} height={s * 2} rx={s * 0.4} className="fill-card stroke-primary" strokeWidth={1.8 * k} />
+                      <title>{i < 2 ? "拉這裡改寬" : "拉這裡改深"}</title>
+                    </g>
+                  ))}
+                </g>
+              );
+            })}
           </g>
         );
       })()}
