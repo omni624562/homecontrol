@@ -203,6 +203,27 @@ function furniture(o: FpObj, mat: THREE.Material, tvOn = false): THREE.Group {
     box(w - 0.012, h - split - 0.008, 0.045, 0, (split + h) / 2, d / 2 - 0.0275, door);
     box(0.022, (split - kick) * 0.45, 0.03, -w / 2 + 0.06, split - (split - kick) * 0.3, d / 2 + 0.01, metal);
     box(0.022, (h - split) * 0.55, 0.03, -w / 2 + 0.06, split + (h - split) * 0.45, d / 2 + 0.01, metal);
+  } else if (o.kind === "dishwasher") {
+    // 洗碗機：不鏽鋼機身、整片門板、上緣一條黑色面板、橫的把手、底下踢腳
+    const body = M(0xc9cdd3), door = M(0xdfe2e6), kick = Math.min(0.1, h * 0.12), panel = Math.min(0.08, h * 0.1);
+    box(w - 0.02, kick, d - 0.08, 0, kick / 2, -0.03, dark);
+    box(w, h - kick, d - 0.03, 0, kick + (h - kick) / 2, -0.015, body);
+    box(w - 0.012, h - kick - panel - 0.012, 0.03, 0, kick + (h - kick - panel) / 2, d / 2 - 0.015, door);
+    box(w - 0.012, panel - 0.006, 0.03, 0, h - panel / 2, d / 2 - 0.015, dark);
+    box(w * 0.7, 0.02, 0.03, 0, h - panel - 0.07, d / 2 + 0.015, metal);
+  } else if (o.kind === "oven") {
+    // 層爐烤箱加發酵箱：下面四支腳、發酵箱兩片玻璃門；上面是烤爐，一片下掀的門加橫把手，右邊一條控制面板
+    const body = M(0xc9cdd3), glass = M(0x1d2228), leg = Math.min(0.12, h * 0.08), split = leg + (h - leg) * 0.58, ctl = Math.min(0.22, w * 0.2), dw = w - ctl;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.05, leg, 0.05, sx * (w / 2 - 0.05), leg / 2, sz * (d / 2 - 0.05), dark);
+    box(w, h - leg, d - 0.03, 0, leg + (h - leg) / 2, -0.015, body);
+    for (const sx of [-1, 1]) { // 發酵箱的兩片門
+      box(dw / 2 - 0.02, split - leg - 0.06, 0.02, -ctl / 2 + (sx * dw) / 4, (leg + split) / 2, d / 2 - 0.01, glass);
+      box(0.016, (split - leg) * 0.35, 0.025, -ctl / 2 + sx * 0.035, (leg + split) / 2, d / 2 + 0.012, metal);
+    }
+    box(dw - 0.03, (h - split) * 0.55, 0.02, -ctl / 2, split + (h - split) * 0.42, d / 2 - 0.01, glass); // 烤爐的門
+    box(dw * 0.75, 0.022, 0.035, -ctl / 2, split + (h - split) * 0.75, d / 2 + 0.02, metal);
+    box(ctl - 0.03, h - leg - 0.06, 0.012, w / 2 - ctl / 2, leg + (h - leg) / 2, d / 2 - 0.006, dark); // 控制面板
+    box(ctl * 0.45, 0.05, 0.01, w / 2 - ctl / 2, h - 0.14, d / 2 + 0.004, M(0x2f6f4f)); // 溫度顯示
   } else if (o.kind === "tv" && o.z) {
     g.add(tvSet(w, h, d, tvOn)); // 釘在牆上：只有電視那一片（背面有壁掛架）
   } else if (o.kind === "tv") {
