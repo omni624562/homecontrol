@@ -324,6 +324,32 @@ function segHit(x1: number, y1: number, x2: number, y2: number, x3: number, y3: 
   return s > 0 && s < 1 && u >= 0 && u <= 1 ? { s, u } : null;
 }
 
+// 家具不能卡在牆裡：放在 (x, y) 會壓到牆的話，往它那一側推到貼著牆面。回傳可以放的位置。
+// 家具用轉過之後的外框算（斜放的會寬一點）；只看水平、垂直的牆（斜牆不管）
+export function clearOfWalls(fp: Floorplan, o: Pick<FpObj, "w" | "d" | "rot">, x: number, y: number): { x: number; y: number } {
+  const u = fp.w / (fp.meters || 12), r = (o.rot * Math.PI) / 180, c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r));
+  const hx = ((o.w * c + o.d * s) * u) / 2, hy = ((o.w * s + o.d * c) * u) / 2, EPS = 0.5;
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    for (const w of fp.walls || []) {
+      const vert = Math.abs(w.x1 - w.x2) < 1, horiz = Math.abs(w.y1 - w.y2) < 1;
+      if (vert === horiz) continue; // 斜牆、沒有長度的牆
+      const t = ((w.th ?? WALL_T) * u) / 2;
+      const x1 = Math.min(w.x1, w.x2) - (vert ? t : 0), x2 = Math.max(w.x1, w.x2) + (vert ? t : 0);
+      const y1 = Math.min(w.y1, w.y2) - (vert ? 0 : t), y2 = Math.max(w.y1, w.y2) + (vert ? 0 : t);
+      if (Math.min(x + hx, x2) - Math.max(x - hx, x1) <= EPS || Math.min(y + hy, y2) - Math.max(y - hy, y1) <= EPS) continue;
+      // 往牆的兩側推；家具的中心已經超出牆的一頭時，也可以順著牆推出去，挑近的
+      const cand: [number, number][] = vert
+        ? [[x >= w.x1 ? x2 + hx : x1 - hx, y], ...(y < y1 ? [[x, y1 - hy] as [number, number]] : y > y2 ? [[x, y2 + hy] as [number, number]] : [])]
+        : [[x, y >= w.y1 ? y2 + hy : y1 - hy], ...(x < x1 ? [[x1 - hx, y] as [number, number]] : x > x2 ? [[x2 + hx, y] as [number, number]] : [])];
+      const best = cand.reduce((a, b) => (Math.hypot(a[0] - x, a[1] - y) <= Math.hypot(b[0] - x, b[1] - y) ? a : b));
+      x = best[0]; y = best[1]; moved = true;
+    }
+    if (!moved) break;
+  }
+  return { x: Math.round(Math.max(0, Math.min(fp.w, x))), y: Math.round(Math.max(0, Math.min(fp.h, y))) };
+}
+
 // 這道牆上的開口：自己的門窗，加上「疊在一起的另一道牆」的門窗（兩道牆畫在同一條線上、門只掛在其中一道：
 // 平面圖上門口是整個挖空的，立體圖和算訊號也要當成開的）。回傳的 t 是在這道牆上的位置
 export function wallDoors(fp: Floorplan, w: FpWall): FpDoor[] {
