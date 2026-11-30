@@ -419,7 +419,14 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         }
       }
       // 沒接到別道牆的那一頭多伸半個牆厚（跟平面圖的方頭一樣）：端點差一點沒對到的厚牆，看起來才會連在一起
-      return (b >= 0 ? -th(b) : th(i)) / 2 / S;
+      if (b >= 0) {
+        // T 字：伸（或縮）到那道牆的牆面。端點差一兩格沒畫到中線也要貼齊，不然會留一條細縫
+        const t = tied[i], q = tied[b], out = e === t.a ? -1 : 1, L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y) || 1;
+        const vx = q.b.x - q.a.x, vy = q.b.y - q.a.y, u = ((e.x - q.a.x) * vx + (e.y - q.a.y) * vy) / (vx * vx + vy * vy || 1);
+        const off = ((q.a.x + vx * u - e.x) * (t.b.x - t.a.x) + (q.a.y + vy * u - e.y) * (t.b.y - t.a.y)) / L * out;
+        return off - th(b) / 2 / S;
+      }
+      return th(i) / 2 / S;
     };
     for (const [i, t] of tied.entries()) {
       const w = { id: t.id, x1: t.a.x, y1: t.a.y, x2: t.b.x, y2: t.b.y }, s0 = stretch(t.a, i), s1 = stretch(t.b, i);
