@@ -90,6 +90,8 @@ export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: 
   tv: { name: "電視", w: 1.4, d: 0.4, h: 1.2 },
   cabinet: { name: "櫃子", w: 0.9, d: 0.45, h: 1.8 },
   fridge: { name: "冰箱", w: 0.7, d: 0.7, h: 1.8 },
+  dishwasher: { name: "洗碗機", w: 0.6, d: 0.57, h: 0.82 },
+  oven: { name: "烤箱", w: 1.0, d: 0.85, h: 1.5 }, // 層爐加發酵箱；尺寸是預設值，照實際的改
   box: { name: "其他", w: 0.6, d: 0.6, h: 0.6 },
 };
 export interface Floorplan {
