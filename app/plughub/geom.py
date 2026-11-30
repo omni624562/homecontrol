@@ -54,7 +54,8 @@ def wall_doors(fp: dict[str, Any], w: dict[str, Any]) -> list[tuple[dict[str, An
     out = []
     for d in fp.get("doors") or []:
         if d.get("wall") == w["id"]:
-            out.append((d, d["t"]))
+            half = min(d["w"], length) / 2  # 太靠近牆的一頭：往裡推到整扇門都在牆上（跟平面圖畫的一樣）
+            out.append((d, max(half, min(length - half, d["t"] * length)) / length))
             continue
         o = walls.get(d.get("wall"))
         if not o:

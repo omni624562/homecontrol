@@ -41,3 +41,11 @@ def test_door_opens_overlapping_wall_too():
     assert geom.walls_crossed(fp, 400, 264, 550, 264) == 0
     assert geom.walls_crossed(fp, 400, 215, 550, 215) == 1  # 門口以外：只有長的那道
     assert geom.walls_crossed(fp, 400, 231, 550, 231) == 2  # 短牆上門旁邊那一小段（門口是 234～294）：兩道都在
+
+
+def test_door_near_wall_end_is_pushed_in():
+    # 門放在很靠近牆的一頭：整扇門推回牆上，開口是 0～67，不是只剩一半
+    fp = {"walls": [{"id": "a", "x1": 100, "y1": 0, "x2": 100, "y2": 68}], "doors": [{"id": "d", "wall": "a", "t": 0.1, "w": 67}]}
+    (_, t), = geom.wall_doors(fp, fp["walls"][0])
+    assert abs(t * 68 - 33.5) < 0.01
+    assert geom.walls_crossed(fp, 90, 60, 110, 60) == 0  # 以前這裡（門的另一半）會算成有牆
