@@ -194,6 +194,23 @@ function furniture(o: FpObj, mat: THREE.Material, on = false): THREE.Group {
       pool.position.y = 0.015;
       g.add(pool);
     }
+  } else if (o.kind === "downlight") {
+    // 嵌燈：貼在天花板的一圈白框、中間是發光面；開著時一束光往下打到地上（越大顆光圈越大）
+    const r = Math.min(w, d) / 2, warm = new THREE.Color(1, 0.86, 0.55), drop = (o.z || 0) + h, R = 0.5 + r * 6;
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 28), M(0xf4f2ec));
+    rim.position.y = h / 2;
+    const face = new THREE.Mesh(new THREE.CircleGeometry(r * 0.8, 28), new THREE.MeshLambertMaterial(on ? { color: warm, emissive: warm, emissiveIntensity: 1 } : { color: 0xd9d6cc }));
+    face.rotation.x = Math.PI / 2;
+    face.position.y = -0.002;
+    g.add(rim, face);
+    if (on && drop > 0.3) {
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(r, R, drop, 28, 1, true), new THREE.MeshBasicMaterial({ color: warm, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }));
+      beam.position.y = h - drop / 2;
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(R, 32), new THREE.MeshBasicMaterial({ color: warm, transparent: true, opacity: 0.28, depthWrite: false }));
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.y = 0.015 - (o.z || 0);
+      g.add(beam, pool);
+    }
   } else if (o.kind === "striplight") {
     // 條燈：一條外殼、底下一條發光面；開著時整條發亮，正下方一片暖光
     const warm = new THREE.Color(1, 0.86, 0.55);
@@ -327,7 +344,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     const at = fp.items[d.key];
     return at ? d.plugs.flatMap((p) => {
       const o = fp.items[`o:${p.id}`];
-      return o ? [{ x1: at.x, y1: at.y, z1: at.z ?? DEV_Z, x2: o.x, y2: o.y, z2: o.z ?? at.z ?? DEV_Z }] : [];
+      return o ? [{ id: p.id, x1: at.x, y1: at.y, z1: at.z ?? DEV_Z, x2: o.x, y2: o.y, z2: o.z ?? at.z ?? DEV_Z }] : [];
     }) : [];
   }), [devs, fp.items]);
   // 多孔插座的孔全都拉出去了，本體（收 Wi-Fi 的地方）原地就沒東西，要另外畫
@@ -630,7 +647,11 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         root.add(l);
       }
     };
+    // 是燈的孔如果已經接了一個物件（嵌燈、立燈…），就由那個物件代表它，不再另外畫一顆燈泡
+    const objOf: Record<string, FpObj> = {};
+    for (const o of fp.objs || []) if (o.plug && !objOf[o.plug]) objOf[o.plug] = o;
     for (const p of plugs) {
+      if (p.light && objOf[p.id]) continue;
       const mat = lam(p.on ? col.on : col.off, p.on ? { emissive: col.on, emissiveIntensity: p.light ? 0.6 : 0.2 } : {});
       thing(p.x, p.y, p.z, mat, p.light ? new THREE.SphereGeometry(0.1, 16, 12) : new THREE.BoxGeometry(0.16, 0.16, 0.16), p.name);
       if (p.light) {
@@ -645,9 +666,13 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     // 物件的電源線：從它插的那個插座連到物件腳邊
     for (const o of fp.objs || []) {
       const p = o.plug ? plugs.find((x) => x.id === o.plug) : null;
-      if (p) dash(new THREE.Vector3(X(p.x), p.z, Z(p.y)), new THREE.Vector3(X(o.x), (o.z || 0) + 0.04, Z(o.y)), dark ? col.off : hex(0x2a2f38), 1, 0.09);
+      if (p && !(p.light && objOf[p.id])) dash(new THREE.Vector3(X(p.x), p.z, Z(p.y)), new THREE.Vector3(X(o.x), (o.z || 0) + 0.04, Z(o.y)), dark ? col.off : hex(0x2a2f38), 1, 0.09);
     }
-    for (const c of cords) dash(new THREE.Vector3(X(c.x1), c.z1, Z(c.y1)), new THREE.Vector3(X(c.x2), c.z2, Z(c.y2)), dark ? col.off : hex(0x2a2f38), 1, 0.09);
+    for (const c of cords) {
+      // 那一孔由物件代表時，延長線直接拉到物件
+      const p = plugs.find((x) => x.id === c.id), o = p?.light ? objOf[c.id] : null;
+      dash(new THREE.Vector3(X(c.x1), c.z1, Z(c.y1)), o ? new THREE.Vector3(X(o.x), (o.z || 0) + o.h, Z(o.y)) : new THREE.Vector3(X(c.x2), c.z2, Z(c.y2)), dark ? col.off : hex(0x2a2f38), 1, 0.09);
+    }
     for (const a of fp.aps) {
       const it = fp.items[`ap:${a.id}`];
       if (!it) continue;
