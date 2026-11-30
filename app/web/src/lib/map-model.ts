@@ -445,4 +445,4 @@ export const mapShort = (p: { name: string; short?: string | null }) => p.short 
 
 // 接了插座的物件現在有沒有在動（燈亮、風扇轉）。電子式開關的（manual）插座有電也不一定開著：
 // 插座會量用電就看實際瓦數，不會量就當作不知道（不亮）
-export const objLit = (o: Pick<FpObj, "manual">, on: boolean, watts?: number | null) => on && (!o.manual || (watts ?? 0) >= 2);
+export const objLit = (o: Pick<FpObj, "manual">, on: boolean, power?: number | null) => on && (!o.manual || (power ?? 0) >= 2);

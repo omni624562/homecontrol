@@ -575,6 +575,7 @@ export function MapPage() {
       const at = fp.items[`o:${p.id}`] || fp.items[d.key];
       return { id: p.id, label: d.plugs.length > 1 ? `${p.name}（${d.name || "排插"}的一孔）` : p.name, dist: at && o ? Math.hypot(at.x - o.x, at.y - o.y) : Infinity };
     })).sort((a, b) => a.dist - b.dist);
+    const isLamp = !!o && ["lamp", "uplamp", "desklamp", "downlight", "striplight"].includes(o.kind);
     const cm = (v: string, lo: number, hi: number, old: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.max(lo, Math.min(hi, n / 100)) : old; };
     if (o)
       picked = (
@@ -616,16 +617,18 @@ export function MapPage() {
               {plugOpts.map((x) => <SelectItem key={x.id} value={x.id}>{x.label}</SelectItem>)}
             </SelectContent>
           </Select>
-          {["lamp", "uplamp", "desklamp", "downlight", "striplight"].includes(o.kind) && (
+          {(isLamp || o.plug || ["tv", "fan", "fridge", "oven", "dishwasher", "washer"].includes(o.kind)) && (
             <div className="flex flex-wrap items-end gap-3">
               <label className="flex max-w-28 flex-col gap-1 text-xs text-muted-foreground">瓦數
                 <CommitInput inputMode="decimal" className="h-10 text-foreground" placeholder="不知道" value={o.watts ? String(o.watts) : ""}
-                  onCommit={(v) => { const n = Number(v); setObj({ watts: v.trim() && Number.isFinite(n) && n > 0 ? Math.min(500, n) : null }); }} />
+                  onCommit={(v) => { const n = Number(v); setObj({ watts: v.trim() && Number.isFinite(n) && n > 0 ? Math.min(5000, n) : null }); }} />
               </label>
-              <div className="flex flex-col gap-1 text-xs text-muted-foreground">色溫
-                <Segmented label="色溫" value={o.cct || "warm"} onChange={(v) => setObj({ cct: v })} options={[["warm", "黃光"], ["neutral", "自然光"], ["cool", "白光"]]} />
-              </div>
-              <p className="w-full text-xs text-muted-foreground">立體圖「晚上」照多亮、什麼顏色，照這兩個算（估的，不是實際照度）。</p>
+              {isLamp && (
+                <div className="flex flex-col gap-1 text-xs text-muted-foreground">色溫
+                  <Segmented label="色溫" value={o.cct || "warm"} onChange={(v) => setObj({ cct: v })} options={[["warm", "黃光"], ["neutral", "自然光"], ["cool", "白光"]]} />
+                </div>
+              )}
+              <p className="w-full text-xs text-muted-foreground">{isLamp ? "填燈泡上標的瓦數。立體圖「晚上」照多亮、什麼顏色照這裡算（估的，不是實際照度）；之後也拿來估用電。" : "填電器銘牌上的瓦數，之後拿來估用電。"}</p>
             </div>
           )}
           {o.plug && (

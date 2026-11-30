@@ -3,7 +3,7 @@
 GET  /api/state             目前全部的狀態
 GET  /api/events            狀態一有變動就推送（Server-Sent Events）
 POST /api/plugs/{id}/power  {"on": true/false}
-PATCH /api/plugs/{id}       {"name", "room", "keep_on", "night", "watts", "usage", "max_on_s"}
+PATCH /api/plugs/{id}       {"name", "room", "keep_on", "night", "max_on_s"}
 POST /api/off               {"room", "standby_only"} 關閉並記住，可以 /api/restore 復原
 POST /api/on                {"room"} 打開整個房間，可以 /api/restore 復原
 POST /api/restore
@@ -87,7 +87,7 @@ from .patrol import Patrol
 from .hub import APP_VERSION, SOURCE, Hub, Locked, arrive_rule
 from .summary import build_summary
 from .notify import LineError, Notifier
-from .store import ICONS, Store, _hms, usage_clean, usage_watts
+from .store import ICONS, Store, _hms
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -567,16 +567,6 @@ async def update_plug(plug_id: str, body: dict = Body(...)) -> dict[str, Any]:
         meta.keep_on = False
     if meta.max_on_s and hub.plugs[plug_id].is_on:
         hub._cap_on_time(plug_id)
-    if body.get("usage"):
-        try:
-            meta.usage = usage_clean(body["usage"])
-        except ValueError as err:
-            raise HTTPException(400, str(err)) from err
-        meta.watts = usage_watts(meta.usage)
-    elif "watts" in body:
-        watts = body["watts"]
-        meta.watts = float(watts) if watts not in (None, "", 0) and float(watts) > 0 else None
-        meta.usage = None
     if "led" in body:
         try:
             await hub.set_led(plug_id, bool(body["led"]))
@@ -832,7 +822,7 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
                        "d": _num(x.get("d"), 0.1, 10), "h": _num(x.get("h"), 0.05, 4), "rot": _num(x.get("rot") or 0, 0, 359),
                        "z": _num(x.get("z") or 0, 0, 3),  # z：離地多高（釘在牆上的電視、吊櫃）
                        "plug": str(x["plug"])[:80] if x.get("plug") else None, "manual": bool(x.get("manual")),
-                       "watts": _num(x["watts"], 0.5, 500) if x.get("watts") else None,  # 燈的瓦數、色溫：立體圖晚上照多亮、什麼顏色
+                       "watts": _num(x["watts"], 0.5, 5000) if x.get("watts") else None,  # 物件（電器、燈）的瓦數：燈拿來算晚上多亮，之後估用電；瓦數記在物件上，不記在插座上
                        "cct": x.get("cct") if x.get("cct") in ("warm", "neutral", "cool") else None}  # 插在哪個插座（那個插座開著，物件就亮、就轉）
                       for x in (body["objs"] or [])[:200] if isinstance(x, dict)]
     if "meters" in body:
