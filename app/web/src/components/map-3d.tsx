@@ -713,19 +713,20 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
 
   return (
     <div className="space-y-3">
-      <div ref={box} className="relative h-[min(62vh,36rem)] min-h-80 overflow-hidden rounded-xl border bg-muted" aria-label="立體的家中地圖，可以拖著轉">
-        {failed && <p className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">這個瀏覽器開不了立體畫面，請切回「平面」。</p>}
-      </div>
+      {/* 按鈕放在圖的上面：圖會吃掉手指的拖動，放下面在手機上捲不到 */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Segmented label="視角" value={top ? "top" : "side"} onChange={(v) => setTop(v === "top")} options={[["side", "斜著看"], ["top", "從上面看"]]} />
         <Segmented label="牆的高度" value={full ? "full" : "low"} onChange={(v) => setFull(v === "full")} options={[["low", "矮牆"], ["full", "全高"]]} />
         <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="size-5 accent-primary" checked={names} onChange={(e) => setNames(e.target.checked)} />顯示名稱</label>
-        <span className="text-xs text-muted-foreground">
+      </div>
+      <div ref={box} className="relative h-[min(50vh,36rem)] min-h-72 sm:h-[min(62vh,36rem)] sm:min-h-80 overflow-hidden rounded-xl border bg-muted" aria-label="立體的家中地圖，可以拖著轉">
+        {failed && <p className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">這個瀏覽器開不了立體畫面，請切回「平面」。</p>}
+      </div>
+      <p className="text-xs text-muted-foreground">
           {overlay === "coverage" ? "地板的顏色是預估的 Wi-Fi 訊號：深藍最強，越淡越普通，黃到橘是弱。照距離和隔幾道牆估的，不是實際量的。"
             : overlay === "signal" ? "每條線是一個裝置連到它用的基地台：藍的訊號強，淡的普通，橘的弱；半透明的是猜的或離線的。"
             : "拖著轉，兩指或滾輪縮放。亮橘色是開著的，地板變亮的房間有燈開著。"}
-        </span>
-      </div>
+      </p>
     </div>
   );
 }
