@@ -55,6 +55,7 @@ import contextlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -805,6 +806,8 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
                         **({"h": _num(x["h"], 0.1, 6)} if x.get("h") is not None else {}),
                         **({"th": _num(x["th"], 0.03, 0.6)} if x.get("th") is not None else {})}  # h：這道牆多高（公尺）；沒有 = 到天花板
                        for x in (body["walls"] or [])[:300] if isinstance(x, dict)]
+        # 沒有長度的牆（拖出畫布、兩端被壓到同一點）丟掉：畫面上點不到，只會在立體圖留一根柱子
+        fp["walls"] = [x for x in fp["walls"] if math.hypot(x["x2"] - x["x1"], x["y2"] - x["y1"]) >= 1]
     if "doors" in body:  # 門窗：開在哪道牆、在牆的哪裡（0～1）、多寬、往哪開；kind：win 一般窗、fwin 落地窗，沒有就是門
         walls = {x["id"] for x in fp.get("walls") or []}
         fp["doors"] = [{"id": str(x.get("id"))[:20], "wall": str(x.get("wall"))[:20], "t": _num(x.get("t"), 0, 1),

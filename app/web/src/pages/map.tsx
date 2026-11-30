@@ -251,7 +251,12 @@ export function MapPage() {
     const f = fpRef.current;
     if (!f || !sel) return;
     const cx = (v: number) => Math.max(0, Math.min(f.w, v)), cy = (v: number) => Math.max(0, Math.min(f.h, v));
-    if (sel.kind === "wall") update({ ...f, walls: (f.walls || []).map((x) => (x.id === sel.id ? { ...x, x1: cx(x.x1 + dx), y1: cy(x.y1 + dy), x2: cx(x.x2 + dx), y2: cy(x.y2 + dy) } : x)) });
+    if (sel.kind === "wall") update({ ...f, walls: (f.walls || []).map((x) => {
+      if (x.id !== sel.id) return x;
+      // 整道牆一起擋在邊上（兩端各自擋的話，牆會被壓短）
+      const mx = Math.max(-Math.min(x.x1, x.x2), Math.min(f.w - Math.max(x.x1, x.x2), dx)), my = Math.max(-Math.min(x.y1, x.y2), Math.min(f.h - Math.max(x.y1, x.y2), dy));
+      return { ...x, x1: x.x1 + mx, y1: x.y1 + my, x2: x.x2 + mx, y2: x.y2 + my };
+    }) });
     else if (sel.kind === "obj") update({ ...f, objs: (f.objs || []).map((x) => (x.id === sel.id ? { ...x, x: cx(x.x + dx), y: cy(x.y + dy) } : x)) });
   }, [sel, update]);
   const nudgePad = (unitCm: number) => (
