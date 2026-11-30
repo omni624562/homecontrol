@@ -329,7 +329,12 @@ function segHit(x1: number, y1: number, x2: number, y2: number, x3: number, y3: 
 export function wallDoors(fp: Floorplan, w: FpWall): FpDoor[] {
   const vx = w.x2 - w.x1, vy = w.y2 - w.y1, L2 = vx * vx + vy * vy || 1, L = Math.sqrt(L2), out: FpDoor[] = [];
   for (const d of fp.doors || []) {
-    if (d.wall === w.id) { out.push(d); continue; }
+    if (d.wall === w.id) {
+      // 太靠近牆的一頭：往裡推到整扇門都在牆上（跟平面圖畫的 doorGeom 一樣，不然立體圖的開口會偏掉、門邊多一根小柱子）
+      const half = Math.min(d.w, L) / 2;
+      out.push({ ...d, t: Math.max(half, Math.min(L - half, d.t * L)) / L });
+      continue;
+    }
     const o = (fp.walls || []).find((x) => x.id === d.wall);
     if (!o) continue;
     const ox = o.x2 - o.x1, oy = o.y2 - o.y1, oL = Math.hypot(ox, oy) || 1;
