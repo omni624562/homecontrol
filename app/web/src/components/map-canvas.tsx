@@ -692,7 +692,7 @@ export function MapCanvas({
       })}
       {(() => {
         // 實牆（門的地方挖空）和門
-        const walls = fp.walls || [];
+        const walls = (fp.walls || []).filter((w) => Math.hypot(w.x2 - w.x1, w.y2 - w.y1) >= 1); // 沒有長度的牆不畫：只會留一個點不到的黑點
         const doors = (fp.doors || []).map((dr) => ({ dr, w: walls.find((x) => x.id === dr.wall) })).filter((x) => x.w);
         const thick = Math.max(6, 3 * k);
         const all = draft ? [...walls, draft] : walls;
