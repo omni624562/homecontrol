@@ -1,0 +1,88 @@
+"""日照紀錄：白天每幾分鐘看一次室內攝影機，記下畫面各區塊有多亮（不存照片）。
+
+用途：算日照要知道對面大樓擋到天空的哪裡，但樓層數不知道。陽光照進客廳的那段時間，
+太陽的方位和高度是算得出來的；累積幾個晴天，就能反推「太陽在哪些位置照得進來」。
+
+記的是 32×18 格的亮度（每格 0～255，一筆 576 個位元組），看不出人和東西，只看得出哪一塊地板被太陽照到。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+GRID = (32, 18)
+EVERY = 300  # 每 5 分鐘一筆
+KEEP_DAYS = 30
+MIN_ELEV = 2.0  # 太陽高度低於這個（度）不記：天還沒亮、或已經下山
+
+
+def grid(jpeg: bytes) -> bytes | None:
+    """畫面縮成 32×18 格，每格是那一塊的平均亮度。"""
+    try:
+        import cv2
+        import numpy as np
+
+        img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            return None
+        return cv2.resize(img, GRID, interpolation=cv2.INTER_AREA).tobytes()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def sunlit(g: bytes) -> float:
+    """畫面有多少比例被太陽直射（0～1）：比整個畫面的中間值亮很多、而且接近全白的格子。
+    白牆在陰天也很亮，所以不能只看絕對亮度。"""
+    if not g:
+        return 0.0
+    med = sorted(g)[len(g) // 2]
+    return sum(1 for v in g if v >= 235 and v >= med * 1.3 + 10) / len(g)
+
+
+class SunLog:
+    def __init__(self, data_dir: Path) -> None:
+        self.path = data_dir / "sunlog.json"
+        self.rows: list[dict[str, Any]] = []  # {"t", "cam", "az", "el", "lit", "g"（base64）}
+        self._last: dict[str, float] = {}
+        self._dirty = False
+        try:
+            self.rows = json.loads(self.path.read_text("utf-8")).get("rows") or []
+        except Exception:  # noqa: BLE001
+            self.rows = []
+
+    def due(self, cam_id: str, now: float) -> bool:
+        return now - self._last.get(cam_id, 0) >= EVERY
+
+    def skip(self, cam_id: str, now: float) -> None:
+        self._last[cam_id] = now
+
+    def add(self, cam_id: str, now: float, az: float, el: float, jpeg: bytes) -> dict[str, Any] | None:
+        self._last[cam_id] = now
+        g = grid(jpeg)
+        if g is None:
+            return None
+        row = {"t": round(now), "cam": cam_id, "az": round(az, 1), "el": round(el, 1), "lit": round(sunlit(g), 3), "g": base64.b64encode(g).decode()}
+        self.rows.append(row)
+        cut = now - KEEP_DAYS * 86400
+        if self.rows and self.rows[0]["t"] < cut:
+            self.rows = [r for r in self.rows if r["t"] >= cut]
+        self._dirty = True
+        return row
+
+    def save(self) -> None:
+        if not self._dirty:
+            return
+        self._dirty = False
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"rows": self.rows}), "utf-8")
+        tmp.replace(self.path)
+
+    def summary(self) -> dict[str, Any]:
+        """給畫面和檢查用：記了幾筆、幾天、最近一筆。"""
+        days = {time.strftime("%Y-%m-%d", time.localtime(r["t"])) for r in self.rows}
+        last = self.rows[-1] if self.rows else None
+        return {"rows": len(self.rows), "days": len(days), "last": {k: last[k] for k in ("t", "cam", "az", "el", "lit")} if last else None}

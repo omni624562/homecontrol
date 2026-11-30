@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 from kasa import AuthenticationError, Device, Discover, Module
 
+from . import sunlog as sunloglib
 from . import anomaly, arpprobe, camera, doorcount, faces, habits, reid, stillness, vision, zones as zonelib, locate, native, netlog, netprobe, roommotion, routine, sun, tariff
 from .sensing import INTERVAL as SENSE_INTERVAL, SAVE_EVERY as SENSE_SAVE_EVERY, Sensing
 from .notify import Notifier
@@ -228,6 +229,7 @@ class Hub(PresenceMixin, OwedMixin):
         self.face_engine = faces.Engine()
         self.gallery = faces.Gallery(self.store.dir)
         self.face_log = faces.FaceLog(self.store.dir)
+        self.sunlog = sunloglib.SunLog(self.store.dir)  # 日照紀錄：白天每 5 分鐘記一次室內攝影機畫面的亮度分布
         self.face_error: str | None = None
         self._visits: dict[str, dict[str, Any]] = {}  # 攝影機 ID → 這次「有人」期間認到的臉
         self.repeats = reid.Repeats()  # 同一個陌生人今天又來了
@@ -1516,6 +1518,7 @@ class Hub(PresenceMixin, OwedMixin):
                     self._cam_moved[c["id"]] = now
             if c.get("role") == "entry":
                 self._door_feed(c, now)
+        await self._sun_tick(cams, now)
         self._door_in_check(now)
         self._camera_pending(now)  # 要在大門口算完之後：有沒有人進門，大門口說了算
         self.activity.maybe_save()
@@ -1524,6 +1527,26 @@ class Hub(PresenceMixin, OwedMixin):
             self.cameras.save()
         if any(events):
             await self.changed()
+
+    async def _sun_tick(self, cams: list[dict[str, Any]], now: float) -> None:
+        """日照紀錄：太陽出來的時候，每 5 分鐘記一次室內攝影機畫面的亮度分布（32×18 格，不存照片）。"""
+        loc = self.location()
+        if not loc:
+            return
+        az, el = sun.position(datetime.fromtimestamp(now).astimezone(), loc[0], loc[1])
+        for c in cams:
+            if c.get("role", "room") != "room" or not self.sunlog.due(c["id"], now):
+                continue
+            if el < sunloglib.MIN_ELEV:
+                self.sunlog.skip(c["id"], now)
+                continue
+            try:
+                jpeg = await asyncio.to_thread(camera.snapshot, c)
+            except Exception:  # noqa: BLE001
+                self.sunlog.skip(c["id"], now)
+                continue
+            self.sunlog.add(c["id"], now, az, el, jpeg)
+        self.sunlog.save()
 
     # ---- 寵物、跌倒、開門 ----
 
