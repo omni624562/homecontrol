@@ -92,6 +92,7 @@ export function MapCanvas({
   fpRef.current = fp;
   const [zoom, setZoom] = useState<{ s: number; cx?: number; cy?: number }>({ s: 1 });
   const touches = useRef(new Map<number, { x: number; y: number }>());
+  const downAt = useRef<{ x: number; y: number } | null>(null); // 按下區域的位置：放開時沒移動才算「點」（有移動是在拖畫面）
   const gesture = useRef<{ d0: number; s0: number; cx: number; cy: number; px0: number; py0: number } | null>(null);
 
   // 標記大小跟著畫面寬度：手機上地圖縮得很小，標記要放大才看得到
@@ -667,7 +668,9 @@ export function MapCanvas({
               fill="transparent"
               className={cn(isSel ? "stroke-primary" : "stroke-border", edit && "cursor-move")}
               strokeWidth={isSel ? 3 : 1.5}
-              onPointerDown={(e) => startDrag(e, { kind: "room", id: r.id })}
+              // 編輯時區域要先點一下選起來才拖得動；沒選的區域按住拖是移動整張圖（區域常常鋪滿整個家，不然沒地方可以拖畫面）
+              onPointerDown={(e) => { if (!edit || isSel) startDrag(e, { kind: "room", id: r.id }); else downAt.current = { x: e.clientX, y: e.clientY }; }}
+              onClick={edit && !isSel ? (e) => { const d = downAt.current; if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8) onPick({ kind: "room", id: r.id }); } : undefined}
             />
             <text x={lb.x} y={lb.y + 16 * k} className={cn("fill-muted-foreground font-semibold select-none", edit ? "cursor-move" : "pointer-events-none")} style={{ fontSize: 15 * k }}
               onPointerDown={(e) => startDrag(e, { kind: "label", id: r.id })}>{edit && <title>拖曳可以移動名稱</title>}{r.name}</text>
