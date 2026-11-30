@@ -642,7 +642,7 @@ export function MapPage() {
               {plugOpts.map((x) => <SelectItem key={x.id} value={x.id}>{x.label}</SelectItem>)}
             </SelectContent>
           </Select>
-          {(isLamp || o.plug || ["tv", "fan", "water", "fridge", "oven", "dishwasher", "washer"].includes(o.kind)) && (
+          {(isLamp || o.plug || ["tv", "monitor", "fan", "water", "fridge", "oven", "dishwasher", "washer"].includes(o.kind)) && (
             <div className="flex flex-wrap items-end gap-3">
               <label className="flex max-w-28 flex-col gap-1 text-xs text-muted-foreground">瓦數
                 <CommitInput inputMode="decimal" className="h-10 text-foreground" placeholder="不知道" value={o.watts ? String(o.watts) : ""}
