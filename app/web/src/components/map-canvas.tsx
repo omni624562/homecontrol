@@ -113,6 +113,7 @@ export function MapCanvas({
     for (const w of fp.walls || []) { xs.push(w.x1, w.x2); ys.push(w.y1, w.y2); }
     for (const r of fp.rooms || []) for (const [x, y] of roomPts(r)) { xs.push(x); ys.push(y); }
     for (const it of Object.values(fp.items)) { xs.push(it.x); ys.push(it.y); }
+    if (edit && !fp.image) { const p = W * 0.015; return { x: -p, y: -p, w: W + 2 * p, h: H + 2 * p }; } // 編輯時四周多露一點，貼邊的牆不會被切一半
     if (edit || fp.image || xs.length < 2) return { x: 0, y: 0, w: W, h: H };
     const pad = Math.max(24, W * 0.03) + DOT_R * 2.6; // 多留一個圓點（最大的時候）的大小，邊邊的不會被切到
     const x0 = Math.max(0, Math.min(...xs) - pad), y0 = Math.max(0, Math.min(...ys) - pad);
@@ -637,6 +638,7 @@ export function MapCanvas({
           </radialGradient>
         ))}
       </defs>
+      {edit && <rect x={0} y={0} width={W} height={H} fill="none" className="pointer-events-none stroke-muted-foreground/50" strokeWidth={1.2 * k} strokeDasharray={`${6 * k} ${5 * k}`}><title>畫布邊界：上面的「加大範圍」可以往外加</title></rect>}
       {fp.image && <image href={`/api/floorplan/image?v=${encodeURIComponent(fp.image)}`} x={0} y={0} width={W} height={H} preserveAspectRatio="xMidYMid meet" opacity={0.55} />}
       <g>{rooms.map((r) => <path key={r.id} d={roomPath(r)} className="fill-card" />)}</g>
       {layer === "signal" && (

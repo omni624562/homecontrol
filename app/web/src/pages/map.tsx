@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Archive, BedDouble, Box, Columns, CookingPot, Droplets, Fan, LampCeiling, LampDesk, LampFloor, Lightbulb, Monitor, Package, RectangleHorizontal, Refrigerator, Sofa, SquareDashed, Table, Tablet, Tv, Utensils, WashingMachine, type LucideIcon, Wifi, WifiOff, X } from "lucide-react";
+import { AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Maximize2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Archive, BedDouble, Box, Columns, CookingPot, Droplets, Fan, LampCeiling, LampDesk, LampFloor, Lightbulb, Monitor, Package, RectangleHorizontal, Refrigerator, Sofa, SquareDashed, Table, Tablet, Tv, Utensils, WashingMachine, type LucideIcon, Wifi, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -157,7 +157,8 @@ export function MapPage() {
   const [sel, setSel] = useState<MapSel>(null);
   const [tool, setTool] = useState<MapTool>("select");
   const [adding, setAdding] = useState(false); // 「＋ 新增」的種類清單打開了沒
-  const [placing, setPlacing] = useState<string | null>(null); // 要放的種類（家具種類、room、ap），點地圖就放
+  const [placing, setPlacing] = useState<string | null>(null);
+  const [growing, setGrowing] = useState(false); // 「加大範圍」那一排打開了沒 // 要放的種類（家具種類、room、ap），點地圖就放
   const [tip, setTip] = useState<string | null>(null);
   const [replay, setReplay] = useState<MapReplay | null>(null);
   const [frame, setFrame] = useState<number | null>(null); // null = 現在
@@ -398,6 +399,31 @@ export function MapPage() {
     setPlacing(null);
     setTool("select");
   };
+  // 加大畫布：往哪邊加 1 公尺；比例尺不變（公尺數跟著加），往左、往上加時已經畫好的東西一起挪，看起來位置不變
+  const grow = (side: "l" | "r" | "t" | "b") => {
+    const f = fpRef.current;
+    if (!f) return;
+    const m = f.meters || 12, add = Math.round(f.w / m);
+    const dx = side === "l" ? add : 0, dy = side === "t" ? add : 0;
+    const w = f.w + (side === "l" || side === "r" ? add : 0), h = f.h + (side === "t" || side === "b" ? add : 0);
+    if (w > 4000 || h > 4000) return toast("已經是最大了");
+    update({
+      ...f, w, h, meters: Math.round((m * w) / f.w * 1000) / 1000,
+      rooms: (f.rooms || []).map((r) => ({ ...r, x: r.x + dx, y: r.y + dy, pts: r.pts ? r.pts.map(([x, y]) => [x + dx, y + dy] as [number, number]) : r.pts })),
+      walls: (f.walls || []).map((x) => ({ ...x, x1: x.x1 + dx, x2: x.x2 + dx, y1: x.y1 + dy, y2: x.y2 + dy })),
+      objs: (f.objs || []).map((o) => ({ ...o, x: o.x + dx, y: o.y + dy })),
+      items: Object.fromEntries(Object.entries(f.items).map(([k, it]) => [k, { ...it, x: it.x + dx, y: it.y + dy }])),
+    });
+  };
+  const growRow = growing ? (
+    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/30 p-2 text-sm" role="group" aria-label="加大範圍">
+      <span className="text-xs text-muted-foreground">畫布往外加 1 公尺：</span>
+      {([["l", ArrowLeft, "左邊"], ["t", ArrowUp, "上面"], ["b", ArrowDown, "下面"], ["r", ArrowRight, "右邊"]] as const).map(([k, I, label]) => (
+        <Button key={k} type="button" variant="outline" size="sm" className="h-9" onClick={() => grow(k)}><I />{label}</Button>
+      ))}
+      <span className="w-full text-xs text-muted-foreground">現在 {fmt(fp?.meters || 12, 1)} × {fmt(((fp?.meters || 12) * (fp?.h || 700)) / (fp?.w || 1000), 1)} 公尺，虛線框是邊界。按錯了按 ↶ 復原。</span>
+    </div>
+  ) : null;
   const addPanel = adding ? (
     <div className="flex flex-col gap-2.5 rounded-lg border bg-muted/30 p-2.5" role="group" aria-label="要新增什麼">
       {ADD_GROUPS.map(([g, ks]) => (
@@ -917,7 +943,8 @@ export function MapPage() {
                 <Button variant="outline" size="icon" className="size-8" aria-label="復原" title="復原（Ctrl+Z）" disabled={!histN.u} onClick={() => undo()}><Undo2 /></Button>
                 <Button variant="outline" size="icon" className="size-8" aria-label="重做" title="重做（Ctrl+Shift+Z）" disabled={!histN.r} onClick={() => undo(false)}><Redo2 /></Button>
               </div>
-              <Button variant={adding || tool === "place" ? "default" : "outline"} size="sm" aria-expanded={adding} onClick={() => { setAdding((v) => !v); setPlacing(null); setTool("select"); }}><Plus />新增</Button>
+              <Button variant={adding || tool === "place" ? "default" : "outline"} size="sm" aria-expanded={adding} onClick={() => { setAdding((v) => !v); setGrowing(false); setPlacing(null); setTool("select"); }}><Plus />新增</Button>
+              {!fp.image && <Button variant={growing ? "default" : "outline"} size="sm" aria-expanded={growing} onClick={() => { setGrowing((v) => !v); setAdding(false); }}><Maximize2 />加大範圍</Button>}
               <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}><ImagePlus />{fp.image ? "換" : "上傳"}平面圖</Button>
               {fp.image && (
                 <Confirm
@@ -941,6 +968,7 @@ export function MapPage() {
               <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} />
             </div>
             {addPanel}
+            {growRow}
             </>
           ) : (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
