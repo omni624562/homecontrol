@@ -3,7 +3,7 @@ import { fmt } from "@/lib/format";
 import { clearOfWalls, objLit, doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, OBJ_KINDS, WALL_T, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
 import { deviceIcon } from "@/components/icons";
 import { Plug as PlugIcon } from "lucide-react";
-import type { Plug } from "@/lib/types";
+import { castActive, type CastDev, type Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { covColor, type CoverCell } from "@/lib/coverage";
 
@@ -62,8 +62,9 @@ function outletRing(fp: Floorplan, at: XY, n: number): XY[] {
 
 // 地圖本體：區域、訊號光暈、連線、基地台、裝置；編輯時可以拖曳
 export function MapCanvas({
-  fp, devs, links, layer, edit, sel, motion, roomHeat = {}, activity = {}, cover, ghosts = [], people = [], tool = "select", onChange, onDragEnd, onPick, onTip, powerOf, onPower,
+  fp, devs, links, layer, edit, sel, motion, roomHeat = {}, activity = {}, cover, ghosts = [], people = [], tool = "select", onChange, onDragEnd, onPick, onTip, powerOf, onPower, casts = [],
 }: {
+  casts?: CastDev[];
   fp: Floorplan;
   devs: MapDev[];
   links: MapLink[];
@@ -691,15 +692,18 @@ export function MapCanvas({
         const label = o.name || OBJ_KINDS[o.kind]?.name || "";
         // 有接插座的物件：開著變亮色（燈多一圈光）；看的時候點它就是開關那個插座
         const plug = o.plug ? plugAt[o.plug]?.p : null;
-        const live = !!plug && !!powerOf?.(plug), on = objLit(o, live, plug?.power);
+        // 連到 Chromecast 的電視、智慧螢幕：照它在不在播
+        const cast = o.cast ? casts.find((c) => c.id === o.cast) : undefined, casting = castActive(cast);
+        const live = !!plug && !!powerOf?.(plug), on = objLit(o, live, plug?.power) || casting;
         const canFlip = !edit && !!plug && plug.online && !!onPower;
-        const tip = plug ? `${label}（插在${plug.name}）：${!plug.online ? "連不上" : on ? "開著" : live ? "插座有電，它自己的開關沒開或不知道" : "關著"}` : "";
+        const tip = [plug ? `${label}（插在${plug.name}）：${!plug.online ? "連不上" : on ? "開著" : live ? "插座有電，它自己的開關沒開或不知道" : "關著"}` : "",
+          cast ? `${plug ? "" : label + "："}${cast.name} ${casting ? `${cast.state === "PAUSED" ? "暫停在" : "在播"}「${cast.title || cast.app}」（${cast.app}）` : cast.online ? "沒在播" : "連不上"}` : ""].filter(Boolean).join("；");
         return (
           <g key={o.id} transform={`translate(${o.x} ${o.y})`} className={edit ? "cursor-move" : canFlip ? "cursor-pointer" : "pointer-events-none"}
             role={canFlip ? "button" : undefined} aria-label={canFlip ? `${tip}，點一下${live ? "關掉" : "打開"}插座` : undefined}
             onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })}
             onClick={(e) => { if (!canFlip) return; e.stopPropagation(); onPower!(plug!); }}
-            onMouseEnter={plug ? () => onTip(tip) : undefined} onMouseLeave={plug ? () => onTip(null) : undefined}>
+            onMouseEnter={tip ? () => onTip(tip) : undefined} onMouseLeave={tip ? () => onTip(null) : undefined}>
             {on && (o.kind === "lamp" || o.kind === "uplamp" || o.kind === "desklamp" || o.kind === "downlight") && <circle r={(o.kind === "desklamp" ? 0.35 : o.kind === "downlight" ? 0.5 + Math.min(o.w, o.d) * 3 : 0.9) * u} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
             {on && o.kind === "striplight" && <rect x={-(w + 0.5 * u) / 2} y={-0.45 * u} width={w + 0.5 * u} height={0.9 * u} rx={0.2 * u} transform={`rotate(${o.rot})`} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
             {canFlip && Math.min(w, d) < 30 * k && <circle r={15 * k} fill="transparent" />}
@@ -709,6 +713,16 @@ export function MapCanvas({
               {o.kind !== "pillar" && <line x1={-w / 2 + 2} y1={d / 2 - 1.5} x2={w / 2 - 2} y2={d / 2 - 1.5} className={isSel ? "stroke-primary" : "stroke-muted-foreground/60"} strokeWidth={3} strokeLinecap="round" />}
             </g>
             {Math.min(w, d) > 14 * k && (o.kind !== "pillar" || o.name) && <text textAnchor="middle" y={4 * k} className={cn("pointer-events-none select-none", o.kind === "pillar" ? "fill-background" : "fill-muted-foreground")} style={{ fontSize: 11 * k }}>{label}</text>}
+            {casting && cast?.app && (() => {
+              // 正在播：物件下面一個小標籤寫 App（暫停時是 ❚❚）
+              const t = `${cast.state === "PAUSED" ? "❚❚" : "▶"} ${cast.app}`, bw = textW(t, 11 * k) + 14 * k;
+              return (
+                <g className="pointer-events-none" transform={`translate(${-bw / 2} ${Math.max(w, d) / 2 + 4 * k})`}>
+                  <rect width={bw} height={18 * k} rx={9 * k} className="fill-primary" />
+                  <text x={7 * k} y={13 * k} className="fill-primary-foreground font-semibold" style={{ fontSize: 11 * k }}>{t}</text>
+                </g>
+              );
+            })()}
           </g>
         );
       })}

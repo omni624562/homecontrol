@@ -23,7 +23,7 @@ import {
   AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, CEIL, DOOR_H, FWIN_H, OBJ_KINDS, TV_WALL, WIN_H, WIN_Z, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
   clearOfWalls,
 } from "@/lib/map-model";
-import type { Plug } from "@/lib/types";
+import { castActive, type Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const Map3D = lazy(() => import("@/components/map-3d"));
@@ -609,6 +609,31 @@ export function MapPage() {
               onCommit={(v) => { const n = Number(v); setObj({ z: Number.isFinite(n) ? Math.max(0, Math.min(300, n)) / 100 : o.z || 0 }); }} />
           </label>
           <p className="text-xs text-muted-foreground">放在地上的是 0。釘在牆上的電視、吊櫃填底部離地多高，立體地圖會照這個高度畫。</p>
+          {(o.kind === "tv" || o.kind === "display") && (() => {
+            const casts = state?.casts || [], c = casts.find((x) => x.id === o.cast);
+            return (
+              <>
+                <Q sub="電視開沒開、在播什麼，照它回報的">連到哪台 Chromecast</Q>
+                {casts.length ? (
+                  <Select value={o.cast && c ? o.cast : "none"} onValueChange={(v) => setObj({ cast: v === "none" ? null : v })}>
+                    <SelectTrigger className="w-full bg-background" aria-label="連到哪台 Chromecast"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">不連</SelectItem>
+                      {casts.map((x) => <SelectItem key={x.id} value={x.id}>{x.name}{x.model ? `（${x.model}）` : ""}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                ) : <Note>家裡還沒找到 Chromecast（開機後最多 10 分鐘會找到）。</Note>}
+                {c && (
+                  <div className="rounded-lg bg-muted/60 px-3 py-2 text-sm">
+                    {!c.online ? <span className="text-muted-foreground">連不上（電視拔電或不在網路上）</span>
+                      : castActive(c) ? <><b className="block">{c.state === "PAUSED" ? "❚❚ " : c.state === "PLAYING" ? "▶ " : ""}{c.title || c.app}</b>
+                        <span className="text-muted-foreground">{[c.app, c.sub, c.muted ? "靜音" : c.volume != null ? `音量 ${c.volume}%` : null].filter(Boolean).join("・")}</span></>
+                      : <span className="text-muted-foreground">{c.standby ? "待機中，沒在播" : "開著，沒在播"}</span>}
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <Q sub="那個插座開著，這個物件在地圖上就會亮（電風扇會轉）；平常點物件就能開關">插在哪個插座</Q>
           <Select value={o.plug && plugOpts.some((x) => x.id === o.plug) ? o.plug : "none"} onValueChange={(v) => setObj({ plug: v === "none" ? null : v })}>
             <SelectTrigger className="w-full bg-background" aria-label="插在哪個插座"><SelectValue /></SelectTrigger>
@@ -859,11 +884,11 @@ export function MapPage() {
           {/* 地圖一律縮到放得下（不用左右滑）；要看細節就放大 */}
           {view3d && !edit ? (
             <Suspense fallback={<p className="py-16 text-center text-sm text-muted-foreground">載入立體地圖…</p>}>
-              <Map3D sun={state?.sun} fp={fp} devs={devs} people={past != null ? [] : people} isOn={isOn} overlay={layer3d} links={links} cover={cover ? { cells: cover, step: covStep } : null} />
+              <Map3D sun={state?.sun} casts={state?.casts} fp={fp} devs={devs} people={past != null ? [] : people} isOn={isOn} overlay={layer3d} links={links} cover={cover ? { cells: cover, step: covStep } : null} />
             </Suspense>
           ) : (
           <div>
-            <MapCanvas
+            <MapCanvas casts={state?.casts}
               fp={fp} devs={devs} links={links} layer={layer} edit={edit} sel={sel} motion={motion} roomHeat={roomHeat} activity={actMap} cover={cover ? { cells: cover, step: covStep } : null} ghosts={ghosts} people={past != null ? [] : people} tool={tool}
               onChange={setFp} onDragEnd={save} onPick={pick} onTip={setTip}
               powerOf={(p) => isOn(p)}

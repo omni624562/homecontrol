@@ -823,7 +823,8 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
                        "z": _num(x.get("z") or 0, 0, 3),  # z：離地多高（釘在牆上的電視、吊櫃）
                        "plug": str(x["plug"])[:80] if x.get("plug") else None, "manual": bool(x.get("manual")),
                        "watts": _num(x["watts"], 0.5, 5000) if x.get("watts") else None,  # 物件（電器、燈）的瓦數：燈拿來算晚上多亮，之後估用電；瓦數記在物件上，不記在插座上
-                       "cct": x.get("cct") if x.get("cct") in ("warm", "neutral", "cool") else None}  # 插在哪個插座（那個插座開著，物件就亮、就轉）
+                       "cct": x.get("cct") if x.get("cct") in ("warm", "neutral", "cool") else None,
+                       "cast": str(x["cast"])[:40] if x.get("cast") else None}  # 連到哪台 Chromecast（電視、智慧螢幕照它在不在播）  # 插在哪個插座（那個插座開著，物件就亮、就轉）
                       for x in (body["objs"] or [])[:200] if isinstance(x, dict)]
     if "meters" in body:
         fp["meters"] = _num(body["meters"], 2, 100)

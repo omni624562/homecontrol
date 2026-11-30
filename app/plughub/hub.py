@@ -25,6 +25,7 @@ from typing import Any, Callable
 from kasa import AuthenticationError, Device, Discover, Module
 
 from . import sunlog as sunloglib
+from . import cast as castlib
 from . import anomaly, arpprobe, camera, doorcount, faces, habits, reid, stillness, vision, zones as zonelib, locate, native, netlog, netprobe, roommotion, routine, sun, tariff
 from .sensing import INTERVAL as SENSE_INTERVAL, SAVE_EVERY as SENSE_SAVE_EVERY, Sensing
 from .notify import Notifier
@@ -229,6 +230,8 @@ class Hub(PresenceMixin, OwedMixin):
         self.face_engine = faces.Engine()
         self.gallery = faces.Gallery(self.store.dir)
         self.face_log = faces.FaceLog(self.store.dir)
+        self.casts = castlib.Casts(self.store.dir)  # Chromecast：只讀狀態（在播什麼），地圖上的電視照這個亮
+        self._cast_snap: list[dict] = []
         self.sunlog = sunloglib.SunLog(self.store.dir)  # 日照紀錄：白天每 5 分鐘記一次室內攝影機畫面的亮度分布
         self.face_error: str | None = None
         self._visits: dict[str, dict[str, Any]] = {}  # 攝影機 ID → 這次「有人」期間認到的臉
@@ -460,6 +463,7 @@ class Hub(PresenceMixin, OwedMixin):
             asyncio.create_task(self._loop(self._probe_tick, 120)),
             asyncio.create_task(self._loop(self._recorder_tick, 60)),
             asyncio.create_task(self._loop(self._wan_tick, netlog.WAN_EVERY)),
+            asyncio.create_task(self._loop(self._cast_tick, 5)),
         ]
 
     async def stop(self) -> None:
@@ -470,6 +474,7 @@ class Hub(PresenceMixin, OwedMixin):
         self._save_sensing()
         self._runtime_sig = ""
         await self._save_runtime()
+        await asyncio.to_thread(self.casts.close)
         for entry in self.devices.values():
             try:
                 await entry.device.disconnect()
@@ -485,6 +490,28 @@ class Hub(PresenceMixin, OwedMixin):
                 raise
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("%s 失敗", func.__name__)
+
+    async def _cast_tick(self) -> None:
+        """Chromecast：每 10 分鐘在家裡的裝置裡找一次，平常每 5 秒讀一次狀態，有變才通知前端。"""
+        if not self.casts.ok:
+            return
+        if time.time() - self.casts.last_scan > castlib.SCAN_EVERY:
+            ips = {c.get("ip") for c in self.router.clients.values() if c.get("ip")}
+            try:
+                with open("/proc/net/arp") as f:
+                    ips |= {line.split()[0] for line in f.read().splitlines()[1:] if line.split()}
+            except OSError:
+                pass
+            await asyncio.to_thread(self.casts.scan, ips)
+            await asyncio.to_thread(self.casts.connect)
+        snap = self.casts.snapshot()
+        # 還沒連上的（電視拔電、剛開機）：一分鐘最多重試一次
+        if len(self.casts.conn) < len(self.casts.hosts) and time.time() - getattr(self, "_cast_retry", 0) > 60:
+            self._cast_retry = time.time()
+            await asyncio.to_thread(self.casts.connect)
+        if snap != self._cast_snap:
+            self._cast_snap = snap
+            await self.changed()
 
     # ---- 通知前端 ----
 
@@ -3435,6 +3462,7 @@ class Hub(PresenceMixin, OwedMixin):
                 "local": self.local.report(),
                 "alerts": self.alerts.report(self.weather.county, self.weather.town),
             },
+            "casts": self._cast_snap,
             "sun": {"sunrise": self._sun_min(1, date.today()), "sunset": self._sun_min(2, date.today()), "located": self.location() is not None},
             "settings": settings,
             "can_restore": bool(self.store.data["remembered"].get("undo")),

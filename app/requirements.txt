@@ -11,3 +11,5 @@ pillow==13.0.0
 opencv-python-headless==5.1.0.95
 # 家裡專用的 HTTPS 憑證（python-kasa 本來就會裝；寫出來比較清楚）
 cryptography>=42
+# Chromecast（電視、Nest Hub）在播什麼：只讀
+pychromecast==14.1.1

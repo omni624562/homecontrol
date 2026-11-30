@@ -293,6 +293,7 @@ export interface HubState {
   schedules: Schedule[];
   habits?: { suggestions: HabitSuggestion[]; days: number };
   sun?: { sunrise: number | null; sunset: number | null; located?: boolean };
+  casts?: CastDev[];
   calendar: { holiday: string | null; day_off?: boolean; rain: string | null; weather: Weather | null; weather_show: boolean; local: Local; alerts?: Alerts };
   router?: { configured: boolean; ok: boolean; error?: string | null; ssids?: string[]; nodes?: { mac: string; model: string; ip: string; main: boolean }[] };
   assistant?: Assistant;
@@ -345,6 +346,23 @@ export interface PairedDevice {
   remote?: boolean;
   last_remote?: { t: number; ip: string } | null;
 }
+
+// Chromecast（含內建 Chromecast 的電視、Nest Hub）：只讀的狀態
+export interface CastDev {
+  id: string; // 裝置的 uuid
+  name: string;
+  model: string | null;
+  online: boolean;
+  standby: boolean | null;
+  app: string | null; // 正在跑的 App（YouTube、Netflix…）；沒在跑是 null
+  state: "PLAYING" | "PAUSED" | "BUFFERING" | "IDLE" | null;
+  title: string | null;
+  sub: string | null; // 演出者、劇名
+  volume: number | null; // 0～100
+  muted: boolean | null;
+}
+// 有在用：開著一個 App，而且不是待機畫面（相簿、時鐘那種）
+export const castActive = (c?: CastDev | null) => !!c && c.online && !!c.app && !/backdrop|ambient|screensaver/i.test(c.app);
 
 // /api/energy：插座記錄的開機時間 × 瓦數
 export interface EnergyPlug {
