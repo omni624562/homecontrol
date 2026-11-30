@@ -259,10 +259,17 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     // 拉出去的孔沒有自己的高度，跟本體一樣高
     return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? fp.items[d.key]?.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
   }).filter((x) => x != null)), [devs, fp.items, isOn]);
+  const cords = useMemo(() => devs.flatMap((d) => {
+    const at = fp.items[d.key];
+    return at ? d.plugs.flatMap((p) => {
+      const o = fp.items[`o:${p.id}`];
+      return o ? [{ x1: at.x, y1: at.y, z1: at.z ?? DEV_Z, x2: o.x, y2: o.y, z2: o.z ?? at.z ?? DEV_Z }] : [];
+    }) : [];
+  }), [devs, fp.items]);
   // 多孔插座的孔全都拉出去了，本體（收 Wi-Fi 的地方）原地就沒東西，要另外畫
   const bodies = useMemo(() => devs.filter((d) => fp.items[d.key] && d.plugs.length > 1 && d.plugs.every((p) => fp.items[`o:${p.id}`]))
     .map((d) => ({ name: d.name || d.full, x: fp.items[d.key].x, y: fp.items[d.key].y, z: fp.items[d.key].z ?? DEV_Z })), [devs, fp.items]);
-  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
+  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, cords, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
     overlay, overlay === "signal" ? links.map((l) => [l.dev.key, l.ap.id, l.q, l.guess]) : 0, overlay === "coverage" && cover ? [cover.step, cover.cells.length, cover.cells.reduce((a, c) => a + c.v, 0)] : 0]);
 
   // 開一次：畫布、鏡頭、可以轉的控制
@@ -533,21 +540,40 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     }
 
     // 裝置：開著的亮橘色，關著的灰；細桿子連到地板（看得出高度）
+    // 高度桿：淡淡的細虛線加地板上一個小圓影，看得出離地多高，又不會被當成連線
+    const dash = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Color, opacity: number, size: number) => {
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineDashedMaterial({ color: c, transparent: true, opacity, dashSize: size, gapSize: size }));
+      l.computeLineDistances();
+      root.add(l);
+    };
     const thing = (x: number, y: number, z: number, mat: THREE.Material, geo: THREE.BufferGeometry, name: string) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(X(x), z, Z(y));
       root.add(m);
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, z, 6), mat);
-      stem.position.set(X(x), z / 2, Z(y));
-      root.add(stem);
+      dash(new THREE.Vector3(X(x), 0.01, Z(y)), new THREE.Vector3(X(x), z, Z(y)), col.off, 0.75, 0.04);
+      const spot = new THREE.Mesh(new THREE.CircleGeometry(0.07, 20), new THREE.MeshBasicMaterial({ color: col.off, transparent: true, opacity: 0.35, depthWrite: false }));
+      spot.rotation.x = -Math.PI / 2;
+      spot.position.set(X(x), 0.012, Z(y));
+      root.add(spot);
       if (names && name) {
         const l = label(name, 0.2, "rgba(18,24,34,0.8)");
         l.position.set(X(x), z + 0.28, Z(y));
         root.add(l);
       }
     };
-    for (const p of plugs) thing(p.x, p.y, p.z, lam(p.on ? col.on : col.off, p.on ? { emissive: col.on, emissiveIntensity: 0.2 } : {}), new THREE.BoxGeometry(0.16, 0.16, 0.16), p.name);
+    for (const p of plugs) {
+      const mat = lam(p.on ? col.on : col.off, p.on ? { emissive: col.on, emissiveIntensity: p.light ? 0.6 : 0.2 } : {});
+      thing(p.x, p.y, p.z, mat, p.light ? new THREE.SphereGeometry(0.1, 16, 12) : new THREE.BoxGeometry(0.16, 0.16, 0.16), p.name);
+      if (p.light) {
+        // 燈：圓燈泡上面一個燈頭
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.07, 12), lam(col.off));
+        cap.position.set(X(p.x), p.z + 0.12, Z(p.y));
+        root.add(cap);
+      }
+    }
     for (const b of bodies) thing(b.x, b.y, b.z, lam(col.off), new THREE.BoxGeometry(0.3, 0.06, 0.08), b.name);
+    // 延長線：排插本體到拉出去的每一孔（跟平面圖的虛線是同一件事）
+    for (const c of cords) dash(new THREE.Vector3(X(c.x1), c.z1, Z(c.y1)), new THREE.Vector3(X(c.x2), c.z2, Z(c.y2)), dark ? col.off : hex(0x2a2f38), 1, 0.09);
     for (const a of fp.aps) {
       const it = fp.items[`ap:${a.id}`];
       if (!it) continue;
