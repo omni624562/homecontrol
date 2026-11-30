@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Wifi, WifiOff, X } from "lucide-react";
+import { AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Archive, BedDouble, Box, Columns, CookingPot, Droplets, Fan, LampCeiling, LampDesk, LampFloor, Lightbulb, Monitor, Package, RectangleHorizontal, Refrigerator, Sofa, SquareDashed, Table, Tablet, Tv, Utensils, WashingMachine, type LucideIcon, Wifi, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -114,6 +114,24 @@ function Confirm({ trigger, title, text, ok, onOk, safe }: { trigger: ReactNode;
   );
 }
 
+// 「＋ 新增」的種類：分組、配圖示；沒列到的家具種類自動排進「其他」
+const ADD_BASE: [string, string[]][] = [
+  ["燈", ["lamp", "uplamp", "desklamp", "downlight", "striplight"]],
+  ["電器", ["tv", "monitor", "display", "fan", "water", "fridge", "dishwasher", "oven"]],
+  ["家具", ["sofa", "bed", "table", "desk", "chair", "cabinet"]],
+];
+const ADD_GROUPS: [string, string[]][] = [
+  ...ADD_BASE.map(([g, ks]) => [g, ks.filter((k) => OBJ_KINDS[k])] as [string, string[]]),
+  ["其他", [...Object.keys(OBJ_KINDS).filter((k) => !ADD_BASE.some(([, ks]) => ks.includes(k))), "room", "ap"]],
+];
+const ADD_ICON: Record<string, LucideIcon> = {
+  lamp: LampFloor, uplamp: Lightbulb, desklamp: LampDesk, downlight: LampCeiling, striplight: RectangleHorizontal,
+  tv: Tv, monitor: Monitor, display: Tablet, fan: Fan, water: Droplets, fridge: Refrigerator, dishwasher: WashingMachine, oven: CookingPot,
+  sofa: Sofa, bed: BedDouble, table: Utensils, desk: Table, chair: Armchair, cabinet: Archive,
+  pillar: Columns, box: Package, room: SquareDashed, ap: Wifi,
+};
+const addName = (k: string) => (k === "room" ? "區域" : k === "ap" ? "Wi-Fi 基地台" : OBJ_KINDS[k]?.name || k);
+
 export function MapPage() {
   const { state, isOn, setPower } = useHub();
   const [confirmPw, setConfirmPw] = useState<Plug | null>(null);
@@ -138,6 +156,8 @@ export function MapPage() {
   const [showGaps, setShowGaps] = useState(false);
   const [sel, setSel] = useState<MapSel>(null);
   const [tool, setTool] = useState<MapTool>("select");
+  const [adding, setAdding] = useState(false); // 「＋ 新增」的種類清單打開了沒
+  const [placing, setPlacing] = useState<string | null>(null); // 要放的種類（家具種類、room、ap），點地圖就放
   const [tip, setTip] = useState<string | null>(null);
   const [replay, setReplay] = useState<MapReplay | null>(null);
   const [frame, setFrame] = useState<number | null>(null); // null = 現在
@@ -162,7 +182,8 @@ export function MapPage() {
   // 復原／重做：每次改動前把舊的地圖記下來；連續的改動（拖曳中每一步）間隔不到 0.7 秒算同一步
   const hist = useRef<{ undo: Floorplan[]; redo: Floorplan[]; t: number }>({ undo: [], redo: [], t: 0 });
   const [histN, setHistN] = useState({ u: 0, r: 0 });
-  const update = useCallback((f: Floorplan) => {
+  // 改地圖但先不存（拖曳中每一步）：一樣記進復原，放開時才存
+  const track = useCallback((f: Floorplan) => {
     const h = hist.current, now = Date.now();
     if (fpRef.current && now - h.t > 700) {
       h.undo.push(fpRef.current);
@@ -172,8 +193,11 @@ export function MapPage() {
     h.redo = [];
     setHistN({ u: h.undo.length, r: 0 });
     setFp(f);
+  }, [setFp]);
+  const update = useCallback((f: Floorplan) => {
+    track(f);
     save();
-  }, [setFp, save]);
+  }, [track, save]);
   const undo = useCallback((back = true) => {
     const h = hist.current, from = back ? h.undo : h.redo, to = back ? h.redo : h.undo;
     const f = from.pop();
@@ -317,7 +341,7 @@ export function MapPage() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
       const f = fpRef.current;
-      if (e.key === "Escape") setTool("select");
+      if (e.key === "Escape") { setTool("select"); setPlacing(null); setAdding(false); }
       if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
         e.preventDefault();
         undo(e.key.toLowerCase() === "z" && !e.shiftKey);
@@ -350,6 +374,56 @@ export function MapPage() {
     return () => removeEventListener("keydown", onKey);
   }, [edit, sel, update, nudge, undo, removed]);
 
+  // 放新東西：在「＋ 新增」選了種類，再點地圖上的位置
+  const place = (x: number, y: number) => {
+    const f = fpRef.current;
+    if (!f || !placing) return;
+    const t = Date.now().toString(36), lim = (v: number, hi: number) => Math.max(0, Math.min(hi, v));
+    if (placing === "room") {
+      const id = `r${t}`, w = 240, h = 180;
+      update({ ...f, rooms: [...(f.rooms || []), { id, name: "新區域", x: lim(x - w / 2, f.w - w), y: lim(y - h / 2, f.h - h), w, h }] });
+      pick({ kind: "room", id });
+    } else if (placing === "ap") {
+      const id = `a${t}`;
+      update({ ...f, aps: [...f.aps, { id, name: `Wi-Fi 基地台 ${f.aps.length + 1}` }], items: { ...f.items, [`ap:${id}`]: { x, y } } });
+      pick({ kind: "ap", id });
+    } else {
+      const k = OBJ_KINDS[placing], id = `o${t}`;
+      if (!k) return;
+      const o = { id, kind: placing, name: "", x, y, w: k.w, d: k.d, h: k.h, rot: 0, z: k.z ?? 0 };
+      const at = clearOfWalls(f, o, x, y); // 點在牆上的話推到牆面
+      update({ ...f, objs: [...(f.objs || []), { ...o, x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 }] });
+      pick({ kind: "obj", id });
+    }
+    setPlacing(null);
+    setTool("select");
+  };
+  const addPanel = adding ? (
+    <div className="flex flex-col gap-2.5 rounded-lg border bg-muted/30 p-2.5" role="group" aria-label="要新增什麼">
+      {ADD_GROUPS.map(([g, ks]) => (
+        <div key={g} className="flex flex-col gap-1">
+          <span className="text-xs font-semibold tracking-wide text-muted-foreground">{g}</span>
+          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 xl:grid-cols-8">
+            {ks.map((k) => {
+              const I = ADD_ICON[k] || Box;
+              return (
+                <Button key={k} type="button" variant="outline" className="h-auto min-h-14 flex-col gap-1 whitespace-normal px-1 py-2 text-xs leading-tight"
+                  onClick={() => { setPlacing(k); setTool("place"); setAdding(false); setSel(null); }}>
+                  <I className="size-5" />{addName(k)}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  ) : placing ? (
+    <div className="flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground" role="status">
+      <span className="min-w-0 flex-1">點地圖上要放「{addName(placing)}」的位置（放大後可以拖動畫面）</span>
+      <Button type="button" size="sm" variant="secondary" className="h-8" onClick={() => { setPlacing(null); setTool("select"); }}>取消</Button>
+    </div>
+  ) : null;
+
   const pick = (s: MapSel) => {
     setSel(s);
     if (s && narrow) requestAnimationFrame(() => sideRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
@@ -362,7 +436,7 @@ export function MapPage() {
       actions={
         <>
         {!edit && <Button asChild variant="ghost" className="h-10 lg:hidden"><a href="#net"><List />網路裝置</a></Button>}
-        <Button variant={edit ? "default" : "outline"} className="h-10" onClick={() => { setEdit((v) => !v); setSel(null); setTool("select"); }}>
+        <Button variant={edit ? "default" : "outline"} className="h-10" onClick={() => { setEdit((v) => !v); setSel(null); setTool("select"); setPlacing(null); setAdding(false); }}>
           {edit ? <><Check />完成</> : <><Pencil />編輯</>}
         </Button>
         </>
@@ -440,7 +514,7 @@ export function MapPage() {
   if (edit && !sel)
     picked = (
       <>
-        <Note>{tool === "wall" ? "畫牆：在地圖上按住，拖到牆的另一端放開。會自動對齊別的牆和區域的轉角；按住 Shift 可以畫斜的。畫完按「選取」或 Esc。" : tool === "door" ? "放門：點一道牆，就在那裡開一扇門（預設 90 公分）。之後可以選它改寬度、換開門方向。" : tool === "window" ? "放窗：點一道牆，就在那裡開一扇窗（預設一般窗 120 公分）。之後可以選它改成落地窗、改寬度。" : "點區域、裝置、家具、牆、門或 Wi-Fi 基地台可以選取、拖曳移動；區域要先點一下選起來才拖得動。放大後，按住沒選的區域或空白處拖曳是移動整張圖（手機也可以兩指）。按錯了按上面的 ↶ 復原。按「家具」加一件，再選它是沙發、床還是別的。選了區域可以拖轉角、拖牆改形狀。上面的「畫牆」「放門」「放窗」可以加上實牆和門窗。"}</Note>
+        <Note>{tool === "wall" ? "畫牆：在地圖上按住，拖到牆的另一端放開。會自動對齊別的牆和區域的轉角；按住 Shift 可以畫斜的。畫完按「選取」或 Esc。" : tool === "door" ? "放門：點一道牆，就在那裡開一扇門（預設 90 公分）。之後可以選它改寬度、換開門方向。" : tool === "window" ? "放窗：點一道牆，就在那裡開一扇窗（預設一般窗 120 公分）。之後可以選它改成落地窗、改寬度。" : "點區域、裝置、家具、牆、門或 Wi-Fi 基地台可以選取、拖曳移動；區域要先點一下選起來才拖得動。放大後，按住沒選的區域或空白處拖曳是移動整張圖（手機也可以兩指）。按錯了按上面的 ↶ 復原。按「＋ 新增」選種類，再點地圖上要放的位置。選了區域可以拖轉角、拖牆改形狀。上面的「畫牆」「放門」「放窗」可以加上實牆和門窗。"}</Note>
         <Q sub="用來算距離">地圖的實際寬度</Q>
         <div className="flex items-center gap-2">
           <CommitInput
@@ -832,32 +906,18 @@ export function MapPage() {
       <div className="mx-auto grid max-w-[112rem] grid-cols-[minmax(0,1fr)] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:px-8">
         <Card className="gap-3 px-3 py-3 sm:px-4 sm:py-4">
           {edit ? (
+            <>
             <div className="flex flex-wrap gap-2">
               <div className="flex rounded-lg border bg-muted/50 p-0.5" role="group" aria-label="工具">
                 {([["select", MousePointer2, "選取"], ["wall", Minus, "畫牆"], ["door", DoorOpen, "放門"], ["window", AppWindow, "放窗"]] as const).map(([t, I, label]) => (
-                  <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} className="h-8" aria-pressed={tool === t} onClick={() => setTool(t)}><I />{label}</Button>
+                  <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} className="h-8" aria-pressed={tool === t} onClick={() => { setTool(t); setPlacing(null); setAdding(false); }}><I />{label}</Button>
                 ))}
               </div>
               <div className="flex gap-1">
                 <Button variant="outline" size="icon" className="size-8" aria-label="復原" title="復原（Ctrl+Z）" disabled={!histN.u} onClick={() => undo()}><Undo2 /></Button>
                 <Button variant="outline" size="icon" className="size-8" aria-label="重做" title="重做（Ctrl+Shift+Z）" disabled={!histN.r} onClick={() => undo(false)}><Redo2 /></Button>
               </div>
-              <Button variant="outline" size="sm" onClick={() => {
-                const id = `r${Date.now().toString(36)}`;
-                update({ ...fp, rooms: [...fp.rooms!, { id, name: "新區域", x: fp.w / 2 - 120, y: fp.h / 2 - 90, w: 240, h: 180 }] });
-                setSel({ kind: "room", id });
-              }}><Plus />區域</Button>
-              <Button variant="outline" size="sm" onClick={() => {
-                const id = `a${Date.now().toString(36)}`;
-                update({ ...fp, aps: [...fp.aps, { id, name: `Wi-Fi 基地台 ${fp.aps.length + 1}` }], items: { ...fp.items, [`ap:${id}`]: { x: fp.w / 2, y: fp.h / 2 } } });
-                setSel({ kind: "ap", id });
-              }}><Wifi />Wi-Fi 基地台</Button>
-              <Button variant="outline" size="sm" onClick={() => {
-                const id = `o${Date.now().toString(36)}`, k = OBJ_KINDS.sofa;
-                update({ ...fp, objs: [...(fp.objs || []), { id, kind: "sofa", name: "", x: Math.round(fp.w / 2), y: Math.round(fp.h / 2), w: k.w, d: k.d, h: k.h, rot: 0 }] });
-                setSel({ kind: "obj", id });
-                setTool("select");
-              }}><Armchair />家具</Button>
+              <Button variant={adding || tool === "place" ? "default" : "outline"} size="sm" aria-expanded={adding} onClick={() => { setAdding((v) => !v); setPlacing(null); setTool("select"); }}><Plus />新增</Button>
               <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}><ImagePlus />{fp.image ? "換" : "上傳"}平面圖</Button>
               {fp.image && (
                 <Confirm
@@ -880,6 +940,8 @@ export function MapPage() {
               />
               <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} />
             </div>
+            {addPanel}
+            </>
           ) : (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <Segmented label="平面或立體" value={view3d ? "3d" : "2d"} onChange={pickView} options={[["2d", "平面"], ["3d", "立體"]]} />
@@ -924,7 +986,7 @@ export function MapPage() {
           <div>
             <MapCanvas casts={state?.casts}
               fp={fp} devs={devs} links={links} layer={layer} edit={edit} sel={sel} motion={motion} roomHeat={roomHeat} activity={actMap} cover={cover ? { cells: cover, step: covStep } : null} ghosts={ghosts} people={past != null ? [] : people} tool={tool}
-              onChange={setFp} onDragEnd={save} onPick={pick} onTip={setTip}
+              onChange={track} onDragEnd={save} onPick={pick} onTip={setTip} onPlace={place}
               powerOf={(p) => isOn(p)}
               onPower={(p) => {
                 if (p.protect === "lock") return toast(`「${p.name}」已鎖定`, { description: "要先在裝置詳細解鎖" });
