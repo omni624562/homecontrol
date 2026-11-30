@@ -6,7 +6,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { AP_Z, CEIL, DEV_Z, DOOR_H, FWIN_H, OBJ_KINDS, WALL_T, objLit, WIN_H, WIN_Z, inRoom, roomPts, wallDoors, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
 import { covColor, type CoverCell } from "@/lib/coverage";
 import type { MapPerson } from "@/components/map-canvas";
-import type { Plug } from "@/lib/types";
+import { castActive, type CastDev, type Plug } from "@/lib/types";
 import { Segmented } from "@/components/schedule-bits";
 
 const LOW = 1.0;
@@ -54,7 +54,7 @@ function label(text: string, h: number, bg: string): THREE.Sprite {
 }
 
 // 電視螢幕的畫面：關著是黑的、帶一道斜斜的反光；開著是一張亮的畫面（天空、山、底下一條字幕列）
-function screenTexture(on: boolean): THREE.CanvasTexture {
+function screenTexture(on: boolean, cast?: CastDev | null): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 320;
   c.height = 180;
@@ -75,10 +75,23 @@ function screenTexture(on: boolean): THREE.CanvasTexture {
     g.moveTo(0, 180); g.lineTo(0, 128); g.lineTo(70, 84); g.lineTo(130, 126); g.lineTo(190, 96); g.lineTo(260, 132); g.lineTo(320, 110); g.lineTo(320, 180);
     g.fill();
     g.fillStyle = "rgba(10,14,22,0.72)";
-    g.fillRect(0, 150, 320, 30);
-    g.fillStyle = "#fff";
-    g.fillRect(14, 160, 120, 5);
-    g.fillRect(14, 169, 70, 4);
+    if (cast?.app) {
+      // 連到 Chromecast：下面一條寫正在播什麼（App、標題），左邊是播放／暫停
+      g.fillRect(0, 118, 320, 62);
+      g.fillStyle = "#fff";
+      const paused = cast.state === "PAUSED";
+      if (paused) { g.fillRect(14, 134, 7, 26); g.fillRect(26, 134, 7, 26); } else if (cast.state === "PLAYING" || cast.state === "BUFFERING") { g.beginPath(); g.moveTo(14, 132); g.lineTo(36, 147); g.lineTo(14, 162); g.fill(); }
+      const cut = (t: string, max: number, font: string) => { g.font = font; let s = t; while (s.length > 1 && g.measureText(s).width > max) s = s.slice(0, -1); return s === t ? t : s + "…"; };
+      g.font = "bold 22px sans-serif";
+      g.fillText(cut(cast.title || cast.app, 260, "bold 22px sans-serif"), 48, 145);
+      g.fillStyle = "rgba(255,255,255,0.75)";
+      g.fillText(cut([cast.app, cast.sub].filter(Boolean).join("・"), 260, "16px sans-serif"), 48, 168);
+    } else {
+      g.fillRect(0, 150, 320, 30);
+      g.fillStyle = "#fff";
+      g.fillRect(14, 160, 120, 5);
+      g.fillRect(14, 169, 70, 4);
+    }
   } else {
     g.fillStyle = "#07090d";
     g.fillRect(0, 0, 320, 180);
@@ -97,7 +110,7 @@ function screenTexture(on: boolean): THREE.CanvasTexture {
 }
 
 // 一台電視：黑色機身、細邊框、螢幕在正面（+Z）；右下角待機燈（關著紅、開著沒有）。底邊放在 y = 0
-function tvSet(w: number, h: number, d: number, on: boolean): THREE.Group {
+function tvSet(w: number, h: number, d: number, on: boolean, cast?: CastDev | null): THREE.Group {
   const g = new THREE.Group(), body = new THREE.MeshLambertMaterial({ color: 0x15171c }), bezel = Math.min(0.012, w * 0.012);
   const depth = Math.max(0.025, Math.min(d, 0.06)); // 現在的電視很薄；再深的部分當成壁掛架
   const panel = new THREE.Mesh(new THREE.BoxGeometry(w, h, depth), body);
@@ -108,7 +121,7 @@ function tvSet(w: number, h: number, d: number, on: boolean): THREE.Group {
     arm.position.set(0, h / 2, -depth / 2);
     g.add(arm);
   }
-  const scr = new THREE.Mesh(new THREE.PlaneGeometry(w - bezel * 2, h - bezel * 2 - 0.012), new THREE.MeshBasicMaterial({ map: screenTexture(on), toneMapped: false }));
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(w - bezel * 2, h - bezel * 2 - 0.012), new THREE.MeshBasicMaterial({ map: screenTexture(on, cast), toneMapped: false }));
   scr.position.set(0, h / 2 + 0.006, d / 2 + 0.002);
   g.add(scr);
   if (!on) {
@@ -120,7 +133,7 @@ function tvSet(w: number, h: number, d: number, on: boolean): THREE.Group {
 }
 
 // 家具：照寬 w、深 d、高 h 拼幾個方塊；正面朝 +Z（平面圖上畫粗的那一邊）
-function furniture(o: FpObj, mat: THREE.Material, on = false): THREE.Group {
+function furniture(o: FpObj, mat: THREE.Material, on = false, cast?: CastDev | null): THREE.Group {
   const g = new THREE.Group(), { w, d, h } = o;
   const M = (c: number) => new THREE.MeshLambertMaterial({ color: c });
   const box = (bw: number, bh: number, bd: number, x: number, y: number, z: number, m: THREE.Material = mat) => {
@@ -227,6 +240,17 @@ function furniture(o: FpObj, mat: THREE.Material, on = false): THREE.Group {
       pool.position.y = 0.015 - (o.z || 0);
       g.add(pool);
     }
+  } else if (o.kind === "display") {
+    // 智慧螢幕（Nest Hub）：圓圓的底座、往後仰的螢幕；在播東西時螢幕顯示內容
+    const sw = w, sh = h * 0.8;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.45, d * 0.5, h * 0.35, 24), M(0xd9d6cc));
+    base.scale.set(sw / d, 1, 1);
+    base.position.set(0, h * 0.175, -d * 0.1);
+    g.add(base);
+    const set = tvSet(sw, sh, 0.012, on, cast);
+    set.rotation.x = -0.25;
+    set.position.set(0, h * 0.12, d * 0.15);
+    g.add(set);
   } else if (o.kind === "fan") {
     // 立扇：圓底座、桿子、馬達、護網圈、三片扇葉（正面朝前）；開著時扇葉會轉
     const r = Math.min(w, d) / 2, R = Math.min(r * 1.1, h * 0.22), cy = h - R;
@@ -310,7 +334,7 @@ function furniture(o: FpObj, mat: THREE.Material, on = false): THREE.Group {
     box(ctl - 0.03, h - leg - 0.06, 0.012, w / 2 - ctl / 2, leg + (h - leg) / 2, d / 2 - 0.006, dark); // 控制面板
     box(ctl * 0.45, 0.05, 0.01, w / 2 - ctl / 2, h - 0.14, d / 2 + 0.004, M(0x2f6f4f)); // 溫度顯示
   } else if (o.kind === "tv" && o.z) {
-    g.add(tvSet(w, h, d, on)); // 釘在牆上：只有電視那一片（背面有壁掛架）
+    g.add(tvSet(w, h, d, on, cast)); // 釘在牆上：只有電視那一片（背面有壁掛架）
   } else if (o.kind === "tv") {
     // 放在電視櫃上：下面是櫃子，上面是電視（中間一支腳、一片底座）
     const cab = h * 0.38, tw = w * 0.85, th = Math.min(h * 0.55, (tw * 9) / 16), dark = new THREE.MeshLambertMaterial({ color: 0x15171c });
@@ -319,15 +343,15 @@ function furniture(o: FpObj, mat: THREE.Material, on = false): THREE.Group {
     base.position.set(0, cab + 0.0075, 0);
     const neck = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.03), dark);
     neck.position.set(0, cab + 0.05, 0);
-    const set = tvSet(tw, th, 0.04, on);
+    const set = tvSet(tw, th, 0.04, on, cast);
     set.position.set(0, cab + 0.08, 0);
     g.add(base, neck, set);
   } else box(w, h, d, 0, h / 2, 0);
   return g;
 }
 
-export default function Map3D({ fp, devs, people, isOn, overlay = "none", links = [], cover, sun }: {
-  fp: Floorplan; devs: MapDev[]; people: MapPerson[]; isOn: (p: Plug) => boolean; sun?: { sunrise: number | null; sunset: number | null } | null;
+export default function Map3D({ fp, devs, people, isOn, overlay = "none", links = [], cover, sun, casts = [] }: {
+  fp: Floorplan; devs: MapDev[]; people: MapPerson[]; isOn: (p: Plug) => boolean; sun?: { sunrise: number | null; sunset: number | null } | null; casts?: CastDev[];
   overlay?: "none" | "signal" | "coverage"; links?: MapLink[]; cover?: { cells: CoverCell[]; step: number } | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -379,7 +403,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
   // 多孔插座的孔全都拉出去了，本體（收 Wi-Fi 的地方）原地就沒東西，要另外畫
   const bodies = useMemo(() => devs.filter((d) => fp.items[d.key] && d.plugs.length > 1 && d.plugs.every((p) => fp.items[`o:${p.id}`]))
     .map((d) => ({ name: d.name || d.full, x: fp.items[d.key].x, y: fp.items[d.key].y, z: fp.items[d.key].z ?? DEV_Z })), [devs, fp.items]);
-  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, cords, plugState, people.map((p) => [p.id, p.name, p.room]), full, names, night, Math.round(level * 100), simE, theme,
+  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, cords, plugState, people.map((p) => [p.id, p.name, p.room]), full, names, night, Math.round(level * 100), simE, casts, theme,
     overlay, overlay === "signal" ? links.map((l) => [l.dev.key, l.ap.id, l.q, l.guess]) : 0, overlay === "coverage" && cover ? [cover.step, cover.cells.length, cover.cells.reduce((a, c) => a + c.v, 0)] : 0]);
 
   // 開一次：畫布、鏡頭、可以轉的控制
@@ -650,7 +674,9 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       // 電視開著嗎：旁邊 1.5 公尺內、名字有「電視／TV」的插座（不是燈）開著，螢幕就亮
       // 物件有指定插在哪個插座，就照那個插座的開關；電視沒指定的話，沿用「旁邊有叫電視的插座開著」
       const ps = o.plug ? plugState[o.plug] : undefined, linked = ps ? objLit(o, ps.on, ps.power) : undefined;
-      const tvOn = simE[`o:${o.id}`] ?? linked ?? (o.kind === "tv" && plugs.some((p) => p.on && !p.light && /tv|電視/i.test(p.name) && Math.hypot(p.x - o.x, p.y - o.y) * S <= 1.5));
+      // 連到 Chromecast 的物件（電視、Nest Hub）：照它真的有沒有在播
+      const cast = o.cast ? casts.find((c) => c.id === o.cast) : undefined;
+      const tvOn = simE[`o:${o.id}`] ?? (cast ? castActive(cast) : undefined) ?? linked ?? (o.kind === "tv" && plugs.some((p) => p.on && !p.light && /tv|電視/i.test(p.name) && Math.hypot(p.x - o.x, p.y - o.y) * S <= 1.5));
       if (o.kind === "pillar") {
         // 柱子：跟牆同一種材質、一樣高（矮牆模式跟著切矮），不照家具的高度
         const m = new THREE.Mesh(new THREE.BoxGeometry(o.w, H, o.d), wallMat);
@@ -659,9 +685,9 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         root.add(m);
         continue;
       }
-      const g = furniture(o, furnMat, tvOn);
+      const g = furniture(o, furnMat, tvOn, cast);
       g.userData.kind = o.kind;
-      if (LAMP_KINDS.has(o.kind) || o.kind === "tv" || o.kind === "fan") { g.userData.sim = `o:${o.id}`; g.userData.on = tvOn; }
+      if (LAMP_KINDS.has(o.kind) || o.kind === "tv" || o.kind === "fan" || o.kind === "display") { g.userData.sim = `o:${o.id}`; g.userData.on = tvOn; }
       if (tvOn) {
         const b = o.z || 0, at = (y: number, spot: boolean, color: number, power: number) => lamps.push({ x: X(o.x), y, z: Z(o.y), spot, color, power });
         // 亮度跟著瓦數走（沒填就用這種燈常見的瓦數），顏色跟著色溫
@@ -672,6 +698,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         else if (o.kind === "lamp") at(b + o.h * 0.9, false, c, wr(10));
         else if (o.kind === "desklamp") at(b + o.h * 0.8, false, c, 0.35 * wr(6));
         else if (o.kind === "tv") at(b + o.h * 0.6, false, 0x9fc0ff, 0.3);
+        else if (o.kind === "display") at(b + o.h, false, 0x9fc0ff, 0.08);
       }
       // 每一塊描一圈深色細線，物件之間、物件和牆之間都分得出來
       g.traverse((c) => { if (c instanceof THREE.Mesh && c.geometry.type === "BoxGeometry") c.add(new THREE.LineSegments(new THREE.EdgesGeometry(c.geometry), edgeMat)); });
