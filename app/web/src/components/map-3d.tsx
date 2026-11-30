@@ -492,6 +492,14 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     for (const o of fp.objs || []) {
       // 電視開著嗎：旁邊 1.5 公尺內、名字有「電視／TV」的插座（不是燈）開著，螢幕就亮
       const tvOn = o.kind === "tv" && plugs.some((p) => p.on && !p.light && /tv|電視/i.test(p.name) && Math.hypot(p.x - o.x, p.y - o.y) * S <= 1.5);
+      if (o.kind === "pillar") {
+        // 柱子：跟牆同一種材質、一樣高（矮牆模式跟著切矮），不照家具的高度
+        const m = new THREE.Mesh(new THREE.BoxGeometry(o.w, H, o.d), wallMat);
+        m.position.set(X(o.x), H / 2, Z(o.y));
+        m.rotation.y = (-o.rot * Math.PI) / 180;
+        root.add(m);
+        continue;
+      }
       const g = furniture(o, furnMat, tvOn);
       g.position.set(X(o.x), o.z || 0, Z(o.y));
       let rot = o.rot;
