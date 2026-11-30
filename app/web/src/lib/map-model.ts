@@ -93,6 +93,7 @@ export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: 
   dishwasher: { name: "洗碗機", w: 0.6, d: 0.57, h: 0.82 },
   oven: { name: "烤箱", w: 1.0, d: 0.85, h: 1.5 }, // 層爐加發酵箱；尺寸是預設值，照實際的改
   lamp: { name: "立燈", w: 0.35, d: 0.35, h: 1.6 },
+  uplamp: { name: "立燈（往上照）", w: 0.3, d: 0.3, h: 1.7 }, // 沒有燈罩、光往天花板打的立燈
   desklamp: { name: "檯燈", w: 0.2, d: 0.2, h: 0.45 },
   striplight: { name: "條燈", w: 1.0, d: 0.1, h: 0.05, z: 2.0 }, // 層板燈、燈管、燈條：細細一條，通常裝在高處（櫃子底下、天花板）；離地多高自己改
   fan: { name: "電風扇", w: 0.4, d: 0.4, h: 1.2 },
