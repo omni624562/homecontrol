@@ -570,6 +570,11 @@ export function MapPage() {
     const o = (fp.objs || []).find((x) => x.id === sel.id);
     // 改大小、轉方向之後可能壓到牆：推回牆面
     const setObj = (patch: Partial<FpObj>) => update({ ...fp, objs: (fp.objs || []).map((x) => { if (x.id !== sel.id) return x; const n = { ...x, ...patch }; return { ...n, ...clearOfWalls(fp, n, n.x, n.y) }; }) });
+    // 可以接的插座：擺在地圖上的排前面，離這個物件近的更前面
+    const plugOpts = devs.flatMap((d) => d.plugs.map((p) => {
+      const at = fp.items[`o:${p.id}`] || fp.items[d.key];
+      return { id: p.id, label: d.plugs.length > 1 ? `${p.name}（${d.name || "排插"}的一孔）` : p.name, dist: at && o ? Math.hypot(at.x - o.x, at.y - o.y) : Infinity };
+    })).sort((a, b) => a.dist - b.dist);
     const cm = (v: string, lo: number, hi: number, old: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.max(lo, Math.min(hi, n / 100)) : old; };
     if (o)
       picked = (
@@ -603,6 +608,14 @@ export function MapPage() {
               onCommit={(v) => { const n = Number(v); setObj({ z: Number.isFinite(n) ? Math.max(0, Math.min(300, n)) / 100 : o.z || 0 }); }} />
           </label>
           <p className="text-xs text-muted-foreground">放在地上的是 0。釘在牆上的電視、吊櫃填底部離地多高，立體地圖會照這個高度畫。</p>
+          <Q sub="那個插座開著，這個物件在地圖上就會亮（電風扇會轉）；平常點物件就能開關">插在哪個插座</Q>
+          <Select value={o.plug && plugOpts.some((x) => x.id === o.plug) ? o.plug : "none"} onValueChange={(v) => setObj({ plug: v === "none" ? null : v })}>
+            <SelectTrigger className="w-full bg-background" aria-label="插在哪個插座"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">沒有接插座</SelectItem>
+              {plugOpts.map((x) => <SelectItem key={x.id} value={x.id}>{x.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
           <Q>方向</Q>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="h-10" onClick={() => setObj({ rot: (o.rot + 90) % 360 })}><RotateCw />轉 90 度</Button>

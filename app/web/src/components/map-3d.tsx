@@ -115,7 +115,7 @@ function tvSet(w: number, h: number, d: number, on: boolean): THREE.Group {
 }
 
 // 家具：照寬 w、深 d、高 h 拼幾個方塊；正面朝 +Z（平面圖上畫粗的那一邊）
-function furniture(o: FpObj, mat: THREE.Material, tvOn = false): THREE.Group {
+function furniture(o: FpObj, mat: THREE.Material, on = false): THREE.Group {
   const g = new THREE.Group(), { w, d, h } = o;
   const M = (c: number) => new THREE.MeshLambertMaterial({ color: c });
   const box = (bw: number, bh: number, bd: number, x: number, y: number, z: number, m: THREE.Material = mat) => {
@@ -165,6 +165,43 @@ function furniture(o: FpObj, mat: THREE.Material, tvOn = false): THREE.Group {
       box(dw - 0.03, top * 0.29, 0.012, w / 2 - dw / 2 - 0.01, y, d / 2 - 0.02 + 0.006, M(0x9a744a));
       box(dw * 0.35, 0.014, 0.02, w / 2 - dw / 2 - 0.01, y, d / 2 - 0.004, metal);
     }
+  } else if (o.kind === "lamp" || o.kind === "desklamp") {
+    // 立燈、檯燈：圓底座、細桿、布燈罩；開著時燈罩發亮，地上（桌上）一圈暖光
+    const r = Math.min(w, d) / 2, sh = h * (o.kind === "lamp" ? 0.18 : 0.4);
+    const cyl = (rt: number, rb: number, ch: number, y: number, m: THREE.Material) => { const c = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, ch, 24), m); c.position.y = y; g.add(c); return c; };
+    cyl(r * 0.75, r * 0.8, 0.03, 0.015, dark);
+    cyl(0.012, 0.012, h - sh, (h - sh) / 2, metal);
+    const warm = new THREE.Color(1, 0.78, 0.36);
+    cyl(r * 0.62, r, sh, h - sh / 2, new THREE.MeshLambertMaterial(on ? { color: warm, emissive: warm, emissiveIntensity: 0.9 } : { color: 0xe9e3d3 }));
+    if (on) {
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(o.kind === "lamp" ? 0.9 : 0.35, 32), new THREE.MeshBasicMaterial({ color: warm, transparent: true, opacity: 0.32, depthWrite: false }));
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.y = 0.015;
+      g.add(pool);
+    }
+  } else if (o.kind === "fan") {
+    // 立扇：圓底座、桿子、馬達、護網圈、三片扇葉（正面朝前）；開著時扇葉會轉
+    const r = Math.min(w, d) / 2, R = Math.min(r * 1.1, h * 0.22), cy = h - R;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r * 0.85, 0.04, 24), dark);
+    base.position.y = 0.02;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, cy, 12), metal);
+    pole.position.y = cy / 2;
+    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.14, 16), dark);
+    motor.rotation.x = Math.PI / 2;
+    motor.position.set(0, cy, -0.05);
+    g.add(base, pole, motor);
+    for (const z of [0.01, 0.075]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.008, 6, 40), metal); ring.position.set(0, cy, z); g.add(ring); }
+    const spin = new THREE.Group();
+    spin.position.set(0, cy, 0.045);
+    const blade = new THREE.MeshLambertMaterial({ color: on ? 0x3aa0c8 : 0x8fa3b3 });
+    for (let k = 0; k < 3; k++) {
+      const bl = new THREE.Mesh(new THREE.BoxGeometry(R * 0.82, R * 0.34, 0.008), blade);
+      bl.position.set((R * 0.5) * Math.cos((k * 2 * Math.PI) / 3), (R * 0.5) * Math.sin((k * 2 * Math.PI) / 3), 0);
+      bl.rotation.z = (k * 2 * Math.PI) / 3;
+      spin.add(bl);
+    }
+    spin.userData.spin = on;
+    g.add(spin);
   } else if (o.kind === "chair") {
     const seat = Math.min(0.46, h * 0.5);
     box(w, 0.05, d, 0, seat, 0, M(0x74808f));
@@ -225,7 +262,7 @@ function furniture(o: FpObj, mat: THREE.Material, tvOn = false): THREE.Group {
     box(ctl - 0.03, h - leg - 0.06, 0.012, w / 2 - ctl / 2, leg + (h - leg) / 2, d / 2 - 0.006, dark); // 控制面板
     box(ctl * 0.45, 0.05, 0.01, w / 2 - ctl / 2, h - 0.14, d / 2 + 0.004, M(0x2f6f4f)); // 溫度顯示
   } else if (o.kind === "tv" && o.z) {
-    g.add(tvSet(w, h, d, tvOn)); // 釘在牆上：只有電視那一片（背面有壁掛架）
+    g.add(tvSet(w, h, d, on)); // 釘在牆上：只有電視那一片（背面有壁掛架）
   } else if (o.kind === "tv") {
     // 放在電視櫃上：下面是櫃子，上面是電視（中間一支腳、一片底座）
     const cab = h * 0.38, tw = w * 0.85, th = Math.min(h * 0.55, (tw * 9) / 16), dark = new THREE.MeshLambertMaterial({ color: 0x15171c });
@@ -234,7 +271,7 @@ function furniture(o: FpObj, mat: THREE.Material, tvOn = false): THREE.Group {
     base.position.set(0, cab + 0.0075, 0);
     const neck = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.03), dark);
     neck.position.set(0, cab + 0.05, 0);
-    const set = tvSet(tw, th, 0.04, tvOn);
+    const set = tvSet(tw, th, 0.04, on);
     set.position.set(0, cab + 0.08, 0);
     g.add(base, neck, set);
   } else box(w, h, d, 0, h / 2, 0);
@@ -246,7 +283,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
   overlay?: "none" | "signal" | "coverage"; links?: MapLink[]; cover?: { cells: CoverCell[]; step: number } | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; ctl: OrbitControls; root: THREE.Group; dirty: boolean } | null>(null);
+  const three = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; ctl: OrbitControls; root: THREE.Group; dirty: boolean; spin: THREE.Object3D[] } | null>(null);
   const [failed, setFailed] = useState(false);
   const [top, setTop] = useState(false);
   const [full, setFull] = useState(false);
@@ -259,6 +296,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     // 拉出去的孔沒有自己的高度，跟本體一樣高
     return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? fp.items[d.key]?.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
   }).filter((x) => x != null)), [devs, fp.items, isOn]);
+  const plugState = useMemo(() => Object.fromEntries(devs.flatMap((d) => d.plugs.map((p) => [p.id, d.online && isOn(p)]))) as Record<string, boolean>, [devs, isOn]);
   const cords = useMemo(() => devs.flatMap((d) => {
     const at = fp.items[d.key];
     return at ? d.plugs.flatMap((p) => {
@@ -269,7 +307,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
   // 多孔插座的孔全都拉出去了，本體（收 Wi-Fi 的地方）原地就沒東西，要另外畫
   const bodies = useMemo(() => devs.filter((d) => fp.items[d.key] && d.plugs.length > 1 && d.plugs.every((p) => fp.items[`o:${p.id}`]))
     .map((d) => ({ name: d.name || d.full, x: fp.items[d.key].x, y: fp.items[d.key].y, z: fp.items[d.key].z ?? DEV_Z })), [devs, fp.items]);
-  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, cords, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
+  const sig = JSON.stringify([fp.rooms, fp.walls, fp.doors, fp.objs, fp.aps, fp.w, fp.h, fp.meters, fp.ceil, plugs, bodies, cords, plugState, people.map((p) => [p.id, p.name, p.room]), full, names, theme,
     overlay, overlay === "signal" ? links.map((l) => [l.dev.key, l.ap.id, l.q, l.guess]) : 0, overlay === "coverage" && cover ? [cover.step, cover.cells.length, cover.cells.reduce((a, c) => a + c.v, 0)] : 0]);
 
   // 開一次：畫布、鏡頭、可以轉的控制
@@ -295,7 +333,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     ctl.maxPolarAngle = Math.PI / 2 - 0.08;
     ctl.minDistance = 3;
     ctl.maxDistance = 80;
-    const T = { renderer, scene, cam, ctl, root, dirty: true };
+    const T = { renderer, scene, cam, ctl, root, dirty: true, spin: [] as THREE.Object3D[] };
     three.current = T;
     ctl.addEventListener("change", () => { T.dirty = true; });
     const fit = () => {
@@ -313,8 +351,11 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     const mo = new MutationObserver(() => setTheme((n) => n + 1));
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
     let raf = 0;
-    const loop = () => {
+    let spun = 0;
+    const loop = (now = 0) => {
       ctl.update();
+      // 開著的電風扇：扇葉轉。一秒只更新十幾次，沒有風扇開著就完全不重畫
+      if (T.spin.length && now - spun > 70) { spun = now; for (const o of T.spin) o.rotation.z -= 0.9; T.dirty = true; }
       if (T.dirty) { T.dirty = false; renderer.render(scene, cam); }
       raf = requestAnimationFrame(loop);
     };
@@ -506,7 +547,9 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     const furnMat = lam(col.furn);
     for (const o of fp.objs || []) {
       // 電視開著嗎：旁邊 1.5 公尺內、名字有「電視／TV」的插座（不是燈）開著，螢幕就亮
-      const tvOn = o.kind === "tv" && plugs.some((p) => p.on && !p.light && /tv|電視/i.test(p.name) && Math.hypot(p.x - o.x, p.y - o.y) * S <= 1.5);
+      // 物件有指定插在哪個插座，就照那個插座的開關；電視沒指定的話，沿用「旁邊有叫電視的插座開著」
+      const linked = o.plug ? plugState[o.plug] : undefined;
+      const tvOn = linked ?? (o.kind === "tv" && plugs.some((p) => p.on && !p.light && /tv|電視/i.test(p.name) && Math.hypot(p.x - o.x, p.y - o.y) * S <= 1.5));
       if (o.kind === "pillar") {
         // 柱子：跟牆同一種材質、一樣高（矮牆模式跟著切矮），不照家具的高度
         const m = new THREE.Mesh(new THREE.BoxGeometry(o.w, H, o.d), wallMat);
@@ -573,6 +616,11 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     }
     for (const b of bodies) thing(b.x, b.y, b.z, lam(col.off), new THREE.BoxGeometry(0.3, 0.06, 0.08), b.name);
     // 延長線：排插本體到拉出去的每一孔（跟平面圖的虛線是同一件事）
+    // 物件的電源線：從它插的那個插座連到物件腳邊
+    for (const o of fp.objs || []) {
+      const p = o.plug ? plugs.find((x) => x.id === o.plug) : null;
+      if (p) dash(new THREE.Vector3(X(p.x), p.z, Z(p.y)), new THREE.Vector3(X(o.x), (o.z || 0) + 0.04, Z(o.y)), dark ? col.off : hex(0x2a2f38), 1, 0.09);
+    }
     for (const c of cords) dash(new THREE.Vector3(X(c.x1), c.z1, Z(c.y1)), new THREE.Vector3(X(c.x2), c.z2, Z(c.y2)), dark ? col.off : hex(0x2a2f38), 1, 0.09);
     for (const a of fp.aps) {
       const it = fp.items[`ap:${a.id}`];
@@ -606,6 +654,8 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       l.position.set(px, 1.8, pz);
       root.add(body, head, l);
     }
+    T.spin = [];
+    root.traverse((o) => { if (o.userData.spin) T.spin.push(o); });
     T.dirty = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig, failed]);

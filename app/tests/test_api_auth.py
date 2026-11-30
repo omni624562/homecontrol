@@ -247,7 +247,7 @@ def test_floorplan_objects(app_module, client):
         {"id": "o2", "x": 99999, "y": -5, "w": 99, "d": 0, "h": 0.5, "rot": 400}, "壞的"]})
     assert r.status_code == 200
     objs = r.json()["objs"]
-    assert objs[0] == {"id": "o1", "kind": "sofa", "name": "L 型沙發", "x": 300, "y": 200, "w": 2.4, "d": 0.9, "h": 0.8, "rot": 90, "z": 0}
+    assert objs[0] == {"id": "o1", "kind": "sofa", "name": "L 型沙發", "x": 300, "y": 200, "w": 2.4, "d": 0.9, "h": 0.8, "rot": 90, "z": 0, "plug": None}
     assert len(objs) == 2 and objs[1]["kind"] == "box" and objs[1]["w"] == 10 and objs[1]["d"] == 0.1 and objs[1]["y"] == 0 and objs[1]["rot"] == 359
     # 沒帶 objs 的存檔（舊版畫面）不會把家具清掉
     assert len(client.put("/api/floorplan", json={"meters": 12}).json()["objs"]) == 2
