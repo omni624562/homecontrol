@@ -2168,6 +2168,12 @@ async def weather_keys(body: dict = Body(...)) -> dict[str, Any]:
     return {"cwa": bool(hub.weather.key()), "moenv": bool(hub.weather.air_key())}
 
 
+@app.get("/api/sunlog")
+async def sunlog_summary() -> dict[str, Any]:
+    """日照紀錄記了多少（幾筆、幾天、最近一筆的太陽位置和直射比例）；亮度格子本身不回傳。"""
+    return hub.sunlog.summary()
+
+
 @app.get("/api/local/map")
 async def local_map() -> dict[str, Any]:
     """家附近的街道（座標是離家幾公尺，不是經緯度）。"""
