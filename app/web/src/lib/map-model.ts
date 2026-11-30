@@ -143,7 +143,7 @@ export interface MapLink { dev: MapDev; ap: FpAp; x1: number; y1: number; x2: nu
 export const DEV_Z = 0.3;
 export const AP_Z = 1.0;
 export const BAND: [number, number] = [0.8, 1.6]; // 人的腰到胸
-export const DEV_HEIGHTS: [number, string][] = [[0.3, "牆上的插座孔"], [0.75, "桌上"], [1.2, "櫃子上"], [1.8, "高處"]];
+export const DEV_HEIGHTS: [number, string][] = [[0.3, "牆上的插座孔"], [0.75, "桌上"], [1.2, "櫃子上"], [1.8, "高處"], [2.5, "天花板"]];
 export const AP_HEIGHTS: [number, string][] = [[0.3, "地上"], [0.75, "桌上"], [1, "矮櫃上"], [1.8, "高櫃上"], [2.5, "天花板"]];
 
 export const sigQ = (v: number) => (v >= -55 ? "good" : v >= -70 ? "mid" : "weak");
