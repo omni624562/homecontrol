@@ -705,11 +705,12 @@ export function MapCanvas({
             onClick={(e) => { if (!canFlip) return; e.stopPropagation(); onPower!(plug!); }}
             onMouseEnter={tip ? () => onTip(tip) : undefined} onMouseLeave={tip ? () => onTip(null) : undefined}>
             {on && (o.kind === "lamp" || o.kind === "uplamp" || o.kind === "desklamp" || o.kind === "downlight") && <circle r={(o.kind === "desklamp" ? 0.35 : o.kind === "downlight" ? 0.5 + Math.min(o.w, o.d) * 3 : 0.9) * u} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
+            {on && o.kind === "water" && <circle r={0.7 * u} className="pointer-events-none fill-sky-400" fillOpacity={0.25} />}
             {on && o.kind === "striplight" && <rect x={-(w + 0.5 * u) / 2} y={-0.45 * u} width={w + 0.5 * u} height={0.9 * u} rx={0.2 * u} transform={`rotate(${o.rot})`} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
             {canFlip && Math.min(w, d) < 30 * k && <circle r={15 * k} fill="transparent" />}
             <g transform={`rotate(${o.rot})`}>
               <rect x={-w / 2} y={-d / 2} width={w} height={d} rx={Math.min(4, w / 6, d / 6)}
-                className={cn(o.kind === "pillar" ? "fill-foreground" : on ? "fill-amber-300 dark:fill-amber-500" : "fill-muted", isSel ? "stroke-primary" : o.kind === "pillar" ? "stroke-foreground" : "stroke-muted-foreground/60")} fillOpacity={o.kind === "pillar" ? 0.75 : 1} strokeWidth={isSel ? 2.5 : 1.2} />
+                className={cn(o.kind === "pillar" ? "fill-foreground" : on ? (o.kind === "water" ? "fill-sky-300 dark:fill-sky-600" : "fill-amber-300 dark:fill-amber-500") : "fill-muted", isSel ? "stroke-primary" : o.kind === "pillar" ? "stroke-foreground" : "stroke-muted-foreground/60")} fillOpacity={o.kind === "pillar" ? 0.75 : 1} strokeWidth={isSel ? 2.5 : 1.2} />
               {o.kind !== "pillar" && <line x1={-w / 2 + 2} y1={d / 2 - 1.5} x2={w / 2 - 2} y2={d / 2 - 1.5} className={isSel ? "stroke-primary" : "stroke-muted-foreground/60"} strokeWidth={3} strokeLinecap="round" />}
             </g>
             {Math.min(w, d) > 14 * k && (o.kind !== "pillar" || o.name) && <text textAnchor="middle" y={4 * k} className={cn("pointer-events-none select-none", o.kind === "pillar" ? "fill-background" : "fill-muted-foreground")} style={{ fontSize: 11 * k }}>{label}</text>}
