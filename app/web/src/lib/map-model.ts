@@ -77,7 +77,7 @@ export const WIN_Z = 0.9, WIN_H = 1.2, FWIN_H = 2.1, DOOR_H = 2.1, CEIL = 2.5; /
 export interface FpAp { id: string; name: string; ssid?: string | null; node?: string | null; z?: number | null }
 export interface FpItem { x: number; y: number; z?: number | null }
 // 家具、物件：x,y 是中心（地圖單位）；w 寬、d 深、h 高（公尺）；rot 轉幾度；z 離地多高（公尺，釘在牆上的電視、吊櫃）
-export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number; z?: number }
+export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number; z?: number; plug?: string | null }
 // 釘在牆上的電視：只有螢幕那一片
 export const TV_WALL = { w: 1.25, d: 0.08, h: 0.72, z: 1.0 };
 // 內建的種類：名稱、預設的寬／深／高（公尺）
@@ -92,6 +92,9 @@ export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: 
   fridge: { name: "冰箱", w: 0.7, d: 0.7, h: 1.8 },
   dishwasher: { name: "洗碗機", w: 0.6, d: 0.57, h: 0.82 },
   oven: { name: "烤箱", w: 1.0, d: 0.85, h: 1.5 }, // 層爐加發酵箱；尺寸是預設值，照實際的改
+  lamp: { name: "立燈", w: 0.35, d: 0.35, h: 1.6 },
+  desklamp: { name: "檯燈", w: 0.2, d: 0.2, h: 0.45 },
+  fan: { name: "電風扇", w: 0.4, d: 0.4, h: 1.2 },
   pillar: { name: "柱子", w: 0.6, d: 0.6, h: 2.8 }, // 結構柱：畫成跟牆一樣、頂到天花板；可以跟牆疊在一起
   box: { name: "其他", w: 0.6, d: 0.6, h: 0.6 },
 };

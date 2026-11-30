@@ -142,6 +142,9 @@ export function MapCanvas({
   });
   // 看的時候每一孔也一起參加「疊在一起就推開」
   if (!edit) for (const o of outlets) pos[o.key] = { x: o.x, y: o.y };
+  // 每個插座（單顆的、排插的每一孔）畫在哪：物件的電源線要連到這裡
+  const plugAt: Record<string, { x: number; y: number; p: Plug }> = {};
+  for (const d of placed) for (const p of d.plugs) plugAt[p.id] = { ...(pos[outletKey(p)] || outlets.find((o) => o.key === outletKey(p)) || pos[d.key]), p };
   const keepIn = () => {
     const m = DOT_R * k + 2;
     for (const v of Object.values(pos)) { v.x = Math.max(m, Math.min(W - m, v.x)); v.y = Math.max(m, Math.min(H - m, v.y)); }
@@ -677,16 +680,31 @@ export function MapCanvas({
         );
       })}
       {(fp.objs || []).map((o) => {
+        // 物件的電源線：從它插的那個插座連過來
+        const at = o.plug ? plugAt[o.plug] : null;
+        return at ? <line key={`cord-${o.id}`} x1={at.x} y1={at.y} x2={o.x} y2={o.y} stroke="var(--muted-foreground)" strokeOpacity={0.6} strokeWidth={1.2 * k} strokeDasharray={`${3 * k} ${3 * k}`} className="pointer-events-none" /> : null;
+      })}
+      {(fp.objs || []).map((o) => {
         // 家具：照實際大小畫成一塊，正面那一邊畫粗（看得出朝哪）
         const u = fp.w / (fp.meters || 12), w = o.w * u, d = o.d * u;
         const isSel = edit && sel?.kind === "obj" && sel.id === o.id;
         const label = o.name || OBJ_KINDS[o.kind]?.name || "";
+        // 有接插座的物件：開著變亮色（燈多一圈光）；看的時候點它就是開關那個插座
+        const plug = o.plug ? plugAt[o.plug]?.p : null;
+        const on = !!plug && !!powerOf?.(plug);
+        const canFlip = !edit && !!plug && plug.online && !!onPower;
+        const tip = plug ? `${label}（插在${plug.name}）：${!plug.online ? "連不上" : on ? "開著" : "關著"}` : "";
         return (
-          <g key={o.id} transform={`translate(${o.x} ${o.y})`} className={edit ? "cursor-move" : "pointer-events-none"}
-            onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })}>
+          <g key={o.id} transform={`translate(${o.x} ${o.y})`} className={edit ? "cursor-move" : canFlip ? "cursor-pointer" : "pointer-events-none"}
+            role={canFlip ? "button" : undefined} aria-label={canFlip ? `${tip}，點一下${on ? "關閉" : "打開"}` : undefined}
+            onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })}
+            onClick={(e) => { if (!canFlip) return; e.stopPropagation(); onPower!(plug!); }}
+            onMouseEnter={plug ? () => onTip(tip) : undefined} onMouseLeave={plug ? () => onTip(null) : undefined}>
+            {on && (o.kind === "lamp" || o.kind === "desklamp") && <circle r={(o.kind === "lamp" ? 0.9 : 0.35) * u} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
+            {canFlip && Math.min(w, d) < 30 * k && <circle r={15 * k} fill="transparent" />}
             <g transform={`rotate(${o.rot})`}>
               <rect x={-w / 2} y={-d / 2} width={w} height={d} rx={Math.min(4, w / 6, d / 6)}
-                className={cn(o.kind === "pillar" ? "fill-foreground" : "fill-muted", isSel ? "stroke-primary" : o.kind === "pillar" ? "stroke-foreground" : "stroke-muted-foreground/60")} fillOpacity={o.kind === "pillar" ? 0.75 : 1} strokeWidth={isSel ? 2.5 : 1.2} />
+                className={cn(o.kind === "pillar" ? "fill-foreground" : on ? "fill-amber-300 dark:fill-amber-500" : "fill-muted", isSel ? "stroke-primary" : o.kind === "pillar" ? "stroke-foreground" : "stroke-muted-foreground/60")} fillOpacity={o.kind === "pillar" ? 0.75 : 1} strokeWidth={isSel ? 2.5 : 1.2} />
               {o.kind !== "pillar" && <line x1={-w / 2 + 2} y1={d / 2 - 1.5} x2={w / 2 - 2} y2={d / 2 - 1.5} className={isSel ? "stroke-primary" : "stroke-muted-foreground/60"} strokeWidth={3} strokeLinecap="round" />}
             </g>
             {Math.min(w, d) > 14 * k && (o.kind !== "pillar" || o.name) && <text textAnchor="middle" y={4 * k} className={cn("pointer-events-none select-none", o.kind === "pillar" ? "fill-background" : "fill-muted-foreground")} style={{ fontSize: 11 * k }}>{label}</text>}
