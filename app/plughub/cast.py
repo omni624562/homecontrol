@@ -47,6 +47,8 @@ def probe(ip: str) -> dict[str, Any] | None:
                 model = m.group(1).strip() if m else None
         except Exception:  # noqa: BLE001
             model = None
+    if model == "Eureka Dongle":  # 插在電視上的 Chromecast 回報的是內部代號
+        model = "Chromecast"
     return {"id": uid, "ip": ip, "name": str(info.get("name") or "")[:60], "model": str(model)[:60] if model else None}
 
 
