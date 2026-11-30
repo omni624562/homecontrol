@@ -21,6 +21,7 @@ import { fmt } from "@/lib/format";
 import { useHub, useMedia } from "@/lib/hub";
 import {
   AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, CEIL, DOOR_H, FWIN_H, OBJ_KINDS, TV_WALL, WIN_H, WIN_Z, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
+  clearOfWalls,
 } from "@/lib/map-model";
 import type { Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -257,7 +258,7 @@ export function MapPage() {
       const mx = Math.max(-Math.min(x.x1, x.x2), Math.min(f.w - Math.max(x.x1, x.x2), dx)), my = Math.max(-Math.min(x.y1, x.y2), Math.min(f.h - Math.max(x.y1, x.y2), dy));
       return { ...x, x1: x.x1 + mx, y1: x.y1 + my, x2: x.x2 + mx, y2: x.y2 + my };
     }) });
-    else if (sel.kind === "obj") update({ ...f, objs: (f.objs || []).map((x) => (x.id === sel.id ? { ...x, x: cx(x.x + dx), y: cy(x.y + dy) } : x)) });
+    else if (sel.kind === "obj") update({ ...f, objs: (f.objs || []).map((x) => (x.id === sel.id ? { ...x, ...clearOfWalls(f, x, cx(x.x + dx), cy(x.y + dy)) } : x)) });
   }, [sel, update]);
   const nudgePad = (unitCm: number) => (
     <div className="flex flex-col gap-1.5">
@@ -553,7 +554,8 @@ export function MapPage() {
       );
   } else if (sel?.kind === "obj" && edit) {
     const o = (fp.objs || []).find((x) => x.id === sel.id);
-    const setObj = (patch: Partial<FpObj>) => update({ ...fp, objs: (fp.objs || []).map((x) => (x.id === sel.id ? { ...x, ...patch } : x)) });
+    // 改大小、轉方向之後可能壓到牆：推回牆面
+    const setObj = (patch: Partial<FpObj>) => update({ ...fp, objs: (fp.objs || []).map((x) => { if (x.id !== sel.id) return x; const n = { ...x, ...patch }; return { ...n, ...clearOfWalls(fp, n, n.x, n.y) }; }) });
     const cm = (v: string, lo: number, hi: number, old: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.max(lo, Math.min(hi, n / 100)) : old; };
     if (o)
       picked = (
@@ -597,7 +599,7 @@ export function MapPage() {
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="h-10" onClick={() => {
               const id = `o${Date.now().toString(36)}`;
-              update({ ...fp, objs: [...(fp.objs || []), { ...o, id, x: Math.min(fp.w, o.x + 30), y: Math.min(fp.h, o.y + 30) }] });
+              update({ ...fp, objs: [...(fp.objs || []), { ...o, id, ...clearOfWalls(fp, o, Math.min(fp.w, o.x + 30), Math.min(fp.h, o.y + 30)) }] });
               setSel({ kind: "obj", id });
             }}><Copy />再放一個一樣的</Button>
             <Button variant="outline" className="h-10 text-destructive hover:text-destructive" onClick={() => { update({ ...fp, objs: (fp.objs || []).filter((x) => x.id !== o.id) }); setSel(null); }}><Trash2 />拿掉</Button>

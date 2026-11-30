@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fmt } from "@/lib/format";
-import { doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, OBJ_KINDS, WALL_T, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
+import { clearOfWalls, doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, OBJ_KINDS, WALL_T, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
 import { deviceIcon } from "@/components/icons";
 import { Plug as PlugIcon } from "lucide-react";
 import type { Plug } from "@/lib/types";
@@ -324,7 +324,8 @@ export function MapCanvas({
       onPick({ kind: "obj", id: d.id });
       const mv = (ev: PointerEvent) => {
         const pt = point(ev), f = fpRef.current;
-        const x = Math.max(0, Math.min(f.w, Math.round(o.x + pt.x - start.x))), y = Math.max(0, Math.min(f.h, Math.round(o.y + pt.y - start.y)));
+        // 家具不能卡在牆裡：壓到牆就停在牆面（會順著牆滑）
+        const { x, y } = clearOfWalls(f, o, Math.max(0, Math.min(f.w, o.x + pt.x - start.x)), Math.max(0, Math.min(f.h, o.y + pt.y - start.y)));
         onChange({ ...f, objs: (f.objs || []).map((q) => (q.id === d.id ? { ...q, x, y } : q)) });
       };
       const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); onDragEnd?.(); };
