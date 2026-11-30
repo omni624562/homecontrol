@@ -274,6 +274,41 @@ function furniture(o: FpObj, mat: THREE.Material, on = false, cast?: CastDev | n
     }
     spin.userData.spin = on;
     g.add(spin);
+  } else if (o.kind === "water") {
+    // 澆水器：水桶（看得到水面）、桶蓋上的抽水馬達、一根水管往上接灑水頭；開著時灑水頭轉著噴水，地上一圈濕
+    const r = Math.min(w, d) / 2, tank = h * 0.62, blue = new THREE.Color(0x4aa8e0);
+    const bucket = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.85, tank, 24, 1, true), new THREE.MeshLambertMaterial({ color: 0x5f8fa8, side: THREE.DoubleSide }));
+    bucket.position.y = tank / 2;
+    const water = new THREE.Mesh(new THREE.CircleGeometry(r * 0.97, 24), new THREE.MeshLambertMaterial({ color: blue, transparent: true, opacity: 0.8 }));
+    water.rotation.x = -Math.PI / 2;
+    water.position.y = tank * 0.7;
+    const pump = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.35, r * 0.4, 0.08, 16), dark);
+    pump.position.set(r * 0.4, tank + 0.04, 0);
+    const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, h - tank, 8), new THREE.MeshLambertMaterial({ color: 0x2f7d4f }));
+    hose.position.set(r * 0.4, tank + (h - tank) / 2, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), metal);
+    head.position.set(r * 0.4, h, 0);
+    g.add(bucket, water, pump, hose, head);
+    if (on) {
+      // 噴出去的水：四道弧線的小水滴，繞著灑水頭轉
+      const spray = new THREE.Group(), drop = new THREE.MeshBasicMaterial({ color: blue, transparent: true, opacity: 0.85 });
+      spray.rotation.x = -Math.PI / 2;
+      spray.position.set(r * 0.4, h, 0);
+      for (let a = 0; a < 4; a++) {
+        const ang = (a * Math.PI) / 2;
+        for (let k = 1; k <= 7; k++) {
+          const t = k / 7, dist = 0.12 + t * 0.5, up = 0.18 * Math.sin(t * Math.PI) - t * t * h * 0.9;
+          const dm = new THREE.Mesh(new THREE.SphereGeometry(0.012 + 0.004 * (1 - t), 6, 4), drop);
+          dm.position.set(dist * Math.cos(ang + t * 0.6), dist * Math.sin(ang + t * 0.6), up);
+          spray.add(dm);
+        }
+      }
+      spray.userData.spin = true;
+      const wet = new THREE.Mesh(new THREE.CircleGeometry(0.7, 32), new THREE.MeshBasicMaterial({ color: blue, transparent: true, opacity: 0.22, depthWrite: false }));
+      wet.rotation.x = -Math.PI / 2;
+      wet.position.y = 0.015 - (o.z || 0);
+      g.add(spray, wet);
+    }
   } else if (o.kind === "chair") {
     const seat = Math.min(0.46, h * 0.5);
     box(w, 0.05, d, 0, seat, 0, M(0x74808f));
@@ -687,7 +722,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       }
       const g = furniture(o, furnMat, tvOn, cast);
       g.userData.kind = o.kind;
-      if (LAMP_KINDS.has(o.kind) || o.kind === "tv" || o.kind === "fan" || o.kind === "display") { g.userData.sim = `o:${o.id}`; g.userData.on = tvOn; }
+      if (LAMP_KINDS.has(o.kind) || o.kind === "tv" || o.kind === "fan" || o.kind === "water" || o.kind === "display") { g.userData.sim = `o:${o.id}`; g.userData.on = tvOn; }
       if (tvOn) {
         const b = o.z || 0, at = (y: number, spot: boolean, color: number, power: number) => lamps.push({ x: X(o.x), y, z: Z(o.y), spot, color, power });
         // 亮度跟著瓦數走（沒填就用這種燈常見的瓦數），顏色跟著色溫

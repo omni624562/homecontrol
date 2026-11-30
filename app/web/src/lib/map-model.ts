@@ -99,6 +99,7 @@ export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: 
   striplight: { name: "條燈", w: 1.0, d: 0.1, h: 0.05, z: 2.0 }, // 層板燈、燈管、燈條：細細一條，通常裝在高處（櫃子底下、天花板）；離地多高自己改
   display: { name: "智慧螢幕", w: 0.18, d: 0.1, h: 0.12, z: 0.75 }, // Nest Hub 這類：預設放在桌上
   fan: { name: "電風扇", w: 0.4, d: 0.4, h: 1.2 },
+  water: { name: "澆水器", w: 0.3, d: 0.3, h: 0.35 }, // 水桶加抽水馬達、一根水管接灑水頭；開著時會噴水
   pillar: { name: "柱子", w: 0.6, d: 0.6, h: 2.8 }, // 結構柱：畫成跟牆一樣、頂到天花板；可以跟牆疊在一起
   box: { name: "其他", w: 0.6, d: 0.6, h: 0.6 },
 };
