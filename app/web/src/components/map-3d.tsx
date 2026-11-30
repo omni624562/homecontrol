@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AP_Z, CEIL, DEV_Z, DOOR_H, FWIN_H, OBJ_KINDS, WALL_T, WIN_H, WIN_Z, inRoom, roomPts, wallDoors, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
+import { AP_Z, CEIL, DEV_Z, DOOR_H, FWIN_H, OBJ_KINDS, WALL_T, objLit, WIN_H, WIN_Z, inRoom, roomPts, wallDoors, type Floorplan, type FpObj, type MapDev, type MapLink } from "@/lib/map-model";
 import { covColor, type CoverCell } from "@/lib/coverage";
 import type { MapPerson } from "@/components/map-canvas";
 import type { Plug } from "@/lib/types";
@@ -179,6 +179,17 @@ function furniture(o: FpObj, mat: THREE.Material, on = false): THREE.Group {
       pool.position.y = 0.015;
       g.add(pool);
     }
+  } else if (o.kind === "striplight") {
+    // 條燈：一條外殼、底下一條發光面；開著時整條發亮，正下方一片暖光
+    const warm = new THREE.Color(1, 0.86, 0.55);
+    box(w, h * 0.5, d, 0, h * 0.75, 0, metal);
+    box(w * 0.98, h * 0.5, d * 0.8, 0, h * 0.25, 0, new THREE.MeshLambertMaterial(on ? { color: warm, emissive: warm, emissiveIntensity: 1 } : { color: 0xf1efe9 }));
+    if (on) {
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.5, 0.9), new THREE.MeshBasicMaterial({ color: warm, transparent: true, opacity: 0.3, depthWrite: false }));
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.y = 0.015 - (o.z || 0);
+      g.add(pool);
+    }
   } else if (o.kind === "fan") {
     // 立扇：圓底座、桿子、馬達、護網圈、三片扇葉（正面朝前）；開著時扇葉會轉
     const r = Math.min(w, d) / 2, R = Math.min(r * 1.1, h * 0.22), cy = h - R;
@@ -296,7 +307,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     // 拉出去的孔沒有自己的高度，跟本體一樣高
     return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? fp.items[d.key]?.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
   }).filter((x) => x != null)), [devs, fp.items, isOn]);
-  const plugState = useMemo(() => Object.fromEntries(devs.flatMap((d) => d.plugs.map((p) => [p.id, d.online && isOn(p)]))) as Record<string, boolean>, [devs, isOn]);
+  const plugState = useMemo(() => Object.fromEntries(devs.flatMap((d) => d.plugs.map((p) => [p.id, { on: d.online && isOn(p), watts: p.watts }]))) as Record<string, { on: boolean; watts: number | null }>, [devs, isOn]);
   const cords = useMemo(() => devs.flatMap((d) => {
     const at = fp.items[d.key];
     return at ? d.plugs.flatMap((p) => {
@@ -548,7 +559,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     for (const o of fp.objs || []) {
       // 電視開著嗎：旁邊 1.5 公尺內、名字有「電視／TV」的插座（不是燈）開著，螢幕就亮
       // 物件有指定插在哪個插座，就照那個插座的開關；電視沒指定的話，沿用「旁邊有叫電視的插座開著」
-      const linked = o.plug ? plugState[o.plug] : undefined;
+      const ps = o.plug ? plugState[o.plug] : undefined, linked = ps ? objLit(o, ps.on, ps.watts) : undefined;
       const tvOn = linked ?? (o.kind === "tv" && plugs.some((p) => p.on && !p.light && /tv|電視/i.test(p.name) && Math.hypot(p.x - o.x, p.y - o.y) * S <= 1.5));
       if (o.kind === "pillar") {
         // 柱子：跟牆同一種材質、一樣高（矮牆模式跟著切矮），不照家具的高度
