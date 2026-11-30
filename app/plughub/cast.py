@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import urllib.request
@@ -39,6 +40,13 @@ def probe(ip: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     model = (info.get("device_info") or {}).get("model_name")
+    if not model:  # 新的韌體 eureka_info 不給型號，改看 UPnP 的裝置描述
+        try:
+            with urllib.request.urlopen(f"http://{ip}:8008/ssdp/device-desc.xml", timeout=PROBE_TIMEOUT) as r:
+                m = re.search(r"<modelName>([^<]{1,60})</modelName>", r.read(65536).decode("utf-8", "replace"))
+                model = m.group(1).strip() if m else None
+        except Exception:  # noqa: BLE001
+            model = None
     return {"id": uid, "ip": ip, "name": str(info.get("name") or "")[:60], "model": str(model)[:60] if model else None}
 
 
