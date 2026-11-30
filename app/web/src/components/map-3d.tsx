@@ -382,7 +382,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     const glass = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.65, 0.95), transparent: true, opacity: 0.35, depthWrite: false });
     // 轉角要接得乾淨：差一兩格的端點先當成同一點；兩道牆接成轉角時一道多伸半個牆厚、另一道縮半個牆厚
     // （各畫到對方的中線會缺一個角；兩道都伸出去又會疊在一起，半透明時疊的地方比較深）
-    const src = fp.walls || [], th = (j: number) => src[j].th ?? WALL_T, ends: { x: number; y: number; n: number[] }[] = [];
+    const src = (fp.walls || []).filter((w) => Math.hypot(w.x2 - w.x1, w.y2 - w.y1) >= 1), th = (j: number) => src[j].th ?? WALL_T, ends: { x: number; y: number; n: number[] }[] = [];
     const knot = (x: number, y: number, i: number) => {
       let e = ends.find((q) => Math.hypot(q.x - x, q.y - y) <= 4);
       if (!e) ends.push(e = { x, y, n: [] });

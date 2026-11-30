@@ -411,13 +411,17 @@ export function MapCanvas({
       }
       let nw: FpWall;
       if (d.kind === "wall") {
-        const dx = snap.x(w0.x1 + pt.x - start.x) - w0.x1, dy = snap.y(w0.y1 + pt.y - start.y) - w0.y1;
+        // 整道牆留在畫布裡（手指拖出地圖外也一樣）：不然存檔時兩端被壓到邊上，牆就縮成一個點、再也點不到
+        const lim = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+        const dx = lim(snap.x(w0.x1 + pt.x - start.x) - w0.x1, -Math.min(w0.x1, w0.x2), f.w - Math.max(w0.x1, w0.x2));
+        const dy = lim(snap.y(w0.y1 + pt.y - start.y) - w0.y1, -Math.min(w0.y1, w0.y2), f.h - Math.max(w0.y1, w0.y2));
         nw = { ...w0, x1: w0.x1 + dx, y1: w0.y1 + dy, x2: w0.x2 + dx, y2: w0.y2 + dy };
       } else {
         // 端點：另一端不動；接近水平、垂直就拉直（按住 Shift 可以斜的）
         const [ox, oy] = d.i ? [w0.x1, w0.y1] : [w0.x2, w0.y2];
-        let x = snap.x(pt.x), y = snap.y(pt.y);
+        let x = Math.max(0, Math.min(f.w, snap.x(pt.x))), y = Math.max(0, Math.min(f.h, snap.y(pt.y)));
         if (!ev.shiftKey) { if (Math.abs(x - ox) >= Math.abs(y - oy)) y = oy; else x = ox; }
+        if (Math.hypot(x - ox, y - oy) < 5) return; // 兩端疊在一起就不動，牆不會縮成一個點
         nw = d.i ? { ...w0, x2: x, y2: y } : { ...w0, x1: x, y1: y };
       }
       onChange({ ...f, walls: (f.walls || []).map((x) => (x.id === w0.id ? nw : x)) });

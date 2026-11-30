@@ -284,3 +284,12 @@ def test_floorplan_wall_thickness(app_module, client):
     r = client.put("/api/floorplan", json={"walls": [{"id": "w1", "x1": 0, "y1": 0, "x2": 300, "y2": 0, "th": 0.24}, {"id": "w2", "x1": 0, "y1": 0, "x2": 0, "y2": 300, "th": 5}, {"id": "w3", "x1": 0, "y1": 9, "x2": 9, "y2": 300}]})
     a, b, c = r.json()["walls"]
     assert a["th"] == 0.24 and b["th"] == 0.6 and "th" not in c  # 太厚的夾在 60 公分；沒填就用預設
+
+
+def test_floorplan_drops_zero_length_wall(app_module, client):
+    token, _ = app_module.auth.pair(app_module.auth.new_code())
+    client.cookies.set("plughub_token", token)
+    # 拖出畫布的牆兩端會被壓到同一點：這種牆丟掉，上面的門也一起
+    r = client.put("/api/floorplan", json={"walls": [{"id": "w1", "x1": 0, "y1": 0, "x2": 300, "y2": 0}, {"id": "w2", "x1": 538, "y1": 9000, "x2": 538, "y2": 9900}],
+                                           "doors": [{"id": "d1", "wall": "w2", "t": 0.5, "w": 70}]})
+    assert [w["id"] for w in r.json()["walls"]] == ["w1"] and r.json()["doors"] == []
