@@ -353,6 +353,10 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     const col = { floor: cssColor("--card"), lit: new THREE.Color(1, 0.62, 0.12), wall: cssColor("--muted-foreground"), furn: new THREE.Color(0.52, 0.36, 0.2), on: new THREE.Color(1, 0.33, 0.0), off: cssColor("--muted-foreground"), ap: cssColor("--primary"), person: cssColor("--primary") };
     T.renderer.setClearColor(cssColor("--muted"));
     const dark = cssColor("--card").getHSL({ h: 0, s: 0, l: 0 }).l < 0.2;
+    // 淺色主題：牆用暖白、地板淺灰，灰色的沙發和家電才不會跟牆混在一起（深色主題維持原樣，暖色牆會跟木頭家具撞色）
+    const hex = (h: number) => new THREE.Color(h).convertSRGBToLinear();
+    if (!dark) { col.wall = hex(0xf6f2ea); col.floor = hex(0xd5dae2); }
+    const edgeMat = new THREE.LineBasicMaterial({ color: dark ? 0x000000 : 0x2a2f38, transparent: true, opacity: 0.55 });
     const lam = (c: THREE.Color, extra: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color: c, ...extra });
     const rooms = fp.rooms || [];
 
@@ -402,7 +406,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     }
 
     // 牆：門的地方留開口（全高時門上面有一段），窗的地方只有窗台（全高時上面也有一段）
-    const FULL = fp.ceil || CEIL, H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? 0.5 : 1 });
+    const FULL = fp.ceil || CEIL, H = full ? FULL : LOW, wallMat = lam(col.wall, { transparent: full, opacity: full ? (dark ? 0.5 : 0.3) : 1 });
     const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
     const glass = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.65, 0.95), transparent: true, opacity: 0.35, depthWrite: false });
     // 轉角要接得乾淨：差一兩格的端點先當成同一點；兩道牆接成轉角時一道多伸半個牆厚、另一道縮半個牆厚
@@ -505,6 +509,8 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         continue;
       }
       const g = furniture(o, furnMat, tvOn);
+      // 每一塊描一圈深色細線，物件之間、物件和牆之間都分得出來
+      g.traverse((c) => { if (c instanceof THREE.Mesh && c.geometry.type === "BoxGeometry") c.add(new THREE.LineSegments(new THREE.EdgesGeometry(c.geometry), edgeMat)); });
       g.position.set(X(o.x), o.z || 0, Z(o.y));
       let rot = o.rot;
       if (o.kind === "tv") {

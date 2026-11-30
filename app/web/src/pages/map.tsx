@@ -683,8 +683,24 @@ export function MapPage() {
         <>
           <div className="text-base font-semibold leading-snug">{d.full}</div>
           <Note>訊號 {d.rssi ?? "—"} dBm{linkTxt ? <>・{linkTxt}</> : null}</Note>
-          <Q>{d.router ? "放在多高" : "插在多高"}</Q>
+          <Q>{d.router ? "放在多高" : d.plugs.some((p) => fp.items[`o:${p.id}`]) ? "本體（收 Wi-Fi 的那一頭）在多高" : "插在多高"}</Q>
           <HeightSelect value={fp.items[d.key].z ?? DEV_Z} opts={DEV_HEIGHTS} onChange={(z) => update({ ...fp, items: { ...fp.items, [d.key]: { ...fp.items[d.key], z } } })} />
+          {d.plugs.filter((p) => fp.items[`o:${p.id}`]).map((p) => {
+            const k = `o:${p.id}`, z = fp.items[k].z;
+            return (
+              <div key={k}>
+                <Q sub="這一孔用延長線拉到別的地方，高度可以跟本體不一樣">「{p.name}」這一孔在多高</Q>
+                <Select value={z == null ? "same" : String(z)} onValueChange={(v) => update({ ...fp, items: { ...fp.items, [k]: { ...fp.items[k], z: v === "same" ? null : Number(v) } } })}>
+                  <SelectTrigger className="w-full bg-background" aria-label={`${p.name}的高度`}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="same">跟本體一樣</SelectItem>
+                    {DEV_HEIGHTS.map(([v, l]) => <SelectItem key={v} value={String(v)}>{l}（{v} 公尺）</SelectItem>)}
+                    {z != null && !DEV_HEIGHTS.some(([v]) => v === z) && <SelectItem value={String(z)}>{z} 公尺</SelectItem>}
+                  </SelectContent>
+                </Select>
+              </div>
+            );
+          })}
           {edit && (
             <Button variant="outline" size="sm" onClick={() => { const items = { ...fp.items }; delete items[d.key]; update({ ...fp, items }); setSel(null); }}>
               從地圖拿下來
