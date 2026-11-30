@@ -831,7 +831,7 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
                        "x": _num(x.get("x"), 0, w), "y": _num(x.get("y"), 0, h), "w": _num(x.get("w"), 0.1, 10),
                        "d": _num(x.get("d"), 0.1, 10), "h": _num(x.get("h"), 0.05, 4), "rot": _num(x.get("rot") or 0, 0, 359),
                        "z": _num(x.get("z") or 0, 0, 3),  # z：離地多高（釘在牆上的電視、吊櫃）
-                       "plug": str(x["plug"])[:80] if x.get("plug") else None}  # 插在哪個插座（那個插座開著，物件就亮、就轉）
+                       "plug": str(x["plug"])[:80] if x.get("plug") else None, "manual": bool(x.get("manual"))}  # 插在哪個插座（那個插座開著，物件就亮、就轉）
                       for x in (body["objs"] or [])[:200] if isinstance(x, dict)]
     if "meters" in body:
         fp["meters"] = _num(body["meters"], 2, 100)

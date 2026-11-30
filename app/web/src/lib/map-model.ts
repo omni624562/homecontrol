@@ -77,11 +77,11 @@ export const WIN_Z = 0.9, WIN_H = 1.2, FWIN_H = 2.1, DOOR_H = 2.1, CEIL = 2.5; /
 export interface FpAp { id: string; name: string; ssid?: string | null; node?: string | null; z?: number | null }
 export interface FpItem { x: number; y: number; z?: number | null }
 // 家具、物件：x,y 是中心（地圖單位）；w 寬、d 深、h 高（公尺）；rot 轉幾度；z 離地多高（公尺，釘在牆上的電視、吊櫃）
-export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number; z?: number; plug?: string | null }
+export interface FpObj { id: string; kind: string; name: string; x: number; y: number; w: number; d: number; h: number; rot: number; z?: number; plug?: string | null; manual?: boolean }
 // 釘在牆上的電視：只有螢幕那一片
 export const TV_WALL = { w: 1.25, d: 0.08, h: 0.72, z: 1.0 };
 // 內建的種類：名稱、預設的寬／深／高（公尺）
-export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: number }> = {
+export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: number; z?: number }> = {
   sofa: { name: "沙發", w: 2, d: 0.9, h: 0.8 },
   bed: { name: "床", w: 1.5, d: 1.9, h: 0.5 },
   table: { name: "餐桌", w: 1.4, d: 0.8, h: 0.75 },
@@ -94,6 +94,7 @@ export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: 
   oven: { name: "烤箱", w: 1.0, d: 0.85, h: 1.5 }, // 層爐加發酵箱；尺寸是預設值，照實際的改
   lamp: { name: "立燈", w: 0.35, d: 0.35, h: 1.6 },
   desklamp: { name: "檯燈", w: 0.2, d: 0.2, h: 0.45 },
+  striplight: { name: "條燈", w: 1.0, d: 0.1, h: 0.05, z: 2.0 }, // 層板燈、燈管、燈條：細細一條，通常裝在高處（櫃子底下、天花板）；離地多高自己改
   fan: { name: "電風扇", w: 0.4, d: 0.4, h: 1.2 },
   pillar: { name: "柱子", w: 0.6, d: 0.6, h: 2.8 }, // 結構柱：畫成跟牆一樣、頂到天花板；可以跟牆疊在一起
   box: { name: "其他", w: 0.6, d: 0.6, h: 0.6 },
@@ -439,3 +440,7 @@ export function suggestShort(name: string): string {
   return shortName(zh || n, 4);
 }
 export const mapShort = (p: { name: string; short?: string | null }) => p.short || suggestShort(p.name);
+
+// 接了插座的物件現在有沒有在動（燈亮、風扇轉）。電子式開關的（manual）插座有電也不一定開著：
+// 插座會量用電就看實際瓦數，不會量就當作不知道（不亮）
+export const objLit = (o: Pick<FpObj, "manual">, on: boolean, watts?: number | null) => on && (!o.manual || (watts ?? 0) >= 2);

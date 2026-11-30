@@ -584,7 +584,7 @@ export function MapPage() {
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="種類">
             {Object.entries(OBJ_KINDS).map(([k, v]) => (
               <Button key={k} size="sm" variant={o.kind === k ? "default" : "outline"} className="h-10" role="radio" aria-checked={o.kind === k}
-                onClick={() => setObj({ kind: k, w: v.w, d: v.d, h: v.h, z: 0 })}>{v.name}</Button>
+                onClick={() => setObj({ kind: k, w: v.w, d: v.d, h: v.h, z: v.z ?? 0 })}>{v.name}</Button>
             ))}
           </div>
           <p className="text-xs text-muted-foreground">換種類會把大小改成那一種常見的尺寸。</p>
@@ -616,6 +616,14 @@ export function MapPage() {
               {plugOpts.map((x) => <SelectItem key={x.id} value={x.id}>{x.label}</SelectItem>)}
             </SelectContent>
           </Select>
+          {o.plug && (
+            <>
+              <Q>插座開了，它會自己開嗎</Q>
+              <Segmented label="插座開了會自己開嗎" value={o.manual ? "manual" : "auto"} onChange={(v) => setObj({ manual: v === "manual" })}
+                options={[["auto", "會"], ["manual", "不會，要再按它的開關"]]} />
+              {o.manual && <p className="text-xs text-muted-foreground">電子式開關（觸控、按鍵）的燈和電器選這個。地圖不會只因為插座有電就當它開著；插座會量用電的話，照實際用電判斷，不會量的就不顯示亮。</p>}
+            </>
+          )}
           <Q>方向</Q>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="h-10" onClick={() => setObj({ rot: (o.rot + 90) % 360 })}><RotateCw />轉 90 度</Button>

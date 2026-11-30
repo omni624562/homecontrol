@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fmt } from "@/lib/format";
-import { clearOfWalls, doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, OBJ_KINDS, WALL_T, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
+import { clearOfWalls, objLit, doorGeom, inRoom, mapShort, nearSeg, roomPath, roomPts, sigQ, shortName, tidyPts, topEdge, withPts, type Floorplan, type FpRoom, type FpWall, OBJ_KINDS, WALL_T, type MapDev, type MapLink, type Pt } from "@/lib/map-model";
 import { deviceIcon } from "@/components/icons";
 import { Plug as PlugIcon } from "lucide-react";
 import type { Plug } from "@/lib/types";
@@ -691,16 +691,17 @@ export function MapCanvas({
         const label = o.name || OBJ_KINDS[o.kind]?.name || "";
         // 有接插座的物件：開著變亮色（燈多一圈光）；看的時候點它就是開關那個插座
         const plug = o.plug ? plugAt[o.plug]?.p : null;
-        const on = !!plug && !!powerOf?.(plug);
+        const live = !!plug && !!powerOf?.(plug), on = objLit(o, live, plug?.watts);
         const canFlip = !edit && !!plug && plug.online && !!onPower;
-        const tip = plug ? `${label}（插在${plug.name}）：${!plug.online ? "連不上" : on ? "開著" : "關著"}` : "";
+        const tip = plug ? `${label}（插在${plug.name}）：${!plug.online ? "連不上" : on ? "開著" : live ? "插座有電，它自己的開關沒開或不知道" : "關著"}` : "";
         return (
           <g key={o.id} transform={`translate(${o.x} ${o.y})`} className={edit ? "cursor-move" : canFlip ? "cursor-pointer" : "pointer-events-none"}
-            role={canFlip ? "button" : undefined} aria-label={canFlip ? `${tip}，點一下${on ? "關閉" : "打開"}` : undefined}
+            role={canFlip ? "button" : undefined} aria-label={canFlip ? `${tip}，點一下${live ? "關掉" : "打開"}插座` : undefined}
             onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })}
             onClick={(e) => { if (!canFlip) return; e.stopPropagation(); onPower!(plug!); }}
             onMouseEnter={plug ? () => onTip(tip) : undefined} onMouseLeave={plug ? () => onTip(null) : undefined}>
             {on && (o.kind === "lamp" || o.kind === "desklamp") && <circle r={(o.kind === "lamp" ? 0.9 : 0.35) * u} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
+            {on && o.kind === "striplight" && <rect x={-(w + 0.5 * u) / 2} y={-0.45 * u} width={w + 0.5 * u} height={0.9 * u} rx={0.2 * u} transform={`rotate(${o.rot})`} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
             {canFlip && Math.min(w, d) < 30 * k && <circle r={15 * k} fill="transparent" />}
             <g transform={`rotate(${o.rot})`}>
               <rect x={-w / 2} y={-d / 2} width={w} height={d} rx={Math.min(4, w / 6, d / 6)}
