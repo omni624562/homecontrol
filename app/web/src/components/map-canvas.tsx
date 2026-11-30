@@ -9,7 +9,7 @@ import { covColor, type CoverCell } from "@/lib/coverage";
 
 export type MapSel = { kind: "room" | "ap" | "dev" | "wall" | "door" | "obj"; id: string } | null;
 // 編輯工具：選取／畫牆／放門
-export type MapTool = "select" | "wall" | "door" | "window";
+export type MapTool = "select" | "wall" | "door" | "window" | "place";
 export type MapLayer = "signal" | "coverage" | "motion" | "activity";
 // 建議的位置（虛線）：基地台搬到這裡、或在這裡加一個插座；to：連到哪裡（畫虛線）
 export interface MapGhost { id: string; kind: "ap" | "plug"; x: number; y: number; label: string; to?: { x: number; y: number } }
@@ -62,7 +62,7 @@ function outletRing(fp: Floorplan, at: XY, n: number): XY[] {
 
 // 地圖本體：區域、訊號光暈、連線、基地台、裝置；編輯時可以拖曳
 export function MapCanvas({
-  fp, devs, links, layer, edit, sel, motion, roomHeat = {}, activity = {}, cover, ghosts = [], people = [], tool = "select", onChange, onDragEnd, onPick, onTip, powerOf, onPower, casts = [],
+  fp, devs, links, layer, edit, sel, motion, roomHeat = {}, activity = {}, cover, ghosts = [], people = [], tool = "select", onPlace, onChange, onDragEnd, onPick, onTip, powerOf, onPower, casts = [],
 }: {
   casts?: CastDev[];
   fp: Floorplan;
@@ -78,6 +78,7 @@ export function MapCanvas({
   ghosts?: MapGhost[];
   people?: MapPerson[];
   tool?: MapTool;
+  onPlace?: (x: number, y: number) => void; // 放新東西：點了地圖哪裡
   onChange: (fp: Floorplan) => void;
   onDragEnd: () => void;
   onPick: (s: MapSel) => void;
@@ -469,6 +470,11 @@ export function MapCanvas({
   const [draft, setDraft] = useState<FpWall | null>(null);
   const meterU = W / (fp.meters || 12); // 一公尺是幾個地圖單位
   const toolDown = (e: React.PointerEvent) => {
+    if (tool === "place") {
+      // 放新東西是「點」：按下去不攔，拖曳照樣是移動畫面；放開時沒移動才放
+      downAt.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     const f0 = fpRef.current;
@@ -1029,7 +1035,8 @@ export function MapCanvas({
         ));
       })()}
       {edit && tool !== "select" && (
-        <rect x={0} y={0} width={W} height={H} fill="transparent" className="cursor-crosshair" onPointerDown={toolDown} />
+        <rect x={0} y={0} width={W} height={H} fill="transparent" className="cursor-crosshair" onPointerDown={toolDown}
+          onClick={tool === "place" ? (e) => { const d = downAt.current; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8) { const p = point(e); onPlace?.(Math.max(0, Math.min(W, p.x)), Math.max(0, Math.min(H, p.y))); } } : undefined} />
       )}
     </svg>
     {/* 放大縮小（手機也可以兩指縮放；電腦按住 Ctrl 滾輪） */}
