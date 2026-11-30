@@ -368,7 +368,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     // 拉出去的孔沒有自己的高度，跟本體一樣高
     return it ? { id: p.id, name: p.name, x: it.x + (fp.items[`o:${p.id}`] ? 0 : i * 10), y: it.y, z: it.z ?? fp.items[d.key]?.z ?? DEV_Z, on: d.online && isOn(p), light: isLight(p) } : null;
   }).filter((x) => x != null)), [devs, fp.items, isOn]);
-  const plugState = useMemo(() => Object.fromEntries(devs.flatMap((d) => d.plugs.map((p) => [p.id, { on: d.online && isOn(p), watts: p.watts }]))) as Record<string, { on: boolean; watts: number | null }>, [devs, isOn]);
+  const plugState = useMemo(() => Object.fromEntries(devs.flatMap((d) => d.plugs.map((p) => [p.id, { on: d.online && isOn(p), power: p.power }]))) as Record<string, { on: boolean; power: number | null }>, [devs, isOn]);
   const cords = useMemo(() => devs.flatMap((d) => {
     const at = fp.items[d.key];
     return at ? d.plugs.flatMap((p) => {
@@ -649,7 +649,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
     for (const o of fp.objs || []) {
       // 電視開著嗎：旁邊 1.5 公尺內、名字有「電視／TV」的插座（不是燈）開著，螢幕就亮
       // 物件有指定插在哪個插座，就照那個插座的開關；電視沒指定的話，沿用「旁邊有叫電視的插座開著」
-      const ps = o.plug ? plugState[o.plug] : undefined, linked = ps ? objLit(o, ps.on, ps.watts) : undefined;
+      const ps = o.plug ? plugState[o.plug] : undefined, linked = ps ? objLit(o, ps.on, ps.power) : undefined;
       const tvOn = simE[`o:${o.id}`] ?? linked ?? (o.kind === "tv" && plugs.some((p) => p.on && !p.light && /tv|電視/i.test(p.name) && Math.hypot(p.x - o.x, p.y - o.y) * S <= 1.5));
       if (o.kind === "pillar") {
         // 柱子：跟牆同一種材質、一樣高（矮牆模式跟著切矮），不照家具的高度

@@ -18,7 +18,6 @@ export interface Plug {
   is_on: boolean;
   online: boolean;
   power: number | null;
-  watts: number | null;
   keep_on: boolean;
   risky?: boolean;
   short?: string | null; // 地圖上用的短名稱

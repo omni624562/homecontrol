@@ -691,7 +691,7 @@ export function MapCanvas({
         const label = o.name || OBJ_KINDS[o.kind]?.name || "";
         // 有接插座的物件：開著變亮色（燈多一圈光）；看的時候點它就是開關那個插座
         const plug = o.plug ? plugAt[o.plug]?.p : null;
-        const live = !!plug && !!powerOf?.(plug), on = objLit(o, live, plug?.watts);
+        const live = !!plug && !!powerOf?.(plug), on = objLit(o, live, plug?.power);
         const canFlip = !edit && !!plug && plug.online && !!onPower;
         const tip = plug ? `${label}（插在${plug.name}）：${!plug.online ? "連不上" : on ? "開著" : live ? "插座有電，它自己的開關沒開或不知道" : "關著"}` : "";
         return (
