@@ -179,6 +179,21 @@ function furniture(o: FpObj, mat: THREE.Material, on = false): THREE.Group {
       pool.position.y = 0.015;
       g.add(pool);
     }
+  } else if (o.kind === "uplamp") {
+    // 往上照的立燈：圓底座、細桿、頂端一個朝上的小燈頭，沒有燈罩；開著時燈頭發亮、一束光往上散開
+    const r = Math.min(w, d) / 2, warm = new THREE.Color(1, 0.82, 0.45);
+    const cyl = (rt: number, rb: number, ch: number, y: number, m: THREE.Material, open = false) => { const c = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, ch, 24, 1, open), m); c.position.y = y; g.add(c); };
+    cyl(r * 0.8, r * 0.85, 0.03, 0.015, dark);
+    cyl(0.012, 0.012, h - 0.1, (h - 0.1) / 2, metal);
+    cyl(r * 0.55, 0.03, 0.1, h - 0.05, dark);
+    cyl(r * 0.5, r * 0.5, 0.012, h - 0.004, new THREE.MeshLambertMaterial(on ? { color: warm, emissive: warm, emissiveIntensity: 1 } : { color: 0xe9e3d3 }));
+    if (on) {
+      cyl(0.6, r * 0.5, 0.75, h + 0.375, new THREE.MeshBasicMaterial({ color: warm, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }), true);
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(0.7, 32), new THREE.MeshBasicMaterial({ color: warm, transparent: true, opacity: 0.16, depthWrite: false }));
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.y = 0.015;
+      g.add(pool);
+    }
   } else if (o.kind === "striplight") {
     // 條燈：一條外殼、底下一條發光面；開著時整條發亮，正下方一片暖光
     const warm = new THREE.Color(1, 0.86, 0.55);

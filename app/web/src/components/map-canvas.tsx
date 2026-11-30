@@ -700,7 +700,7 @@ export function MapCanvas({
             onPointerDown={(e) => startDrag(e, { kind: "obj", id: o.id })}
             onClick={(e) => { if (!canFlip) return; e.stopPropagation(); onPower!(plug!); }}
             onMouseEnter={plug ? () => onTip(tip) : undefined} onMouseLeave={plug ? () => onTip(null) : undefined}>
-            {on && (o.kind === "lamp" || o.kind === "desklamp") && <circle r={(o.kind === "lamp" ? 0.9 : 0.35) * u} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
+            {on && (o.kind === "lamp" || o.kind === "uplamp" || o.kind === "desklamp") && <circle r={(o.kind === "desklamp" ? 0.35 : 0.9) * u} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
             {on && o.kind === "striplight" && <rect x={-(w + 0.5 * u) / 2} y={-0.45 * u} width={w + 0.5 * u} height={0.9 * u} rx={0.2 * u} transform={`rotate(${o.rot})`} className="pointer-events-none fill-amber-400" fillOpacity={0.22} />}
             {canFlip && Math.min(w, d) < 30 * k && <circle r={15 * k} fill="transparent" />}
             <g transform={`rotate(${o.rot})`}>
