@@ -54,6 +54,38 @@ function label(text: string, h: number, bg: string): THREE.Sprite {
 }
 
 // 電視螢幕的畫面：關著是黑的、帶一道斜斜的反光；開著是一張亮的畫面（天空、山、底下一條字幕列）
+// 電腦螢幕的畫面：開著是桌面（桌布、兩個視窗、底下工作列），關著全黑
+function desktopTexture(on: boolean): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 320;
+  c.height = 180;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#07090c";
+  g.fillRect(0, 0, 320, 180);
+  if (on) {
+    const bg = g.createLinearGradient(0, 0, 320, 180);
+    bg.addColorStop(0, "#1d4e89");
+    bg.addColorStop(1, "#4fa3c7");
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 320, 180);
+    const win = (x: number, y: number, w: number, h: number) => {
+      g.fillStyle = "#f4f6f9";
+      g.fillRect(x, y, w, h);
+      g.fillStyle = "#c9d2de";
+      g.fillRect(x, y, w, 10);
+      g.fillStyle = "#9aa7b8";
+      for (let k = 0; k < 4; k++) g.fillRect(x + 8, y + 20 + k * 12, w * (0.5 + 0.1 * (k % 3)), 4);
+    };
+    win(24, 22, 150, 100);
+    win(150, 50, 140, 92);
+    g.fillStyle = "rgba(10,14,22,0.75)";
+    g.fillRect(0, 164, 320, 16);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 function screenTexture(on: boolean, cast?: CastDev | null): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 320;
@@ -240,6 +272,16 @@ function furniture(o: FpObj, mat: THREE.Material, on = false, cast?: CastDev | n
       pool.position.y = 0.015 - (o.z || 0);
       g.add(pool);
     }
+  } else if (o.kind === "monitor") {
+    // 電腦螢幕：扁扁的底座、支架、薄薄的面板；開著時顯示桌面
+    const ph = Math.max(0.1, h * 0.72), py = h - ph, body = M(0x1b1e24);
+    box(Math.min(w * 0.4, 0.25), 0.015, Math.min(d, 0.18), 0, 0.0075, 0, body);
+    box(0.04, py + ph * 0.3, 0.02, 0, (py + ph * 0.3) / 2, -0.02, body);
+    box(w, ph, 0.025, 0, py + ph / 2, 0.01, body);
+    const bez = Math.min(0.01, w * 0.02);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(w - bez * 2, ph - bez * 2), new THREE.MeshBasicMaterial({ map: desktopTexture(on), toneMapped: false }));
+    scr.position.set(0, py + ph / 2, 0.0235);
+    g.add(scr);
   } else if (o.kind === "display") {
     // 智慧螢幕（Nest Hub）：圓圓的底座、往後仰的螢幕；在播東西時螢幕顯示內容
     const sw = w, sh = h * 0.8;
@@ -722,7 +764,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
       }
       const g = furniture(o, furnMat, tvOn, cast);
       g.userData.kind = o.kind;
-      if (LAMP_KINDS.has(o.kind) || o.kind === "tv" || o.kind === "fan" || o.kind === "water" || o.kind === "display") { g.userData.sim = `o:${o.id}`; g.userData.on = tvOn; }
+      if (LAMP_KINDS.has(o.kind) || o.kind === "tv" || o.kind === "fan" || o.kind === "water" || o.kind === "display" || o.kind === "monitor") { g.userData.sim = `o:${o.id}`; g.userData.on = tvOn; }
       if (tvOn) {
         const b = o.z || 0, at = (y: number, spot: boolean, color: number, power: number) => lamps.push({ x: X(o.x), y, z: Z(o.y), spot, color, power });
         // 亮度跟著瓦數走（沒填就用這種燈常見的瓦數），顏色跟著色溫
@@ -733,6 +775,7 @@ export default function Map3D({ fp, devs, people, isOn, overlay = "none", links 
         else if (o.kind === "lamp") at(b + o.h * 0.9, false, c, wr(10));
         else if (o.kind === "desklamp") at(b + o.h * 0.8, false, c, 0.35 * wr(6));
         else if (o.kind === "tv") at(b + o.h * 0.6, false, 0x9fc0ff, 0.3);
+        else if (o.kind === "monitor") at(b + o.h * 0.65, false, 0xbcd4ff, 0.1 + o.w * 0.1);
         else if (o.kind === "display") at(b + o.h, false, 0x9fc0ff, 0.08);
       }
       // 每一塊描一圈深色細線，物件之間、物件和牆之間都分得出來

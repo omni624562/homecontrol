@@ -97,6 +97,7 @@ export const OBJ_KINDS: Record<string, { name: string; w: number; d: number; h: 
   downlight: { name: "嵌燈", w: 0.15, d: 0.15, h: 0.05, z: 2.45 }, // 嵌在天花板裡的燈：寬度填開孔直徑，離地填天花板高度
   desklamp: { name: "檯燈", w: 0.2, d: 0.2, h: 0.45 },
   striplight: { name: "條燈", w: 1.0, d: 0.1, h: 0.05, z: 2.0 }, // 層板燈、燈管、燈條：細細一條，通常裝在高處（櫃子底下、天花板）；離地多高自己改
+  monitor: { name: "電腦螢幕", w: 0.6, d: 0.2, h: 0.45, z: 0.75 }, // 底座加支架的桌上螢幕：預設放在桌上；寬度填螢幕寬
   display: { name: "智慧螢幕", w: 0.18, d: 0.1, h: 0.12, z: 0.75 }, // Nest Hub 這類：預設放在桌上
   fan: { name: "電風扇", w: 0.4, d: 0.4, h: 1.2 },
   water: { name: "澆水器", w: 0.3, d: 0.3, h: 0.35 }, // 水桶加抽水馬達、一根水管接灑水頭；開著時會噴水
