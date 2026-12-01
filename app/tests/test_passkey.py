@@ -199,6 +199,8 @@ def test_api_outside_flow(mod):
     out = mk(mod, OUT)
     out.cookies.set("plughub_token", token)
     assert home.put("/api/passkeys", json={"hours": 24}).json()["hours"] == 24
+    assert out.get("/api/auth/devices").status_code == 200  # 登記時按過指紋，算驗過
+    dev.pop("pk_at")  # 假裝過期了
 
     # 外面有通行證也不夠，一律要按指紋
     r = out.get("/api/auth/devices")
@@ -263,3 +265,63 @@ def test_api_no_keys_means_no_way_in_from_outside(mod):
     out.cookies.set("plughub_token", token)
     r = out.get("/api/auth/devices")
     assert r.status_code == 401 and r.json()["passkey"] is True
+
+
+def test_api_handoff_from_vpn_to_domain(mod):
+    """在公司連 VPN、用 IP 配對的電腦：帶一次性通行碼到網址那邊，從外面登記第一把通行金鑰。"""
+    vpn, _token, src = paired(mod, HOME, "https://10.0.2.5:8443")
+    tok = vpn.post("/api/auth/handoff").json()["token"]
+
+    out = mk(mod, OUT)  # 網址那邊：沒有通行證
+    assert out.get("/api/auth").json()["paired"] is False
+    assert out.post("/api/auth/handoff").status_code == 403  # 外面不能自己要通行碼
+    assert out.post("/api/auth/handoff/claim", json={"token": "x" * 43}).status_code == 403
+    r = out.post("/api/auth/handoff/claim", json={"token": tok})
+    assert r.status_code == 200 and r.json()["device"]["name"] == "Pixel 手機（網址）"
+    assert "secure" in r.headers["set-cookie"].lower() and "有裝置改用網址開" in mod.sent
+    assert mk(mod, OUT).post("/api/auth/handoff/claim", json={"token": tok}).status_code == 403  # 用一次就失效
+
+    # 還沒有通行金鑰：只能登記，其他都不行
+    st = out.get("/api/auth").json()
+    assert st["paired"] is False and st["passkey"] is True and st["enroll"] is True
+    assert out.get("/api/auth/devices").status_code == 401
+    assert out.post("/api/passkeys/reverify").status_code == 401
+    k = enroll(out)
+    assert out.get("/api/auth").json()["paired"] is True  # 登記時按過指紋，算驗過
+    assert out.get("/api/auth/devices").status_code == 200
+    new = next(d for d in mod.auth.devices if d["id"] != src["id"])
+    assert new["remote"] is True and "boot_until" not in new
+
+    # 驗證過期後：用剛登記的那一把
+    new["pk_at"] = 0
+    assert out.get("/api/auth").json() == {"paired": False, "outside": True, "device": None, "can_send": False, "locked_for": 0, "passkey": True, "enroll": False}
+    opts = out.post("/api/passkeys/auth/options").json()
+    assert out.post("/api/passkeys/auth", json={"credential": k.get(opts)}).status_code == 200
+
+
+def test_api_handoff_window_closes_and_needs_remote_flag(mod):
+    vpn, _token, src = paired(mod, HOME, "https://10.0.2.5:8443")
+    out = mk(mod, OUT)
+    out.post("/api/auth/handoff/claim", json={"token": vpn.post("/api/auth/handoff").json()["token"]})
+    new = next(d for d in mod.auth.devices if d["id"] != src["id"])
+    new["boot_until"] = 1  # 超過 10 分鐘
+    assert out.get("/api/auth").json()["enroll"] is False
+    assert out.post("/api/passkeys/register/options").status_code == 401
+
+    # 來源那台沒有核准在外面用：換過去的也不能在外面用
+    mod.auth.set_remote(src["id"], False)
+    out2 = mk(mod, OUT)
+    out2.post("/api/auth/handoff/claim", json={"token": vpn.post("/api/auth/handoff").json()["token"]})
+    st = out2.get("/api/auth").json()
+    assert st["paired"] is False and "passkey" not in st
+    assert out2.post("/api/passkeys/register/options").status_code == 401
+
+
+def test_handoff_expires(data_dir):
+    from plughub.auth import HANDOFF_TTL, Auth
+
+    clock = Clock()
+    a = Auth(data_dir, clock=clock)
+    tok = a.handoff_new(None)
+    clock.t += HANDOFF_TTL + 1
+    assert a.handoff_claim(tok) is None
