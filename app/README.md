@@ -69,11 +69,11 @@ cd app
 
 （等於 `docker compose up -d --build`，另外把版本號 `git describe` 帶進去，設定頁會顯示。）
 
-手機打開 `http://樹莓派的IP:8100`，第一次要配對（見下面）。
+手機打開 `https://樹莓派的IP:8443`，第一次要配對（見下面）。還沒裝根憑證會先看到安全性警告，選「繼續前往」，配對後到設定下載根憑證裝好就不會再出現。`http://…:8100` 只開給樹莓派自己（Matterbridge 外掛、健康檢查），區網連不到。
 
 ## 配對
 
-區網裡的任何裝置都連得到樹莓派，所以 API 要先配對才能用：每台手機、電腦第一次打開時輸入一次 6 位數配對碼，之後瀏覽器會記住（cookie，伺服器只存它的雜湊，`data/auth.json`）。
+區網裡的任何裝置都連得到樹莓派，所以 API 要先配對才能用：每台手機、電腦第一次打開時輸入一次 6 位數配對碼，之後瀏覽器會記住（cookie，只走 HTTPS，伺服器只存它的雜湊，`data/auth.json`）。通行證每 30 天自動換新，舊的再認 1 天；被偷的通行證最多只能用到下次換新。
 
 配對碼（10 分鐘有效、用一次就失效、輸錯 5 次暫停 5 分鐘）從這裡拿：
 
@@ -120,16 +120,16 @@ python -m pytest
 讀 ASUS 路由器（選用）：
 1. 樹莓派上建一把專用金鑰：`ssh-keygen -t ed25519 -N '' -f ~/.ssh/homehub_router`（`docker-compose.yml` 會把它唯讀掛進容器）
 2. 路由器管理頁「系統管理 → 系統設定 → 服務」：啟動 SSH 選 **LAN only**、不允許 Port Forwarding、連接埠建議改掉 22，把 `~/.ssh/homehub_router.pub` 的內容貼到「授權金鑰」，確認可以登入後關掉「允許使用密碼登入」
-3. `curl -X PUT http://樹莓派的IP:8100/api/settings -H 'content-type: application/json' -d '{"router":{"host":"路由器IP","port":連接埠,"user":"路由器登入名稱"}}'`資料（房間、設定、每天用電）存在 `app/data/`，每天自動備份（見上面）。
+3. 在樹莓派上：`curl -X PUT http://127.0.0.1:8100/api/settings -H 'content-type: application/json' -d '{"router":{"host":"路由器IP","port":連接埠,"user":"路由器登入名稱"}}'`資料（房間、設定、每天用電）存在 `app/data/`，每天自動備份（見上面）。
 
 更新程式：`git pull` 之後再執行一次 `./deploy.sh`。
 
 ## 手機連不上？
 
-先在手機瀏覽器開 `http://樹莓派的IP:8100`（是 `http://`，不是 `https://`）：
+先在手機瀏覽器開 `https://樹莓派的IP:8443`（出現安全性警告是正常的，表示連得到）：
 
 - 打不開：手機和樹莓派不在同一個網段（訪客 Wi-Fi、另一台路由器），或 Wi-Fi 開了「AP 隔離」。把手機換到主要的 Wi-Fi，或在路由器關掉隔離
-- 在外面也想用：樹莓派和手機都裝 [Tailscale](https://tailscale.com)（免費），手機用 `http://樹莓派的Tailscale位址:8100` 開
+- 在外面也想用：樹莓派和手機都裝 [Tailscale](https://tailscale.com)（免費），手機用 `https://樹莓派的Tailscale位址:8443` 開
 
 ## Google Home（Matter，不經過雲端）
 
@@ -155,7 +155,7 @@ python -m pytest
 
 要重新配對：停掉容器（`docker compose stop matterbridge`）後刪除 `app/data/matterbridge/`。
 
-Matterbridge 管理頁：插座 App「設定 → Google Home → Matterbridge 管理頁 → 打開」。它在 `http://樹莓派的IP:8283`，但只有從插座 App 點進去的瀏覽器才進得去（拿到 12 小時有效的通行證），直接開會被送回插座 App。Matterbridge 本身只開在樹莓派本機 `127.0.0.1:8284`，門口是 `matterbridge-gate`（nginx，設定在 `matter/nginx.conf`）。建議在管理頁的 Settings 再設一組密碼，多一層保護。Matterbridge 的 Docker 映像固定在某個版本（`docker-compose.yml` 的 `image:`），要升級時改那裡，確認 Google Home 還正常再提交。
+Matterbridge 管理頁：插座 App「設定 → Google Home → Matterbridge 管理頁 → 打開」。它在 `http://樹莓派的IP:8283`，但只有從插座 App 點進去的瀏覽器才進得去（拿到 12 小時有效的通行證），直接開會被送回插座 App。只准家裡網路和 VPN 連，從外面（公開 IP）來的一律拒絕；插座 App 的入口從外面也打不開。Matterbridge 本身只開在樹莓派本機 `127.0.0.1:8284`，門口是 `matterbridge-gate`（nginx，設定在 `matter/nginx.conf`）。建議在管理頁的 Settings 再設一組密碼，多一層保護。Matterbridge 的 Docker 映像固定在某個版本（`docker-compose.yml` 的 `image:`），要升級時改那裡，確認 Google Home 還正常再提交。
 
 ## 檔案
 

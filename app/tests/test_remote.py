@@ -152,3 +152,21 @@ def test_public_cert(tmp_path):
     assert sw.load(tmp_path, "home.example.net", trust=[ca])["until"]
     assert sw.names == {"home.example.net"} and sw.ctx is not None
     assert sw.load(tmp_path, "home.example.net", trust=[]) is None and sw.ctx is None
+
+
+def test_outside_cannot_open_matterbridge(app_module):
+    token, dev = app_module.auth.pair(app_module.auth.new_code())
+    app_module.auth.set_remote(dev["id"], True)
+    c = mk(app_module, OUT)
+    c.cookies.set("plughub_token", token)
+    r = c.get("/matterbridge", follow_redirects=False)
+    assert r.status_code == 403 and r.json()["outside"] is True
+    h = mk(app_module, HOME)
+    h.cookies.set("plughub_token", token)
+    assert h.get("/matterbridge", follow_redirects=False).status_code == 303
+
+
+def test_https_cookie_is_secure(app_module):
+    code = app_module.auth.new_code()
+    r = mk(app_module, HOME).post("/api/auth/pair", json={"code": code})
+    assert r.status_code == 200 and "secure" in r.headers["set-cookie"].lower()

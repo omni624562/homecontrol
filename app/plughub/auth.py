@@ -1,7 +1,9 @@
 """配對：只有配對過的手機、電腦才能用 API。
 
 以前區網裡任何裝置都能開關插座、改設定、呼叫「問家裡」。現在每台裝置要先輸入一次
-6 位數配對碼，之後瀏覽器記住一個長期有效的通行證（cookie，只存它的雜湊在 data/auth.json）。
+6 位數配對碼，之後瀏覽器記住一個通行證（cookie，只存它的雜湊在 data/auth.json）。
+通行證每 30 天自動換一張新的（使用者感覺不到）；舊的再多認 1 天，免得同時送出的請求被擋。
+被偷的通行證最多只能用到下次換新，不會一直有效。
 
 配對碼從哪裡來（10 分鐘有效、用一次就失效）：
 - 已經配對的裝置：設定 → 已配對的裝置 → 新增裝置
@@ -29,7 +31,9 @@ MAX_FAILS = 5  # 10 分鐘內輸錯這麼多次就暫停 5 分鐘
 FAIL_WINDOW = 10 * 60
 LOCK_S = 5 * 60
 COOKIE = "plughub_token"
-COOKIE_MAX_AGE = 10 * 365 * 86400
+COOKIE_MAX_AGE = 400 * 86400  # 瀏覽器最多也只記 400 天；每次換新會重新算
+ROTATE_AFTER = 30 * 86400  # 通行證用多久換新
+ROTATE_GRACE = 86400  # 換新後舊的再認多久
 
 
 def _hash(token: str) -> str:
@@ -109,6 +113,7 @@ class Auth:
             "id": uuid.uuid4().hex[:8],
             "name": (name or "").strip()[:40] or _guess_name(ua),
             "hash": _hash(token),
+            "issued": round(now),
             "created": round(now),
             "last_seen": round(now),
         }
@@ -122,14 +127,33 @@ class Auth:
         if not token:
             return None
         h = _hash(token)
+        now = self.clock()
         for d in self.devices:
-            if hmac.compare_digest(d["hash"], h):
-                now = self.clock()
+            if hmac.compare_digest(d["hash"], h) or (
+                d.get("prev_hash") and d.get("prev_until", 0) > now and hmac.compare_digest(d["prev_hash"], h)
+            ):
                 d["last_seen"] = round(now)
                 if now - self._last_save > 3600:  # 最後使用時間不用每次都寫
                     self.save()
                 return d
         return None
+
+    def rotate_due(self, device: dict[str, Any], token: str) -> bool:
+        """這張通行證該換新了嗎（只換目前這張；寬限期內的舊通行證不再換）。"""
+        if "hash" not in device or not hmac.compare_digest(device["hash"], _hash(token)):
+            return False
+        return self.clock() - device.get("issued", device.get("created", 0)) >= ROTATE_AFTER
+
+    def rotate(self, device: dict[str, Any]) -> str:
+        """發一張新的通行證；舊的再認 ROTATE_GRACE 秒。"""
+        now = self.clock()
+        token = secrets.token_urlsafe(32)
+        device["prev_hash"] = device["hash"]
+        device["prev_until"] = round(now + ROTATE_GRACE)
+        device["hash"] = _hash(token)
+        device["issued"] = round(now)
+        self.save()
+        return token
 
     def remove(self, device_id: str) -> bool:
         before = len(self.devices)

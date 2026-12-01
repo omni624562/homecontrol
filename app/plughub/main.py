@@ -139,6 +139,8 @@ async def _https(app_: FastAPI) -> tuple[uvicorn.Server, asyncio.Task] | None:
         return srv, task
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("HTTPS 沒有開成：%s", err)
+        # http 8100 只開給樹莓派自己，HTTPS 沒開成手機就連不上了，要讓人知道
+        hub.notifier.send("家庭中控連不上", f"HTTPS 沒有開成，手機暫時連不上：{err}")
         return None
 
 
@@ -214,7 +216,7 @@ app.add_middleware(_Gzip)
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 # 不用配對就能用的：配對本身、健康檢查
 OPEN_PATHS = {"/api/auth", "/api/auth/pair", "/api/auth/send-code", "/api/health", "/api/tls/ca.crt"}  # 根憑證是公開的，還沒配對的裝置也要能先裝
-HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code"}  # 從外面不能配對、不能要配對碼
+HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/matterbridge"}  # 從外面不能配對、不能要配對碼、不能開 Matterbridge 管理頁
 
 
 def _is_local(request: Request) -> bool:
@@ -288,14 +290,15 @@ async def require_pairing(request: Request, call_next):
     outside = bool(request.client) and remotemod.is_outside(request.client.host)
     if outside and path in HOME_ONLY:
         return JSONResponse({"detail": "配對只能在家裡做：連上家裡的 Wi-Fi 再配對", "outside": True}, status_code=403)
+    token = _token(request)
     if outside and guarded and path not in OPEN_PATHS:
         # 外面來的：只認通行證，而且那台要打開「在外面也能用」；Wi-Fi 自動認得的不算
-        device = auth.check(_token(request))
+        device = auth.check(token)
         if not remote.allow(device, request.client.host):
             return JSONResponse({"detail": "這台裝置不能在外面用", "unpaired": True, "outside": True}, status_code=401)
         request.state.device = device
     elif guarded and path not in OPEN_PATHS and not _is_local(request):
-        device = auth.check(_token(request))
+        device = auth.check(token)
         if device and request.client:
             mac = _mac_of(request.client.host)
             mac = hub.router.canon(mac) if mac else None
@@ -307,6 +310,11 @@ async def require_pairing(request: Request, call_next):
             return JSONResponse({"detail": "這台裝置還沒配對", "unpaired": True}, status_code=401)
         request.state.device = device
     response = await call_next(request)
+    # 通行證用滿 30 天就換一張新的（只換 cookie 裡的；換了舊的還認 1 天）
+    device = getattr(request.state, "device", None)
+    cookie = request.cookies.get(authmod.COOKIE)
+    if device and not device.get("trusted") and cookie and token == cookie and auth.rotate_due(device, cookie):
+        _set_token(response, request, auth.rotate(device))
     # 使用統計：會改東西的操作，用處理它的函式名稱記一次（不記內容、不記是誰）
     if guarded and request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400:
         endpoint = request.scope.get("endpoint")
@@ -359,8 +367,14 @@ async def auth_pair(request: Request, body: dict = Body(...)) -> Response:
     _LOGGER.info("新裝置配對：%s", device["name"])
     hub.notifier.send("有新裝置配對", f"「{device['name']}」可以控制家庭中控了；不是你的話到設定 → 已配對的裝置移除")
     response = JSONResponse({"ok": True, "device": {"id": device["id"], "name": device["name"]}})
-    response.set_cookie(authmod.COOKIE, token, max_age=authmod.COOKIE_MAX_AGE, httponly=True, samesite="strict", path="/")
+    _set_token(response, request, token)
     return response
+
+
+def _set_token(response: Response, request: Request, token: str) -> None:
+    # Secure：只走 HTTPS，不會在明文連線上被看到（http 8100 只剩樹莓派自己用）
+    response.set_cookie(authmod.COOKIE, token, max_age=authmod.COOKIE_MAX_AGE, httponly=True, samesite="strict", path="/",
+                        secure=request.url.scheme == "https")
 
 
 @app.post("/api/auth/send-code")
@@ -2560,7 +2574,7 @@ async def matter_qr() -> Response:
 
 # Matterbridge 管理頁的通行證：從插座 App 點連結才發，12 小時有效。
 # :8283 的 nginx 每個請求都會來問 /api/matterbridge/auth。
-# cookie 不分連接埠，所以 :8100 發的 cookie 瀏覽器到 :8283 也會帶著。
+# cookie 不分連接埠，所以 :8443 發的 cookie 瀏覽器到 :8283 也會帶著。
 MB_COOKIE = "plughub_mb"
 MB_TTL = 12 * 3600
 mb_passes: dict[str, float] = {}
@@ -2578,6 +2592,7 @@ async def open_matterbridge(request: Request) -> RedirectResponse:
     if ":" in host:
         host = f"[{host}]"
     response = RedirectResponse(f"http://{host}:8283/", status_code=303)
+    # 管理頁在 http 的 8283，這張不能加 Secure；它只開放家裡網路、12 小時就失效
     response.set_cookie(MB_COOKIE, token, max_age=MB_TTL, httponly=True, samesite="lax", path="/")
     return response
 
