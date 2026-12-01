@@ -64,6 +64,7 @@ PROBE_EVERY = 60  # 路由器多久沒看到家人的手機，就由樹莓派直
 PROBE_FAST = 5  # 門口剛看到人、又有家人不在家：這幾分鐘改成每幾秒問一次，手機一連上就知道
 PROBE_FAST_FOR = 180
 PROBE_MAX_AGE = 24 * 3600  # 超過一天沒看到的就不問了
+SOUND_STALE_S = 15 * 60  # 剛啟動時，比這更早的聲音事件不再通知（已經是舊聞了）
 SOUNDS = {"alarm": "聽到煙霧／火災警報聲", "glass": "聽到玻璃破掉的聲音", "scream": "聽到有人大叫、呼救", "dog": "狗一直叫（超過 2 分鐘）"}
 SOUND_DEFAULT = {"alarm": "urgent", "glass": "urgent", "scream": "urgent", "dog": "normal"}
 FEET_KEEP = 10  # 一次來訪留最前面、最後面各幾筆腳的位置（每秒 5 筆）
@@ -2356,7 +2357,13 @@ class Hub(PresenceMixin, OwedMixin):
     def _sound_events(self, cam: dict[str, Any]) -> None:
         """Jetson 聽到的聲音：記紀錄（附前後 10 秒的聲音），照設定通知。"""
         cfg = cam.get("sound") or {}
-        seen = self._sound_seen.setdefault(cam["id"], 0.0)
+        if cam["id"] not in self._sound_seen:
+            # 剛啟動，不記得處理到哪一筆。Jetson 會一直留著最後一筆事件（下一筆來了才清），
+            # 所以每次重新啟動都會再收到同一筆：從紀錄找回處理到哪；紀錄裡沒有的，太久以前的也不再通知
+            name = cam.get("name") or cam["id"]
+            logged = max((int(x.get("sound_t") or 0) for x in self.face_log.items if x.get("kind") == "sound" and x.get("camera") == name), default=0)
+            self._sound_seen[cam["id"]] = float(max(logged + 1 if logged else 0, time.time() - SOUND_STALE_S))
+        seen = self._sound_seen[cam["id"]]
         for t, kind, score in self.cameras.state[cam["id"]].pop("sounds", None) or []:
             if t <= seen or not cfg.get("on"):
                 continue
