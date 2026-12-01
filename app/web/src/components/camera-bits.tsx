@@ -1,15 +1,11 @@
 // 攝影機頁和設定頁共用的小元件：權限、即時畫面、開門偵測，以及攝影機、認臉的資料型別
 import { useEffect, useRef, useState } from "react";
-import { Eye, EyeOff, KeyRound, Loader2, Lock } from "lucide-react";
+import { KeyRound, Loader2, Lock } from "lucide-react";
 import { toast } from "sonner";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { pad2 } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 // 網路攝影機：樹莓派每秒看一張快照認人；看到人 → 那間算有動靜（動靜自動開關、地圖），沒人在家時看到人就通知
 export interface CamAccess { can_view: boolean; me: string | null; count: number; viewers?: { id: string; name: string }[]; candidates?: { id: string; name: string; kind: string }[] }
@@ -25,7 +21,7 @@ export type SoundLevel = "urgent" | "normal" | "off";
 export interface Sound { on: boolean; alarm: SoundLevel; glass: SoundLevel; scream: SoundLevel; dog: SoundLevel }
 export interface StillInfo { gap: number; threshold: number; usual: number | null; learned: number; week: { d: string; max: number | null }[]; watching: boolean }
 
-// 誰可以看攝影機畫面：沒權限的裝置用手機通知的驗證碼開通；有權限的人勾選其他裝置
+// 誰可以看攝影機畫面：在「設定 → 裝置與權限」開關；這裡只列出名單。沒有任何裝置能看時，才用手機通知的驗證碼開通第一台
 export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: CamAccess) => void }) {
   const [sent, setSent] = useState(false);
   const [code, setCode] = useState("");
@@ -52,10 +48,17 @@ export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: 
         setBusy(false);
       }
     };
+    if (acc.count)
+      return (
+        <div className="mx-4 mt-3 flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm sm:mx-5 dark:border-amber-500/30 dark:bg-amber-500/10">
+          <Lock className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+          <span>這台裝置沒有看攝影機畫面的權限，也不能改攝影機設定。請在已經可以看的裝置打開「設定 → 裝置與權限」，把這台的「看攝影機」打開。</span>
+        </div>
+      );
     return (
       <div className="mx-4 mt-3 space-y-2.5 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm sm:mx-5 dark:border-amber-500/30 dark:bg-amber-500/10">
         <div className="flex items-start gap-2"><Lock className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
-          <span>這台裝置沒有看攝影機畫面的權限，也不能改攝影機設定。{acc.count ? "請有權限的人到這裡把它勾起來，或" : ""}用手機通知收到的驗證碼開通。</span>
+          <span>這台裝置沒有看攝影機畫面的權限，也不能改攝影機設定。目前沒有任何裝置能看，所以用手機通知收到的驗證碼開通。</span>
         </div>
         {sent ? (
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); claim(); }}>
@@ -69,55 +72,14 @@ export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: 
       </div>
     );
   }
-  const on = new Set((acc.viewers || []).map((v) => v.id));
-  const toggle = async (id: string, name: string) => {
-    const next = on.has(id) ? [...on].filter((x) => x !== id) : [...on, id];
-    try {
-      const r = await api<{ access: CamAccess }>("PUT", "/api/cameras/access", { viewers: next });
-      onChange(r.access);
-      toast.success(on.has(id) ? `${name} 不能再看攝影機` : `${name} 可以看攝影機了`);
-    } catch (e) {
-      toast.error("沒有成功", { description: (e as Error).message });
-    }
-  };
-  const cands = acc.candidates || [];
-  const gone = (acc.viewers || []).filter((v) => !cands.some((c) => c.id === v.id));
+  const names = (acc.viewers || []).map((v) => v.name);
   return (
-    <div className="px-4 pt-3 sm:px-5">
-      <div className="font-medium leading-snug">誰可以看畫面</div>
-      <div className="mb-2.5 text-sm leading-relaxed text-muted-foreground">只有選起來的裝置能看畫面、改攝影機設定；認人和通知照常運作，跟這裡無關</div>
-      <div className="flex flex-wrap gap-2">
-        {[...cands, ...gone.map((g) => ({ ...g, kind: "gone" }))].map((c) => {
-          const sel = on.has(c.id);
-          const me = c.id === acc.me;
-          return (
-            <AlertDialog key={c.id}>
-              {me && sel ? (
-                <AlertDialogTrigger asChild>
-                  <button aria-pressed className="flex items-center gap-1.5 rounded-full border border-primary bg-primary/10 px-3 py-1.5 text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <Eye className="size-4" />{c.name}（這台）
-                  </button>
-                </AlertDialogTrigger>
-              ) : (
-                <button aria-pressed={sel} onClick={() => toggle(c.id, c.name)}
-                  className={cn("flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", sel ? "border-primary bg-primary/10 font-medium text-primary" : "bg-background text-muted-foreground hover:bg-muted")}>
-                  {sel ? <Eye className="size-4" /> : <EyeOff className="size-4" />}{c.name}{me ? "（這台）" : ""}
-                </button>
-              )}
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>拿掉這台自己的權限？</AlertDialogTitle>
-                  <AlertDialogDescription>拿掉之後這台就看不到畫面了，要再用驗證碼開通，或請其他有權限的人勾回來。</AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>取消</AlertDialogCancel>
-                  <AlertDialogAction variant="destructive" onClick={() => toggle(c.id, c.name)}>拿掉</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          );
-        })}
-      </div>
+    <div className="flex flex-wrap items-center gap-2 px-4 pt-3 sm:px-5">
+      <span className="min-w-0 flex-1 basis-56">
+        <span className="block font-medium leading-snug">誰可以看畫面</span>
+        <span className="block text-sm leading-relaxed text-muted-foreground">{names.length ? names.join("、") : "還沒有"}。只有這些裝置能看畫面、改攝影機設定；認人和通知照常運作。</span>
+      </span>
+      <Button variant="outline" asChild><a href="#settings/s-devices">到「裝置與權限」改</a></Button>
     </div>
   );
 }

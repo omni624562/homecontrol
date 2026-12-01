@@ -6,7 +6,7 @@
 被偷的通行證最多只能用到下次換新，不會一直有效。
 
 配對碼從哪裡來（10 分鐘有效、用一次就失效）：
-- 已經配對的裝置：設定 → 已配對的裝置 → 新增裝置
+- 已經配對的裝置：設定 → 安全與備份 → 新增裝置（平常用「裝置與權限 → 加一台」的 QR code）
 - 配對畫面按「傳配對碼到手機通知」（LINE）；伺服器的紀錄檔也會印出來
 - 樹莓派上：docker exec plughub python -m plughub.auth
 
@@ -50,6 +50,7 @@ class Auth:
         self.clock = clock
         self.devices: list[dict[str, Any]] = []
         self._code: tuple[str, float] | None = None
+        self.invited_view = False
         self._handoffs: dict[str, tuple[dict[str, Any] | None, float]] = {}  # 通行碼的雜湊 → (來源裝置, 到幾點)
         self._fails: list[float] = []
         self._locked_until = 0.0
@@ -143,10 +144,10 @@ class Auth:
         self._handoffs[_hash(token)] = (device, now + ttl)
         return token
 
-    def invite_new(self, name: str = "", remote: bool = True) -> str:
+    def invite_new(self, name: str = "", remote: bool = True, view: bool = False) -> str:
         """已經信任的裝置邀請一台新裝置（給它掃 QR code）：一樣是一次性的通行碼，換到的是一台全新的裝置。
         新裝置人在外面也能用這個加進來（配對碼只能在家用），加進來後還是要自己新增通行金鑰。"""
-        return self.handoff_new({"invite": True, "name": (name or "").strip()[:40], "remote": bool(remote)}, INVITE_TTL)
+        return self.handoff_new({"invite": True, "name": (name or "").strip()[:40], "remote": bool(remote), "view": bool(view)}, INVITE_TTL)
 
     def handoff_claim(self, token: str, ua: str = "") -> tuple[str, dict[str, Any]] | None:
         now = self.clock()
@@ -168,6 +169,7 @@ class Auth:
         }
         self.devices.append(device)
         self.save()
+        self.invited_view = invite and bool(src.get("view"))  # 邀請時說好要給看攝影機的權限（main 那邊加進名單）
         return new, device
 
     def allow_boot(self, device_id: str) -> dict[str, Any] | None:
@@ -248,8 +250,14 @@ class Auth:
             return False
         if home_id is not None:
             src = next((x for x in self.devices if x["id"] == home_id), None)
-            if src is None or src.get("from") or any(x.get("from") == home_id for x in self.devices):
-                return False  # 找不到，或那一筆已經跟別台合在一起了
+            seen, cur = {device_id}, src
+            while cur is not None and cur.get("from"):  # 不能繞成一圈
+                if cur["id"] in seen:
+                    return False
+                seen.add(cur["id"])
+                cur = next((x for x in self.devices if x["id"] == cur["from"]), None)
+            if src is None or (cur is not None and cur["id"] in seen):
+                return False
         d["from"] = home_id
         self.save()
         return True
