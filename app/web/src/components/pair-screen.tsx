@@ -23,7 +23,21 @@ export function PairGate({ children }: { children: ReactNode }) {
   const load = () =>
     fetch("/api/auth")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((s: AuthStatus) => {
+      .then(async (s: AuthStatus) => {
+        // 從別的位址（例如用 IP 開的那一頁）帶著一次性配對碼過來：自動配對，不用再手動輸入
+        const code = new URLSearchParams(location.search).get("pair");
+        if (code) {
+          history.replaceState(null, "", location.pathname + location.hash);
+          if (!s.paired && !s.outside) {
+            try {
+              await api("POST", "/api/auth/pair", { code });
+              location.reload();
+              return;
+            } catch {
+              /* 配對碼過期或用過了：照平常顯示配對畫面 */
+            }
+          }
+        }
         setStatus(s);
         setError(false);
       })
