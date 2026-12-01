@@ -24,7 +24,7 @@ import { ArriveRules } from "@/components/arrive-rules";
 import { PatrolRows } from "@/components/patrol-rows";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
-import { disablePush, enablePush, pushHere, pushSupported, type PushInfo } from "@/lib/push";
+import { askNotify, disablePush, enablePush, enablePushQuiet, pushHere, pushSupported, type PushInfo } from "@/lib/push";
 import { SetupList, UsageList, useSetup } from "@/components/setup-bits";
 import { pad2 } from "@/lib/format";
 import { useHub } from "@/lib/hub";
@@ -915,8 +915,14 @@ function PasskeyCard() {
       {drop && p.keys.length === 1 && <p className="px-4 py-2 text-sm text-amber-700 sm:px-5 dark:text-amber-300">這是最後一把：移除後從外面都連不進來，要回家再新增。</p>}
       <div className="px-4 py-3.5 sm:px-5">
         <Button disabled={!can || !!busy} onClick={() => run("add", async () => {
+          const allowed = pushCan && !pushOn ? await askNotify() : false; // 要在按下去的這一刻問通知權限
           setP(await registerPasskey<PasskeyInfo>());
-          toast.success("登記好了：這支手機在外面可以用指紋進來了");
+          const why = pushOn ? "" : pushCan ? await enablePushQuiet(allowed) : "skip";
+          await loadPush();
+          await loadDevs();
+          toast.success("登記好了：這台在外面可以用指紋進來了", {
+            description: why === "" ? "推播備援也打開了：哪天金鑰失效，可以把驗證碼推播到這台重新新增" : why === "skip" ? undefined : `推播備援沒有打開（${why}），之後可以在下面再開`,
+          });
         })}>{busy === "add" ? <Loader2 className="animate-spin" /> : <Plus />}新增通行金鑰</Button>
       </div>
       <SRow label="這台裝置的推播（備用）" wrap
