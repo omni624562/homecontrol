@@ -1,7 +1,8 @@
 """人在哪個房間（實驗）：用家人手機的 Wi-Fi 訊號，跟事先在每個房間記下來的訊號比。
 
 路由器只看得到手機連在哪一台（RT-BE92U 或 RT-AX86U 節點）和訊號強度，
-所以要先「教」：拿著手機站在某個房間，按「我在這裡」，記 2 分鐘的訊號（指紋）。
+所以要先「教」：拿著手機站在某個房間，按「我在這裡」，記幾分鐘的訊號（指紋；可選 2～15 分鐘，預設 5 分鐘）。
+手機閒著時常常省電、少回報訊號，記久一點筆數比較夠、也比較能涵蓋拿著、放口袋、放桌上的差別。
 之後每次都拿最近 90 秒的訊號，跟每個房間的指紋比，算出最像哪一間、有幾成把握。
 
 - 每個房間的模型：連到每台路由器的機率 ×（那台路由器的訊號強度：平均、標準差的常態分布）
@@ -20,12 +21,13 @@ import time
 from collections import deque
 from typing import Any
 
-TRAIN_S = 120  # 每次教多久
+TRAIN_S = 300  # 每次教多久（預設）
+TRAIN_CHOICES = (120, 300, 600, 900)  # 可以選的長度（秒）
 RECENT_S = 90  # 用最近多久的訊號判斷
 MIN_RECENT = 3
 MIN_SAMPLES = 15  # 房間至少要有幾筆才拿來比
 MIN_ROOMS = 2
-KEEP = 240  # 每個房間每台路由器最多留幾筆（新的蓋舊的）
+KEEP = 600  # 每個房間每台路由器最多留幾筆（新的蓋舊的；15 分鐘約 150 筆，留得下好幾次）
 MIN_SD = 3.0  # 訊號標準差至少算 3 dBm（避免教的時候剛好很穩，之後差一點就判不是）
 BORROW_SD = 5.0  # 借別人的指紋時，訊號標準差至少算多少（手機不同，收訊會差幾 dBm）
 SURE = 0.65  # 兩間時最高的一定 ≥ 0.5，所以門檻要高一點
@@ -38,6 +40,7 @@ class Locator:
         self.data.setdefault("prints", {})
         self.recent: dict[str, deque[tuple[float, str, int]]] = {}
         self.training: dict[str, tuple[str, float]] = {}  # MAC → (房間, 到幾點)
+        self.got: dict[str, int] = {}  # MAC → 這次教已經記了幾筆
         self._fed: dict[str, float] = {}
 
     # ---- 收資料 ----
@@ -54,6 +57,7 @@ class Locator:
             vals = per.setdefault(node, [])
             vals.append(int(rssi))
             del vals[:-KEEP]
+            self.got[mac] = self.got.get(mac, 0) + 1
         elif room:
             del self.training[mac]
         return True
@@ -62,6 +66,7 @@ class Locator:
         until = (time.time() if now is None else now) + seconds
         for m in macs:
             self.training[m] = (room, until)
+            self.got[m] = 0
         return until
 
     def cancel(self, macs: list[str]) -> None:
@@ -162,5 +167,5 @@ class Locator:
         for m in macs:
             room, until = self.training.get(m, (None, 0.0))
             if room and until > now:
-                return {"room": room, "left": round(until - now)}
+                return {"room": room, "left": round(until - now), "got": max(self.got.get(x, 0) for x in macs)}
         return None

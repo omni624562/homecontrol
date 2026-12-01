@@ -26,7 +26,7 @@ GET /api/faces              認臉：認得的人、動作、登記（POST/DELET
 PUT /api/cameras/access     誰可以看攝影機；POST …/access/send-code 驗證碼送到手機、POST …/access/claim 開通這台
 GET /api/report/monthly     每月報告預覽（上個月）
 GET/PUT /api/motion-rules   動靜自動化：{"rules": [{"room","plug","start","end","off_min","need_home","enabled"}]}
-GET /api/locate/{id}         人在哪個房間（實驗）：每個房間教了幾筆、現在的判斷；POST …/train {"room"} 教 2 分鐘、DELETE …/train 停止、DELETE /api/locate/{id}?room= 清掉
+GET /api/locate/{id}         人在哪個房間（實驗）：每個房間教了幾筆、現在的判斷；POST …/train {"room", "seconds"?} 教幾分鐘（預設 5）、DELETE …/train 停止、DELETE /api/locate/{id}?room= 清掉
 GET  /api/energy             用電（插座自己記錄的開機時間 × 瓦數）
 GET  /api/plugs/{id}/usage  插座自己記錄的使用時間；POST /api/plugs/{id}/reboot 重新啟動
 PUT/DELETE /api/kasa-rules  直接修改／刪除插座裡 Kasa App 設的排程
@@ -79,7 +79,7 @@ from . import vision as vision_mod
 from . import segment as segment_mod
 from . import tls as tlsmod
 from . import remote as remotemod
-from .locate import MIN_SAMPLES as LOCATE_MIN, TRAIN_S as LOCATE_TRAIN_S
+from .locate import MIN_SAMPLES as LOCATE_MIN, TRAIN_CHOICES as LOCATE_CHOICES, TRAIN_S as LOCATE_TRAIN_S
 from .assistant import MODELS as ASSISTANT_MODELS, Assistant
 from .claude_vision import FEATURES as CV_FEATURES, ClaudeVision
 from .ideas import Ideas
@@ -2346,19 +2346,25 @@ async def locate_get(pid: str) -> dict[str, Any]:
     counts = hub.locator.counts(p["macs"])
     return {"rooms": [{**r, "count": counts.get(r["id"], 0)} for r in hub.locate_rooms()],
             "where": hub.person_where(p), "training": hub.locator.training_left(p["macs"]),
-            "min": LOCATE_MIN, "train_s": LOCATE_TRAIN_S, "online": any(hub.router.online(m) for m in p["macs"])}
+            "min": LOCATE_MIN, "train_s": LOCATE_TRAIN_S, "train_choices": list(LOCATE_CHOICES), "online": any(hub.router.online(m) for m in p["macs"])}
 
 
 @app.post("/api/locate/{pid}/train")
 async def locate_train(pid: str, body: dict = Body(...)) -> dict[str, Any]:
-    """拿著這個人的手機站在某個房間：記 2 分鐘訊號。"""
+    """拿著這個人的手機站在某個房間：記幾分鐘訊號（seconds 從 TRAIN_CHOICES 選，預設 5 分鐘）。"""
     p = _locate_person(pid)
     room = str(body.get("room") or "")
     if room not in {r["id"] for r in hub.locate_rooms()}:
         raise HTTPException(400, "沒有這個房間")
     if not any(hub.router.online(m) for m in p["macs"]):
         raise HTTPException(409, "這個人的手機現在沒連著 Wi-Fi")
-    hub.locator.train(p["macs"], room)
+    try:
+        seconds = int(body.get("seconds") or LOCATE_TRAIN_S)
+    except (TypeError, ValueError):
+        seconds = 0
+    if seconds not in LOCATE_CHOICES:
+        raise HTTPException(400, "記的時間只能選 " + "、".join(f"{s // 60}" for s in LOCATE_CHOICES) + " 分鐘")
+    hub.locator.train(p["macs"], room, seconds)
     return {"ok": True, "training": hub.locator.training_left(p["macs"])}
 
 
