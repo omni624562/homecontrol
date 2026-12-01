@@ -308,7 +308,7 @@ def test_visit_end_notifies_third_time(app_module, monkeypatch):
     hub._presence = {}
     hub.repeats = __import__("sys").modules["plughub.reid"].Repeats()
     e = np.ones(768, np.float32)
-    now = 1795488000.0
+    now = float(int(__import__("time").time()) // 86400 * 86400)  # 今天（紀錄只留最近幾天，不能寫死日期）
     for i in range(3):
         hub._visit_end("g", {"start": now + i * 600, "known": set(), "maybe": set(), "app": [e, e]}, now + i * 600 + 30)
     assert len(sent) == 1 and "第 3 次" in sent[0][0]
@@ -717,9 +717,10 @@ def test_visit_end_uses_named_regular(app_module, monkeypatch):
     hub._presence = {}
     hub.visitors.visits, hub.visitors.named = [], [{"id": "n1", "name": "清潔阿姨", "emb": [1.0] * 768, "n": 3}]
     e = np.ones(768, np.float32)
-    hub._visit_end("g", {"start": 1795488000.0, "known": set(), "maybe": set(), "app": [e, e]}, 1795488030.0)
+    t0 = float(int(__import__("time").time()) // 86400 * 86400)  # 今天（紀錄只留最近幾天，不能寫死日期）
+    hub._visit_end("g", {"start": t0, "known": set(), "maybe": set(), "app": [e, e]}, t0 + 30)
     g = [x for x in hub.face_log.items if x["kind"] == "guest" and x.get("name") == "清潔阿姨"]
-    assert g and g[-1]["t"] == 1795488000 and not hub.visitors.visits
+    assert g and g[-1]["t"] == t0 and not hub.visitors.visits
     hub.visitors.named = []
     hub._visit_end("g", {"start": 1795488100.0, "known": set(), "maybe": set(), "app": [e, e]}, 1795488130.0)
     assert len(hub.visitors.visits) == 1  # 沒取名字：記下來等分群
@@ -780,7 +781,7 @@ def test_home_door_visit_counts_as_family(app_module, monkeypatch):
     def visit(start, path):
         return {"start": start, "known": set(), "maybe": set(), "app": [e, e], "feet": [(start + i * 0.2, p) for i, p in enumerate(path)]}
 
-    now = 1795488000.0
+    now = float(int(__import__("time").time()) // 86400 * 86400)  # 今天（紀錄只留最近幾天，不能寫死日期）
     hub.repeats = __import__("sys").modules["plughub.reid"].Repeats()
     for i in range(3):  # 從樓梯上來、走進家門：家人
         hub._visit_end("g", visit(now + i * 600, [stairs] * 10 + [at_door] * 10), now + i * 600 + 30)
