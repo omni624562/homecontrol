@@ -25,4 +25,4 @@ cd app
 | [`app/tests/`](app/tests/) | 測試（`cd app && python -m pytest`），GitHub Actions 每次 push 都會跑 |
 | [`home-assistant/`](home-assistant/) | 原本的 Home Assistant 整合，**已封存**，不再維護 |
 
-版本號用 git tag（`v1.0.0`…），設定頁「安全與備份」和 `/api/health` 會顯示目前執行的版本。
+版本號用 git tag（`v1.0.0`…），設定頁「系統與備份」和 `/api/health` 會顯示目前執行的版本。

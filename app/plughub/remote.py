@@ -151,7 +151,7 @@ class Remote:
             return
         self._blocked[device["id"]] = now
         why = "「在外面用」關著" if not self.cfg["on"] else "這台還沒打開「在外面也能用」"
-        self.hub.notifier.send("有裝置想從外面連", f"「{device['name']}」從外面連進來，被擋下了（{why}）。是你的話到設定打開（總開關在「連接與遠端 → 在外面用」，個別裝置在「裝置與權限」）")
+        self.hub.notifier.send("有裝置想從外面連", f"「{device['name']}」從外面連進來，被擋下了（{why}）。是你的話到「設定 → 裝置與權限」打開（總開關和每台裝置都在那一頁）")
 
     def _seen(self, device: dict[str, Any], host: str) -> None:
         now = self.clock()

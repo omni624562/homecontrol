@@ -100,7 +100,7 @@ export function AlertsCard({ A }: { A: Alerts | undefined }) {
       {Object.keys(A.errors).length > 0 && <p className="mt-3 text-xs text-orange-600">有些資料暫時讀不到，稍後會自動再試</p>}
       <p className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
         <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
-        有事會用 LINE 通知（可以在「設定 → 提醒與通知」關掉）。資料來源：人事行政總處、中央氣象署、台電、環境部；整份下載到樹莓派上比對，不會送出家裡的位置。
+        有事會用 LINE 通知（可以在「設定 → 通知」關掉）。資料來源：人事行政總處、中央氣象署、台電、環境部；整份下載到樹莓派上比對，不會送出家裡的位置。
       </p>
     </Sheet>
   );

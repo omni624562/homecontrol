@@ -1,7 +1,7 @@
 """通知：用 LINE 官方的 Messaging API 推播到手機（不用另外裝 App）。
 
 在 LINE Developers 建一個自己的機器人（Messaging API channel），把 Channel access token
-貼到儀表板的「設定 → 提醒與通知」，再用 LINE 加這個機器人好友。加了好友的人都會收到。
+貼到儀表板的「設定 → 通知」，再用 LINE 加這個機器人好友。加了好友的人都會收到。
 權杖只存在樹莓派（data/secrets.json），不會回傳給瀏覽器。
 """
 
