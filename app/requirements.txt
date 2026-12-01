@@ -13,3 +13,5 @@ opencv-python-headless==5.1.0.95
 cryptography>=42
 # Chromecast（電視、Nest Hub）在播什麼：只讀
 pychromecast==14.1.1
+# 通行金鑰（FIDO2 / WebAuthn）：從外面連要按指紋
+webauthn==2.7.0

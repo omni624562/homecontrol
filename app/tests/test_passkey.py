@@ -1,0 +1,261 @@
+"""通行金鑰：從外面連要按指紋。用一把軟體做的假金鑰（P-256）跑完整的登記、驗證。"""
+
+import base64
+import hashlib
+import json
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+cbor2 = pytest.importorskip("cbor2")
+pytest.importorskip("webauthn")
+
+from cryptography.hazmat.primitives import hashes  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+
+from plughub.passkey import PasskeyError, Passkeys  # noqa: E402
+
+RP = "home.example.org"
+ORIGIN = f"https://{RP}:9443"
+OUT = ("203.0.113.9", 5555)
+HOME = ("10.0.2.50", 5555)
+
+
+def b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+class SoftKey:
+    """假的手機：私鑰在這裡，按指紋 = uv=True。"""
+
+    def __init__(self) -> None:
+        self.priv = ec.generate_private_key(ec.SECP256R1())
+        self.id = os.urandom(32)
+        self.count = 0
+
+    def _auth_data(self, rp: str, attested: bool, uv: bool) -> bytes:
+        self.count += 1
+        flags = 0x01 | (0x04 if uv else 0) | (0x40 if attested else 0)
+        out = hashlib.sha256(rp.encode()).digest() + bytes([flags]) + self.count.to_bytes(4, "big")
+        if attested:
+            n = self.priv.public_key().public_numbers()
+            cose = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: n.x.to_bytes(32, "big"), -3: n.y.to_bytes(32, "big")})
+            out += bytes(16) + len(self.id).to_bytes(2, "big") + self.id + cose
+        return out
+
+    def _client(self, kind: str, options: dict, origin: str) -> bytes:
+        return json.dumps({"type": kind, "challenge": options["challenge"], "origin": origin, "crossOrigin": False}).encode()
+
+    def create(self, options: dict, origin: str = ORIGIN, rp: str = RP) -> dict:
+        cd = self._client("webauthn.create", options, origin)
+        att = cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": self._auth_data(rp, True, True)})
+        return {"id": b64(self.id), "rawId": b64(self.id), "type": "public-key",
+                "response": {"clientDataJSON": b64(cd), "attestationObject": b64(att)}}
+
+    def get(self, options: dict, origin: str = ORIGIN, rp: str = RP, uv: bool = True) -> dict:
+        cd = self._client("webauthn.get", options, origin)
+        ad = self._auth_data(rp, False, uv)
+        sig = self.priv.sign(ad + hashlib.sha256(cd).digest(), ec.ECDSA(hashes.SHA256()))
+        return {"id": b64(self.id), "rawId": b64(self.id), "type": "public-key",
+                "response": {"clientDataJSON": b64(cd), "authenticatorData": b64(ad), "signature": b64(sig)}}
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1_000_000.0
+
+    def __call__(self):
+        return self.t
+
+
+def enrolled(data_dir, clock=None):
+    p = Passkeys(data_dir, clock=clock or Clock())
+    k = SoftKey()
+    p.register("d1", RP, ORIGIN, k.create(p.register_options("d1", RP)), "Pixel 手機")
+    return p, k
+
+
+def test_register_and_verify(data_dir):
+    p, k = enrolled(data_dir)
+    assert [x["name"] for x in p.public()["keys"]] == ["Pixel 手機"]
+    text = (data_dir / "passkeys.json").read_text("utf-8")
+    assert "pub" in text  # 只有公鑰
+    got = p.verify("d1", RP, ORIGIN, k.get(p.auth_options("d1", RP)))
+    assert got["name"] == "Pixel 手機" and got["last_used"]
+    assert Passkeys(data_dir).keys[0]["id"] == b64(k.id)  # 重開還在
+    # 同一把不能登記兩次（瀏覽器會先擋，伺服器也擋）
+    with pytest.raises(PasskeyError):
+        p.register("d1", RP, ORIGIN, k.create(p.register_options("d1", RP)))
+
+
+def test_verify_rejects_bad_things(data_dir):
+    p, k = enrolled(data_dir)
+    opts = p.auth_options("d1", RP)
+    with pytest.raises(PasskeyError):  # 別的網站騙來的簽名
+        p.verify("d1", RP, ORIGIN, k.get(opts, origin="https://evil.example"))
+    with pytest.raises(PasskeyError):  # 挑戰用過就沒了（上面那次已經用掉）
+        p.verify("d1", RP, ORIGIN, k.get(opts))
+    with pytest.raises(PasskeyError):  # 沒按指紋
+        p.verify("d1", RP, ORIGIN, k.get(p.auth_options("d1", RP), uv=False))
+    with pytest.raises(PasskeyError):  # 沒登記過的金鑰
+        p.verify("d1", RP, ORIGIN, SoftKey().get(p.auth_options("d1", RP)))
+    with pytest.raises(PasskeyError):  # 別台裝置要的挑戰不能拿來用
+        opts = p.auth_options("d2", RP)
+        p.verify("d1", RP, ORIGIN, k.get(opts))
+    other = SoftKey()  # 簽名的私鑰不對
+    other.id = k.id
+    with pytest.raises(PasskeyError):
+        p.verify("d1", RP, ORIGIN, other.get(p.auth_options("d1", RP)))
+    assert p.verify("d1", RP, ORIGIN, k.get(p.auth_options("d1", RP)))
+
+
+def test_challenge_expires(data_dir):
+    clock = Clock()
+    p, k = enrolled(data_dir, clock)
+    opts = p.auth_options("d1", RP)
+    clock.t += 301
+    with pytest.raises(PasskeyError):
+        p.verify("d1", RP, ORIGIN, k.get(opts))
+
+
+def test_switch_needs_a_key_and_last_key_turns_it_off(data_dir):
+    p = Passkeys(data_dir)
+    with pytest.raises(PasskeyError):
+        p.set(on=True)
+    with pytest.raises(PasskeyError):
+        p.set(hours=5)
+    p, k = enrolled(data_dir)
+    p.set(on=True, hours=24)
+    assert p.required() and Passkeys(data_dir).on
+    assert p.remove(b64(k.id)) and not p.on and not p.required()
+    assert not p.remove("nope")
+
+
+def test_fresh_window(data_dir):
+    clock = Clock()
+    p, _k = enrolled(data_dir, clock)
+    dev = {"id": "d1"}
+    assert p.fresh(dev)  # 還沒打開：不用驗
+    p.set(on=True, hours=1)
+    assert not p.fresh(dev) and p.left(dev) == 0
+    dev["pk_at"] = clock.t
+    assert p.fresh(dev) and p.left(dev) == 3600
+    clock.t += 3601
+    assert not p.fresh(dev)
+
+
+# ---- API ----
+
+
+@pytest.fixture
+def mod(app_module, monkeypatch):
+    real = app_module.remotemod.is_outside
+    monkeypatch.setattr(app_module.remotemod, "is_outside", lambda h, *a: h == OUT[0] or real(h, lambda: set()))
+    monkeypatch.setattr(app_module.remote, "sync_host", lambda: RP)
+    sent = []
+    monkeypatch.setattr(app_module.hub.notifier, "send", lambda title, text, *a, **k: sent.append(title))
+    app_module.sent = sent
+    return app_module
+
+
+def mk(mod, addr, base=ORIGIN):
+    async def app(scope, receive, send):
+        await mod.app({**scope, "client": addr}, receive, send)
+    return TestClient(app, base_url=base)
+
+
+def paired(mod, addr, base=ORIGIN):
+    token, dev = mod.auth.pair(mod.auth.new_code(), "Pixel 手機")
+    mod.auth.set_remote(dev["id"], True)
+    c = mk(mod, addr, base)
+    c.cookies.set("plughub_token", token)
+    return c, token, dev
+
+
+def enroll(c) -> SoftKey:
+    k = SoftKey()
+    opts = c.post("/api/passkeys/register/options").json()
+    assert opts["rp"]["id"] == RP and opts["authenticatorSelection"]["userVerification"] == "required"
+    r = c.post("/api/passkeys/register", json={"credential": k.create(opts)})
+    assert r.status_code == 200, r.text
+    return k
+
+
+def test_api_needs_the_domain(mod):
+    c, _t, _d = paired(mod, HOME, "https://10.0.2.5:8443")
+    r = c.get("/api/passkeys").json()
+    assert r["here"] is False and r["host"] == RP and r["on"] is False and r["supported"]
+    r = c.post("/api/passkeys/register/options")
+    assert r.status_code == 409 and RP in r.json()["detail"]
+    assert c.put("/api/passkeys", json={"on": True}).status_code == 400  # 還沒有金鑰
+
+
+def test_api_outside_flow(mod):
+    home, token, dev = paired(mod, HOME)
+    k = enroll(home)
+    assert "登記了新的通行金鑰" in mod.sent
+    r = home.get("/api/passkeys").json()
+    assert r["here"] and [x["name"] for x in r["keys"]] == ["Pixel 手機"]
+    assert "pub" not in json.dumps(r)
+
+    out = mk(mod, OUT)
+    out.cookies.set("plughub_token", token)
+    assert out.get("/api/auth/devices").status_code == 200  # 還沒打開：外面照舊
+    assert home.put("/api/passkeys", json={"on": True, "hours": 24}).json()["on"] is True
+
+    # 打開之後：外面有通行證也不夠，要按指紋
+    r = out.get("/api/auth/devices")
+    assert r.status_code == 401 and r.json()["passkey"] is True
+    assert out.get("/api/auth").json()["passkey"] is True and out.get("/api/auth").json()["paired"] is False
+    assert home.get("/api/auth/devices").status_code == 200  # 在家不受影響
+    assert out.put("/api/passkeys", json={"on": False}).status_code == 401  # 沒驗過不能關掉它
+    assert out.post("/api/passkeys/register/options").status_code == 401  # 也不能自己登記一把
+
+    # 按錯（別的金鑰）不行
+    opts = out.post("/api/passkeys/auth/options").json()
+    assert out.post("/api/passkeys/auth", json={"credential": SoftKey().get(opts)}).status_code == 403
+    assert out.get("/api/auth/devices").status_code == 401
+
+    opts = out.post("/api/passkeys/auth/options").json()
+    assert [c["id"] for c in opts["allowCredentials"]] == [b64(k.id)]
+    r = out.post("/api/passkeys/auth", json={"credential": k.get(opts)})
+    assert r.status_code == 200 and r.json()["left"] == 86400
+    new = r.cookies.get("plughub_token")
+    assert new and new != token and "secure" in r.headers["set-cookie"].lower()
+    assert "在外面用通行金鑰登入" in mod.sent
+
+    # 之後這台在外面能用；被偷的舊通行證當場失效
+    devices = out.get("/api/auth/devices").json()
+    assert devices["passkey"] is True and 86000 < devices["devices"][0]["pk_left"] <= 86400
+    assert out.get("/api/auth").json()["paired"] is True
+    thief = mk(mod, OUT)
+    thief.cookies.set("plughub_token", token)
+    assert thief.get("/api/auth/devices").status_code == 401
+
+    # 讓所有裝置重新驗證
+    assert out.post("/api/passkeys/reverify").json()["ok"]
+    assert out.get("/api/auth/devices").status_code == 401
+
+    # 最後一把移除：自動關掉，不會鎖在外面
+    assert home.cookies.set("plughub_token", new) is None
+    assert home.delete(f"/api/passkeys/{b64(k.id)}").json()["on"] is False
+    assert out.get("/api/auth/devices").status_code == 200
+
+
+def test_api_outside_without_cookie_gets_nothing(mod):
+    home, _t, _d = paired(mod, HOME)
+    enroll(home)
+    home.put("/api/passkeys", json={"on": True})
+    stranger = mk(mod, OUT)
+    assert stranger.post("/api/passkeys/auth/options").status_code == 401
+    assert stranger.get("/api/passkeys").status_code == 401
+
+
+def test_api_try_at_home_does_not_change_cookie(mod):
+    home, token, dev = paired(mod, HOME)
+    k = enroll(home)
+    opts = home.post("/api/passkeys/auth/options").json()
+    r = home.post("/api/passkeys/auth", json={"credential": k.get(opts)})
+    assert r.status_code == 200 and dev.get("pk_at")
+    assert "在外面用通行金鑰登入" not in mod.sent

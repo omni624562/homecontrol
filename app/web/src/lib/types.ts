@@ -345,6 +345,7 @@ export interface PairedDevice {
   current: boolean;
   remote?: boolean;
   last_remote?: { t: number; ip: string } | null;
+  pk_left?: number; // 通行金鑰的驗證還剩幾秒（0 = 下次在外面要按指紋）
 }
 
 // Chromecast（含內建 Chromecast 的電視、Nest Hub）：只讀的狀態

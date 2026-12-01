@@ -138,18 +138,26 @@ class Auth:
                 return d
         return None
 
+    def is_current(self, device: dict[str, Any], token: str) -> bool:
+        """是這台裝置目前這張通行證（不是寬限期內的舊的）。"""
+        return "hash" in device and hmac.compare_digest(device["hash"], _hash(token))
+
     def rotate_due(self, device: dict[str, Any], token: str) -> bool:
         """這張通行證該換新了嗎（只換目前這張；寬限期內的舊通行證不再換）。"""
-        if "hash" not in device or not hmac.compare_digest(device["hash"], _hash(token)):
+        if not self.is_current(device, token):
             return False
         return self.clock() - device.get("issued", device.get("created", 0)) >= ROTATE_AFTER
 
-    def rotate(self, device: dict[str, Any]) -> str:
-        """發一張新的通行證；舊的再認 ROTATE_GRACE 秒。"""
+    def rotate(self, device: dict[str, Any], grace: float = ROTATE_GRACE) -> str:
+        """發一張新的通行證；舊的再認 grace 秒（0 = 舊的馬上失效）。"""
         now = self.clock()
         token = secrets.token_urlsafe(32)
-        device["prev_hash"] = device["hash"]
-        device["prev_until"] = round(now + ROTATE_GRACE)
+        if grace > 0:
+            device["prev_hash"] = device["hash"]
+            device["prev_until"] = round(now + grace)
+        else:
+            device.pop("prev_hash", None)
+            device.pop("prev_until", None)
         device["hash"] = _hash(token)
         device["issued"] = round(now)
         self.save()

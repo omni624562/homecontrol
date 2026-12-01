@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { KeyRound, Loader2, Lock, Send } from "lucide-react";
+import { Fingerprint, KeyRound, Loader2, Lock, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { passkeySupported, verifyPasskey } from "@/lib/passkey";
 
 // 配對：區網裡的裝置要先輸入一次 6 位數配對碼，才能控制插座。
 // 配對碼從已經配對的裝置（設定 → 已配對的裝置）或手機通知拿。
@@ -11,6 +12,7 @@ import { api } from "@/lib/api";
 interface AuthStatus {
   paired: boolean;
   outside?: boolean;
+  passkey?: boolean; // 在外面：通行證對了，但還要按指紋
   can_send: boolean;
   locked_for: number;
 }
@@ -28,7 +30,10 @@ export function PairGate({ children }: { children: ReactNode }) {
       .catch(() => setError(true));
   useEffect(() => {
     load();
-    const on = () => setStatus((s) => (s ? { ...s, paired: false } : s));
+    const on = () => {
+      setStatus((s) => (s ? { ...s, paired: false } : s));
+      load(); // 重新問一次：是沒配對，還是在外面要按指紋
+    };
     addEventListener("plughub:unpaired", on);
     return () => removeEventListener("plughub:unpaired", on);
   }, []);
@@ -41,6 +46,7 @@ export function PairGate({ children }: { children: ReactNode }) {
     );
   if (!status) return null;
   if (status.paired) return <>{children}</>;
+  if (status.outside && status.passkey) return <PasskeyScreen onDone={() => location.reload()} />;
   if (status.outside) return <OutsideScreen />;
   return <PairScreen canSend={status.can_send} onDone={() => location.reload()} />;
 }
@@ -55,6 +61,39 @@ function OutsideScreen() {
         <p className="leading-relaxed text-muted-foreground">回到家連上家裡的 Wi-Fi 配對一次，再請家人在「設定 → 在外面用」打開這台。</p>
       </Card>
       <p className="text-center text-sm text-muted-foreground">從外面看不到家裡的資料，也不能輸入配對碼。</p>
+    </Center>
+  );
+}
+
+// 從外面連進來：通行證對了，還要按一次指紋（通行金鑰）確認是本人
+function PasskeyScreen({ onDone }: { onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const can = passkeySupported();
+  const go = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      await verifyPasskey();
+      onDone();
+    } catch (e) {
+      setMsg((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Center>
+      <Card className="w-full max-w-sm items-center gap-3 px-6 py-7 text-center">
+        <div className="flex size-14 items-center justify-center rounded-2xl bg-primary/10"><Fingerprint className="size-7 text-primary" /></div>
+        <h1 className="text-xl font-bold">在外面連線，要先確認是你</h1>
+        <p className="leading-relaxed text-muted-foreground">用這支手機的指紋、臉或螢幕鎖確認一次，之後一段時間內不用再按。</p>
+        {msg && <p role="alert" className="text-sm text-destructive">{msg}</p>}
+        <Button className="h-11 w-full" disabled={busy || !can} onClick={go}>
+          {busy ? <Loader2 className="animate-spin" /> : <Fingerprint />}用通行金鑰解鎖
+        </Button>
+        {!can && <p className="text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>}
+      </Card>
+      <p className="max-w-sm text-center text-sm text-muted-foreground">手機不在身上？回家連上家裡的 Wi-Fi 就能照常用。確認之前看不到家裡的任何資料。</p>
     </Center>
   );
 }
