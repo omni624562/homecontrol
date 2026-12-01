@@ -107,7 +107,7 @@ function PasskeyScreen({ onDone }: { onDone: () => void }) {
         </Button>
         {!can && <p className="text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>}
       </Card>
-      <p className="max-w-sm text-center text-sm text-muted-foreground">手機不在身上？回家連上家裡的 Wi-Fi 就能照常用。確認之前看不到家裡的任何資料。</p>
+      <p className="max-w-sm text-center text-sm text-muted-foreground">這支手機還沒有通行金鑰？回家連上家裡的 Wi-Fi，到「設定 → 連接與遠端 → 通行金鑰」新增一把。確認之前看不到家裡的任何資料。</p>
     </Center>
   );
 }
