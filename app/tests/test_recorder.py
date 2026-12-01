@@ -619,13 +619,45 @@ def test_sound_events_hub(app_module, monkeypatch):
     hub = app_module.hub
     sent = []
     monkeypatch.setattr(hub.notifier, "send", lambda *a, **k: sent.append(a))
+    import time
+
     hub._sound_seen = {}
+    t0 = round(time.time() - 60, 1) + 0.3  # 一分鐘前（帶小數：Jetson 給的時間到 0.1 秒）
     cam = {"id": "r", "name": "IN_HOUSE", "sound": {"on": True, "alarm": "urgent", "glass": "urgent", "scream": "urgent", "dog": "off"}}
-    hub.cameras.state["r"] = {"sounds": [[1000.0, "alarm", 0.8], [1001.0, "dog", 0.5]]}
+    hub.cameras.state["r"] = {"sounds": [[t0, "alarm", 0.8], [t0 + 1, "dog", 0.5]]}
     hub._sound_events(cam)
     assert len(sent) == 1 and "煙霧" in sent[0][0] and sent[0][2] == "urgent"
-    assert [x["kind"] for x in hub.face_log.items[-2:]] == ["sound", "sound"] and hub.face_log.items[-2]["sound_t"] == 1000
-    hub.cameras.state["r"]["sounds"] = [[1000.0, "alarm", 0.8]]  # 同一個事件再來一次：不重複
+    assert [x["kind"] for x in hub.face_log.items[-2:]] == ["sound", "sound"] and hub.face_log.items[-2]["sound_t"] == int(t0)
+    hub.cameras.state["r"]["sounds"] = [[t0, "alarm", 0.8]]  # 同一個事件再來一次：不重複
+    hub._sound_events(cam)
+    assert len(sent) == 1
+
+    # 重新啟動（忘了處理到哪）：Jetson 還留著那一筆，不能再通知一次、也不能再記一筆
+    n = len(hub.face_log.items)
+    hub._sound_seen = {}
+    hub.cameras.state["r"]["sounds"] = [[t0, "alarm", 0.8], [t0 + 1, "dog", 0.5]]
+    hub._sound_events(cam)
+    assert len(sent) == 1 and len(hub.face_log.items) == n
+    # 重新啟動後真的有新的：照常通知
+    hub._sound_seen = {}
+    hub.cameras.state["r"]["sounds"] = [[t0, "alarm", 0.8], [t0 + 30, "glass", 0.9]]
+    hub._sound_events(cam)
+    assert len(sent) == 2 and "玻璃" in sent[1][0]
+
+
+def test_sound_events_ignore_stale_after_restart(app_module, monkeypatch):
+    """紀錄裡沒有、但已經是很久以前的事件（例如紀錄被清掉了）：剛啟動時不通知。"""
+    import time
+
+    hub = app_module.hub
+    sent = []
+    monkeypatch.setattr(hub.notifier, "send", lambda *a, **k: sent.append(a))
+    hub._sound_seen = {}
+    cam = {"id": "g", "name": "大門口", "sound": {"on": True, "alarm": "normal"}}
+    hub.cameras.state["g"] = {"sounds": [[time.time() - 8 * 3600, "alarm", 0.41]]}  # 八小時前
+    hub._sound_events(cam)
+    assert sent == [] and not [x for x in hub.face_log.items if x.get("kind") == "sound"]
+    hub.cameras.state["g"]["sounds"] = [[time.time() - 5, "alarm", 0.9]]  # 剛剛的：照常
     hub._sound_events(cam)
     assert len(sent) == 1
 
