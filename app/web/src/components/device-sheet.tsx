@@ -452,7 +452,7 @@ function DeviceBody({ p }: { p: Plug }) {
               </Row>
             )}
             {!!n?.kasa?.length && (
-              <Row label="Kasa App 設的排程" hint="插座自己會執行；在「排程」頁可以修改">
+              <Row label="Kasa App 設的排程" hint="插座自己會執行；在「自動化 → 排程」可以修改">
                 <span className="text-right text-sm leading-relaxed">{n.kasa.map((r, i) => <span key={i} className="block">{ruleText(r)}</span>)}</span>
               </Row>
             )}

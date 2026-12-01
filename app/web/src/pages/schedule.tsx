@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, CalendarClock, Check, ChevronRight, Clock, Home, Info, Loader2, Moon, Plus, PlugZap, ShieldCheck, SkipForward, History, Sun, Timer, Trash2, Droplets, X } from "lucide-react";
+import { AlertCircle, CalendarClock, Check, ChevronLeft, ChevronRight, Clock, Home, Info, Loader2, Moon, Plus, PlugZap, ShieldCheck, SkipForward, History, Sun, Timer, Trash2, Droplets, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -23,6 +23,22 @@ import { useLook } from "@/lib/look";
 import type { KasaRule, Plug, Schedule } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { IdeasCard, useIdeas } from "@/components/ideas-card";
+import { ArriveRules } from "@/components/arrive-rules";
+import { GoodnightCard } from "@/components/goodnight-card";
+import { SCard } from "@/components/settings-rows";
+import { put } from "@/lib/settings-put";
+
+// #schedule/<哪一塊>：list 排程、arrive 回家自動開、away 離家模式、night 晚安檢查；沒有＝總表
+function useAutoPart(): string {
+  const read = () => { const p = location.hash.slice(1).split("/"); return p[0] === "schedule" ? p[1] || "" : ""; };
+  const [part, setPart] = useState(read);
+  useEffect(() => {
+    const on = () => setPart(read());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  return part;
+}
 
 const clockSec = (epoch: number) => {
   const d = new Date(epoch * 1000);
@@ -122,7 +138,20 @@ export function SchedulePage() {
   const fun = useFun();
   const [ideas, setIdeas] = useIdeas(); // Claude 從習慣建議的自動化
   const ruleMin = useRuleMin();
-  const narrow = !useMedia("(min-width: 1024px)");
+  const phone = !useMedia("(min-width: 1024px)");
+  const wide = useMedia("(min-width: 1536px)");
+  const part = useAutoPart();
+  // 總表要的現況：回家規則、攝影機、動靜、巡家（讀不到就顯示去哪裡設）
+  const [arrive, setArrive] = useState<{ enabled: boolean }[] | null>(null);
+  const [cams, setCams] = useState<{ name: string; zones?: unknown[]; sound?: { on?: boolean } | null; empty_off?: { on?: boolean } | null; still?: { on?: boolean } | null; fall?: boolean }[] | null>(null);
+  const [motion, setMotion] = useState<number | null>(null);
+  const [patrol, setPatrol] = useState<{ on: boolean; time: string; configured: boolean } | null>(null);
+  useEffect(() => {
+    api<{ rules: { enabled: boolean }[] }>("GET", "/api/arrive-rules").then((x) => setArrive(x.rules)).catch(() => setArrive([]));
+    api<{ cameras: NonNullable<typeof cams> }>("GET", "/api/cameras").then((x) => setCams(x.cameras)).catch(() => {});
+    api<{ rules: unknown[] }>("GET", "/api/motion-rules").then((x) => setMotion(x.rules.length)).catch(() => {});
+    api<NonNullable<typeof patrol>>("GET", "/api/patrol").then(setPatrol).catch(() => {});
+  }, [part]);
   const [sched, setSched] = useState<SchedOpen>(null);
   const [kasa, setKasa] = useState<KasaOpen>(null);
   const [away, setAway] = useState(false);
@@ -143,7 +172,7 @@ export function SchedulePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
-  if (!state) return (<><PageHeader title="排程" sub="在固定的時間自動開關插座" /><SchedSkeleton /></>);
+  if (!state) return (<><PageHeader title="自動化" sub="家裡會自動做的事" /><SchedSkeleton /></>);
 
   const c = state.calendar;
   const today = (new Date().getDay() + 6) % 7;
@@ -253,18 +282,65 @@ export function SchedulePage() {
     </Card>
   ));
 
-  return (
-    <>
-      <PageHeader
-        title="排程"
-        sub="在固定的時間自動開關插座"
-        chips={chips.length ? chips : undefined}
-        chipsClassName="xl:justify-start xl:[&>:first-child]:ml-auto"
-        actions={<Button className="h-10 transition-all active:scale-95" onClick={() => setSched({})}><Plus />新增</Button>}
-      />
-      <div className="mx-auto grid max-w-[112rem] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:px-8">
+  const awayCard = (
+          <Card className="gap-0 overflow-hidden py-0">
+            <CardHead icon={Home} title="離家模式" end={a?.enabled && <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">啟用中</Badge>} />
+            <button
+              onClick={() => setAway(true)}
+              className="mx-2 mb-2 flex items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-muted"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="font-medium leading-relaxed">{a?.enabled ? `每天 ${a.start}–${a.end}，${awayN} 個插座隨機開關` : a?.auto_on ? `大家出門 ${a.auto_h || 4} 小時後自動打開` : "不在家時讓燈隨機開關"}</div>
+                <div className="text-sm leading-relaxed text-muted-foreground">看起來像有人在家；由插座自己執行，樹莓派離線也照跑{a?.auto_off !== false && (a?.enabled || a?.auto_on) ? "・有人回家就自動關閉" : ""}</div>
+              </div>
+              <ChevronRight className="size-5 text-muted-foreground" />
+            </button>
+            {kasaAway.length > 0 && (
+              <div className="divide-y border-t px-4 sm:px-5">
+                {kasaAway.map(({ p, r }) => {
+                  const k = `a${p.id}|${r.smin}|${r.emin}|${r.wday.join("")}`;
+                  const req = { plug: p.id, match: { smin: r.smin, emin: r.emin, wday: r.wday } };
+                  const en = flip[k] ?? !!r.enable;
+                  return (
+                    <div key={k} className="flex items-center gap-3 py-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium">{p.name}・{minText(r.smin)}–{minText(r.emin)}</div>
+                        <div className="text-sm text-muted-foreground">{daysText(kasaDays(r.wday))}・插座內建・Kasa App 設的{en ? "" : "・已停用"}</div>
+                      </div>
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" aria-label="刪除這條離家模式"><Trash2 /></Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>刪除這條離家模式？</AlertDialogTitle>
+                            <AlertDialogDescription>插座裡這條 Kasa App 設的離家模式會被刪掉，不能復原。</AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>取消</AlertDialogCancel>
+                            <AlertDialogAction variant="destructive" onClick={() => call(() => api("DELETE", "/api/kasa-away", req), "已刪除")}>刪除</AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                      <Switch
+                        checked={en}
+                        aria-label={`啟用 ${p.name} 的離家模式`}
+                        onCheckedChange={(v) => {
+                          setFlip((f) => ({ ...f, [k]: v }));
+                          call(() => api("PUT", "/api/kasa-away", { ...req, enable: v })).then((ok) => !ok && setFlip((f) => ({ ...f, [k]: !v })));
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+  );
+  const listView = (
+      <div className="grid items-start gap-4 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0 space-y-4">
-          {narrow && habitCard}
+          {!wide && habitCard}
           <Card className="gap-0 overflow-hidden py-0">
             <CardHead
               icon={CalendarClock}
@@ -389,7 +465,7 @@ export function SchedulePage() {
         </div>
 
         <div className="min-w-0 space-y-4">
-          {!narrow && habitCard}
+          {wide && habitCard}
           {timers.length > 0 && (
             <Card className="gap-0 overflow-hidden py-0">
               <CardHead icon={Timer} title="定時關閉中" tone="timer" />
@@ -417,61 +493,88 @@ export function SchedulePage() {
               </div>
             </Card>
           )}
-          <Card className="gap-0 overflow-hidden py-0">
-            <CardHead icon={Home} title="離家模式" end={a?.enabled && <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">啟用中</Badge>} />
-            <button
-              onClick={() => setAway(true)}
-              className="mx-2 mb-2 flex items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-muted"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="font-medium leading-relaxed">{a?.enabled ? `每天 ${a.start}–${a.end}，${awayN} 個插座隨機開關` : a?.auto_on ? `大家出門 ${a.auto_h || 4} 小時後自動打開` : "不在家時讓燈隨機開關"}</div>
-                <div className="text-sm leading-relaxed text-muted-foreground">看起來像有人在家；由插座自己執行，樹莓派離線也照跑{a?.auto_off !== false && (a?.enabled || a?.auto_on) ? "・有人回家就自動關閉" : ""}</div>
-              </div>
-              <ChevronRight className="size-5 text-muted-foreground" />
-            </button>
-            {kasaAway.length > 0 && (
-              <div className="divide-y border-t px-4 sm:px-5">
-                {kasaAway.map(({ p, r }) => {
-                  const k = `a${p.id}|${r.smin}|${r.emin}|${r.wday.join("")}`;
-                  const req = { plug: p.id, match: { smin: r.smin, emin: r.emin, wday: r.wday } };
-                  const en = flip[k] ?? !!r.enable;
-                  return (
-                    <div key={k} className="flex items-center gap-3 py-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-medium">{p.name}・{minText(r.smin)}–{minText(r.emin)}</div>
-                        <div className="text-sm text-muted-foreground">{daysText(kasaDays(r.wday))}・插座內建・Kasa App 設的{en ? "" : "・已停用"}</div>
-                      </div>
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                          <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" aria-label="刪除這條離家模式"><Trash2 /></Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>刪除這條離家模式？</AlertDialogTitle>
-                            <AlertDialogDescription>插座裡這條 Kasa App 設的離家模式會被刪掉，不能復原。</AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>取消</AlertDialogCancel>
-                            <AlertDialogAction variant="destructive" onClick={() => call(() => api("DELETE", "/api/kasa-away", req), "已刪除")}>刪除</AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
-                      <Switch
-                        checked={en}
-                        aria-label={`啟用 ${p.name} 的離家模式`}
-                        onCheckedChange={(v) => {
-                          setFlip((f) => ({ ...f, [k]: v }));
-                          call(() => api("PUT", "/api/kasa-away", { ...req, enable: v })).then((ok) => !ok && setFlip((f) => ({ ...f, [k]: !v })));
-                        }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Card>
         </div>
       </div>
+  );
+
+  // ---- 總表：家裡會自動做的事，照「什麼時候觸發」分區 ----
+  const view = phone ? part : part || "list"; // 電腦：左邊總表、右邊內容（預設排程）；手機：先看總表，點了再進去
+  const go = (to: string) => { location.hash = to ? `schedule/${to}` : "schedule"; window.scrollTo({ top: 0 }); };
+  const gn = (state.settings.goodnight || {}) as { at?: string; mode?: string };
+  const schedOn = state.schedules.filter((x) => x.enabled).length;
+  const kasaN = rows.filter((x) => x.r).length;
+  const arrOn = arrive?.filter((r) => r.enabled).length ?? 0;
+  const camLines = (cams || []).map((cam) => {
+    const bits = [cam.zones?.length ? `${cam.zones.length} 個偵測` : "", cam.sound?.on ? "聽聲音" : "", cam.empty_off?.on ? "沒人自動關燈" : "", cam.still?.on ? "很久沒動提醒" : "", cam.fall ? "跌倒" : ""].filter(Boolean);
+    return bits.length ? `${cam.name}：${bits.join("、")}` : "";
+  }).filter(Boolean);
+  const Sec = ({ children }: { children: ReactNode }) => <h2 className="px-1 pt-1 text-xs font-semibold tracking-wide text-muted-foreground">{children}</h2>;
+  const Item = ({ to, href, title, sub, end }: { to?: string; href?: string; title: string; sub: ReactNode; end?: ReactNode }) => {
+    const cls = cn("flex w-full items-center gap-3 px-4 py-3 text-left transition-colors", (to !== undefined || href) && "hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none", to !== undefined && view === to && "bg-primary/5");
+    const inner = (
+      <>
+        <span className="min-w-0 flex-1"><span className="block font-medium leading-snug">{title}</span><span className="block text-sm leading-relaxed text-muted-foreground">{sub}</span></span>
+        {end ?? <ChevronRight className="size-5 shrink-0 text-muted-foreground" />}
+      </>
+    );
+    if (href) return <a href={href} className={cls}>{inner}</a>;
+    if (to !== undefined) return <button type="button" onClick={() => go(to)} aria-current={view === to ? "page" : undefined} className={cls}>{inner}</button>;
+    return <div className={cls}>{inner}</div>;
+  };
+  const overview = (
+    <div className="space-y-2.5">
+      <Sec>時間到</Sec>
+      <Card className="gap-0 divide-y overflow-hidden py-0">
+        <Item to="list" title="排程" sub={state.schedules.length || kasaN
+          ? [schedOn ? `${schedOn} 條在跑` : "", state.schedules.length - schedOn ? `${state.schedules.length - schedOn} 條暫停` : "", kasaN ? `插座內建 ${kasaN} 條` : "", habitCard ? "有新的建議" : ""].filter(Boolean).join("・")
+          : "還沒有排程"} />
+        {patrol?.configured && <Item href="#settings/s-ask" title="Claude 巡家" sub={patrol.on ? `每天 ${patrol.time} 看一次家裡的狀況，有怪的才通知` : "關著"} />}
+      </Card>
+      <Sec>有人回家、出門</Sec>
+      <Card className="gap-0 divide-y overflow-hidden py-0">
+        <Item to="arrive" title="回家自動開" sub={!arrive ? "讀取中…" : arrive.length ? [arrOn ? `${arrOn} 條在跑` : "", arrive.length - arrOn ? `${arrive.length - arrOn} 條暫停` : ""].filter(Boolean).join("・") : "還沒有規則"} />
+        <Item to="away" title="離家模式" sub={a?.enabled ? `啟用中：每天 ${a.start}–${a.end}，${awayN} 個插座隨機開關` : a?.auto_on ? `大家出門 ${a.auto_h || 4} 小時後自動打開` : "關著・出門時讓燈隨機開關，像有人在家"}
+          end={a?.enabled ? <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">啟用中</Badge> : undefined} />
+      </Card>
+      <Sec>睡前</Sec>
+      <Card className="gap-0 divide-y overflow-hidden py-0">
+        <Item to="night" title="晚安檢查" sub={gn.mode === "none" ? "不檢查" : `每天 ${gn.at || "23:30"}，還有電器開著就${gn.mode === "off" ? "自動關掉" : "通知"}`} />
+      </Card>
+      <Sec>看到、偵測到</Sec>
+      <Card className="gap-0 divide-y overflow-hidden py-0">
+        <Item href="#cameras" title="攝影機" sub={cams === null ? "每台攝影機各自設，在「攝影機」頁" : camLines.length ? camLines.join("；") : "還沒有設定要偵測什麼"} />
+        <Item href="#map" title="房間動靜" sub={motion === null ? "有人走動就開、沒動靜就關，在「家中地圖」的動靜" : motion ? `${motion} 條規則，在「家中地圖」的動靜` : "還沒有規則・在「家中地圖」的動靜新增"} />
+      </Card>
+      <Sec>出狀況時</Sec>
+      <Card className="gap-0 divide-y overflow-hidden py-0">
+        <Item title="停電後恢復插座" sub="停電回來，插座開關跟停電前不一樣就改回來（6 小時內）；高風險電器不會自動打開"
+          end={<Switch checked={state.settings.power_restore !== false} aria-label="停電後恢復插座" onCheckedChange={(v) => put({ power_restore: v }, v ? "停電後會恢復插座" : "停電後不自動恢復")} />} />
+      </Card>
+    </div>
+  );
+  const VIEW_TITLE: Record<string, string> = { list: "排程", arrive: "回家自動開", away: "離家模式", night: "晚安檢查" };
+  const content = view === "arrive" ? <SCard id="s-arrive" icon={Home} title="回家自動開"><ArriveRules s={state} /></SCard>
+    : view === "night" ? <GoodnightCard s={state} />
+      : view === "away" ? awayCard
+        : view === "list" ? listView : null;
+
+  return (
+    <>
+      <PageHeader
+        title="自動化"
+        sub="家裡會自動做的事：排程、回家、出門、睡前"
+        chips={chips.length ? chips : undefined}
+        chipsClassName="xl:justify-start xl:[&>:first-child]:ml-auto"
+        actions={<Button className="h-10 transition-all active:scale-95" onClick={() => setSched({})}><Plus />新增排程</Button>}
+      />
+      <div className="mx-auto grid max-w-[112rem] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:px-8">
+        <div className={cn("min-w-0", content && "max-lg:hidden")}>{overview}</div>
+        <div className={cn("min-w-0 space-y-4", !content && "max-lg:hidden")}>
+          {content && <Button variant="ghost" className="-ml-2 h-9 lg:hidden" onClick={() => go("")}><ChevronLeft />自動化・{VIEW_TITLE[view]}</Button>}
+          {content}
+        </div>
+      </div>
+
 
       <ScheduleSheet open={sched} onClose={() => setSched(null)} onOpen={setSched} />
       <KasaSheet open={kasa} onClose={() => setKasa(null)} />

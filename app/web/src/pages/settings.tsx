@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, Archive, MonitorSmartphone, House, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, CalendarClock, MessageSquareText, Mic, Moon, Palette, Search, Wifi, WifiOff } from "lucide-react";
+import { AlertCircle, Archive, MonitorSmartphone, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Search, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -20,7 +20,8 @@ import { SenseSheet } from "@/components/sense-sheet";
 import { WeatherKeys, WeatherSheet } from "@/components/weather-sheet";
 import { LifeSheet } from "@/components/life-sheet";
 import { SettingNumber } from "@/components/settings-bits";
-import { ArriveRules } from "@/components/arrive-rules";
+import { SCard, SRow } from "@/components/settings-rows";
+import { put } from "@/lib/settings-put";
 import { PatrolRows } from "@/components/patrol-rows";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
@@ -34,47 +35,6 @@ import { previewStandby, setStandbyMin, useStandbyMin } from "@/components/stand
 import { Segmented } from "@/components/schedule-bits";
 import type { HubState } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-function SCard({ id, icon: I, title, badge, children }: { id?: string; icon: React.ElementType; title: string; badge?: ReactNode; children: ReactNode }) {
-  return (
-    <Card id={id} className="scroll-mt-28 gap-0 overflow-hidden py-0">
-      <div className="flex items-center gap-3 border-b bg-muted/60 px-4 py-3 sm:px-5 dark:bg-muted/40">
-        <div className="flex size-9 items-center justify-center rounded-lg border bg-background text-foreground/70"><I className="size-5" /></div>
-        <h2 className="flex-1 text-lg font-bold tracking-tight">{title}</h2>
-        {badge}
-      </div>
-      <div className="divide-y">{children}</div>
-    </Card>
-  );
-}
-
-// 整張卡片關著沒在用：收成一列
-function FoldCard({ name, off, children }: { name: string; off: boolean; children: ReactNode }) {
-  const [folded] = useState(off);
-  if (!folded) return <>{children}</>;
-  return (
-    <details className="group">
-      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
-        <span className="flex-1">沒在用的功能：{name}</span>
-      </summary>
-      <div className="mt-2">{children}</div>
-    </details>
-  );
-}
-
-// 一列設定：左邊說明，右邊控制項
-function SRow({ label, hint, children, wrap }: { label: ReactNode; hint?: ReactNode; children?: ReactNode; wrap?: boolean }) {
-  return (
-    <div className={cn("flex items-center gap-3 px-4 py-3.5 sm:px-5", wrap && "flex-wrap")}>
-      <div className={cn("min-w-0 flex-1", wrap && "basis-56")}>
-        <div className="font-medium leading-snug">{label}</div>
-        {hint && <div className="text-sm leading-relaxed text-muted-foreground">{hint}</div>}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 // 點了會打開別的畫面的一列
 function LinkRow({ label, hint, onClick, href }: { label: ReactNode; hint?: ReactNode; onClick?: () => void; href?: string }) {
@@ -90,15 +50,6 @@ function LinkRow({ label, hint, onClick, href }: { label: ReactNode; hint?: Reac
   );
   return href ? <a href={href} className={cls}>{inner}</a> : <button onClick={onClick} className={cls}>{inner}</button>;
 }
-
-const put = async (body: object, ok?: string) => {
-  try {
-    await api("PUT", "/api/settings", body);
-    if (ok) toast.success(ok);
-  } catch (e) {
-    toast.error("沒有成功", { description: (e as Error).message });
-  }
-};
 
 // Wi-Fi 加密方式（插座回報的 key_type）
 const keyName = (k: number) => ["沒有加密", "WEP", "WPA", "WPA2"][k] ?? (k > 3 ? "WPA2 以上" : "—");
@@ -661,26 +612,6 @@ function CameraLinkCard() {
       <NightEnhanceRow />
       <RecordingRows />
     </SCard>
-  );
-}
-
-// 自動化：回家自動開、晚安、停電恢復＋其他頁面的自動化捷徑
-function AutoCards({ s }: { s: HubState }) {
-  return (
-    <>
-      <SCard id="s-arrive" icon={House} title="回家自動開">
-        <ArriveRules s={s} />
-      </SCard>
-      <FoldCard name="晚安檢查" off={(s.settings.goodnight as { mode?: string } | undefined)?.mode === "none"}><GoodnightCard s={s} /></FoldCard>
-      <SCard id="s-auto" icon={CalendarClock} title="其他自動化">
-        <SRow label="停電後恢復插座" hint="停電回來，插座開關跟停電前不一樣就改回來（6 小時內）；高風險電器不會自動打開">
-          <Switch checked={s.settings.power_restore !== false} onCheckedChange={(v) => put({ power_restore: v }, v ? "停電後會恢復插座" : "停電後不自動恢復")} aria-label="停電後恢復插座" />
-        </SRow>
-        <LinkRow label="排程" hint="幾點開、幾點關，在「排程」頁" href="#schedule" />
-        <LinkRow label="動靜自動化" hint="房間有人就開、沒人就關，在「地圖」頁的「動靜」" href="#map" />
-        <LinkRow label="攝影機的自動化" hint="沒人自動關燈、很久沒動提醒、聽到警報…每台攝影機各自設，在「攝影機」頁" href="#cameras" />
-      </SCard>
-    </>
   );
 }
 
@@ -1419,64 +1350,11 @@ function BarTabsPicker() {
   );
 }
 
-// 晚安檢查：幾點檢查、通知還是直接關、哪些電器晚上本來就開著
-function GoodnightCard({ s }: { s: HubState }) {
-  const gn = (s.settings.goodnight || {}) as { at?: string; mode?: "notify" | "off" | "none"; keep?: string[] };
-  const mode = gn.mode || "notify";
-  const keep = new Set(gn.keep || []);
-  const times = ["21:30", "22:00", "22:30", "23:00", "23:30", "00:00", "00:30", "01:00"];
-  const at = gn.at || "23:30";
-  const cands = s.plugs.filter((p) => !p.keep_on);
-  return (
-    <SCard id="s-night" icon={Moon} title="晚安檢查">
-      <SRow wrap label="睡前還開著的電器" hint="到了這個時間、有人在家，還有電器開著就通知或直接關掉（沒人在家時交給「出門」的檢查）；首頁晚上也有「晚安」按鈕可以自己檢查">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={mode} onValueChange={(v) => put({ goodnight: { mode: v } }, v === "none" ? "不做晚安檢查" : v === "off" ? "晚安時會自動關掉" : "晚安時會通知")}>
-            <SelectTrigger className="w-28 bg-background" aria-label="晚安檢查要做什麼"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="notify">通知</SelectItem>
-              <SelectItem value="off">自動關掉</SelectItem>
-              <SelectItem value="none">不檢查</SelectItem>
-            </SelectContent>
-          </Select>
-          {mode !== "none" && (
-            <Select value={at} onValueChange={(v) => put({ goodnight: { at: v } }, `每天 ${v} 檢查`)}>
-              <SelectTrigger className="w-24 bg-background" aria-label="晚安檢查時間"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {(times.includes(at) ? times : [at, ...times]).map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-      </SRow>
-      {mode !== "none" && cands.length > 0 && (
-        <div className="px-4 py-3.5 sm:px-5">
-          <div className="font-medium leading-snug">晚上本來就開著的</div>
-          <div className="mb-2.5 text-sm leading-relaxed text-muted-foreground">點一下選起來，晚安檢查就不會管它（例如電扇、除濕機）；設成「常開」的本來就不算</div>
-          <div className="flex flex-wrap gap-2">
-            {cands.map((p) => {
-              const on = keep.has(p.id);
-              return (
-                <button key={p.id} aria-pressed={on}
-                  onClick={() => { const next = new Set(keep); if (on) next.delete(p.id); else next.add(p.id); put({ goodnight: { keep: [...next] } }); }}
-                  className={cn("rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", on ? "border-primary bg-primary/10 font-medium text-primary" : "bg-background text-muted-foreground hover:bg-muted")}>
-                  {p.name}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </SCard>
-  );
-}
-
 // ---- 設定首頁：分類＋搜尋；#settings/<分類>、#settings/setup；#settings/s-xxx 會跳到那張卡片所在的分類，舊的分類網址也照樣能用 ----
-type CatKey = "devices" | "notify" | "auto" | "cam" | "home" | "services" | "look" | "system";
+type CatKey = "devices" | "notify" | "cam" | "home" | "services" | "look" | "system";
 const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType }[] = [
   { key: "devices", title: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機", icon: MonitorSmartphone },
   { key: "notify", title: "通知", hint: "什麼事、送到哪：LINE、手機推播、每週摘要", icon: Bell },
-  { key: "auto", title: "自動化", hint: "回家自動開、晚安檢查、停電恢復、排程捷徑", icon: Zap },
   { key: "cam", title: "攝影機與錄影", hint: "錄影留多久、夜間增強、Jetson 主機", icon: Cctv },
   { key: "home", title: "插座與用電", hint: "開太久、功率門檻、找新插座、Wi-Fi 感測", icon: Search },
   { key: "services", title: "外部服務與隱私", hint: "Claude、Google Home、天氣；哪些資料會離開家裡", icon: EyeOff },
@@ -1487,7 +1365,6 @@ const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType 
 const CARD_CAT: Record<string, string> = {
   "s-devices": "devices", "s-remote": "devices", "s-pair": "devices", "s-tls": "devices",
   "s-notify": "notify", "s-remind": "notify", "s-report": "notify",
-  "s-night": "auto", "s-arrive": "auto", "s-auto": "auto",
   "s-cam": "cam", "s-jetson": "cam",
   "s-power": "home", "s-dev": "home",
   "s-privacy": "services", "s-ask": "services", "s-google": "services", "s-life": "services",
@@ -1496,6 +1373,8 @@ const CARD_CAT: Record<string, string> = {
 };
 // 以前的分類網址（#settings/link 之類）：帶到現在的分類
 const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", security: "system", other: "look" };
+// 搬到主選單「自動化」的：舊連結帶過去
+const MOVED: Record<string, string> = { "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
@@ -1525,6 +1404,7 @@ function useSettingsView(ready: boolean): string {
     return () => window.removeEventListener("hashchange", on);
   }, []);
   const view = part.startsWith("s-") ? CARD_CAT[part] || "" : (OLD_CAT as Record<string, string>)[part] || part;
+  useEffect(() => { if (MOVED[part]) location.replace(`#${MOVED[part]}`); }, [part]);
   useEffect(() => {  // 舊的連結（#settings/s-tls 之類）：到那個分類後捲到那張卡片
     if (!ready || !part.startsWith("s-")) return;
     const t = setTimeout(() => document.getElementById(part)?.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
@@ -1548,14 +1428,12 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
     api<typeof rem>("GET", "/api/remote").then(setRem).catch(() => {});
     api<{ devices: { remote: boolean }[] }>("GET", "/api/devices").then((x) => setOut(x.devices.filter((d) => d.remote).length)).catch(() => {});
   }, []);
-  const gn = (state.settings.goodnight || {}) as { at?: string; mode?: string };
   const recOn = Object.values(rec?.cams || {}).filter((c) => c.recording).length;
   // 綠＝正常、橘＝該處理、灰＝自己關的、AI＝會送畫面出去
   const bk = state.backup;
   const chip: Record<CatKey, [string, "ok" | "warn" | "ai" | "off"] | null> = {
     devices: tls && !tls.secure ? ["這台還沒用 HTTPS", "warn"] : rem && !rem.on ? ["在外面用：關", "off"] : out === null ? null : out ? [`${out} 台可在外面用`, "ok"] : ["只在家裡用", "off"],
     notify: state.notify?.error ? ["LINE 沒送出去", "warn"] : state.notify?.line ? ["LINE 正常", "ok"] : ["LINE 還沒設定", "warn"],
-    auto: gn.mode === "none" ? ["不做晚安檢查", "off"] : [`${gn.at || "23:30"} 晚安檢查`, "ok"],
     cam: rec?.configured ? [`${recOn} 台在錄`, recOn ? "ok" : "warn"] : null,
     home: [`${state.plugs.filter((p) => p.online).length}/${state.plugs.length} 個插座在線`, state.plugs.every((p) => p.online) ? "ok" : "warn"],
     services: cv ? (cv.on ? ["看畫面：開", "ai"] : ["看畫面：關", "off"]) : null,
@@ -1574,7 +1452,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
         <Card className="gap-0 py-1">
           {hits.length ? hits.map(([k, cat, id]) => (
             <button key={k} type="button" onClick={() => { setQ(""); go(id || cat); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-muted/60">
-              <span className="flex-1">{k.split(" ")[0]}</span><span className="text-xs text-muted-foreground">{CATS.find((c) => c.key === cat)?.title || "設定進度"}</span><ChevronRight className="size-4 text-muted-foreground" />
+              <span className="flex-1">{k.split(" ")[0]}</span><span className="text-xs text-muted-foreground">{CATS.find((c) => c.key === cat)?.title || (cat === "auto" ? "自動化頁" : "設定進度")}</span><ChevronRight className="size-4 text-muted-foreground" />
             </button>
           )) : <p className="px-4 py-3 text-sm text-muted-foreground">找不到「{q}」</p>}
         </Card>
@@ -1603,6 +1481,11 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
               );
             })}
           </div>
+          <a href="#schedule" className="flex items-center gap-3 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Zap className="size-5 shrink-0" />
+            <span className="min-w-0 flex-1">回家自動開、晚安檢查、停電恢復、排程，都在主選單的「自動化」</span>
+            <ChevronRight className="size-4 shrink-0" />
+          </a>
         </>
       )}
     </>
@@ -1812,7 +1695,6 @@ export function SettingsPage() {
   const cards: Record<CatKey, ReactNode> = {
     devices: <><DevicesCard /><RemoteCard /><Advanced hint="備用配對碼、自動認得的裝置、HTTPS 憑證" ids={["s-pair", "s-tls"]}><AccessCard /><TlsCard /></Advanced></>,
     notify: notifyCard,
-    auto: <AutoCards s={state} />,
     cam: <><CameraLinkCard /><JetsonCard /></>,
     home: <>{powerCard}{devCard}</>,
     services: <><PrivacyView go={go} /><AskCard /><GoogleCard />{lifeCard}</>,

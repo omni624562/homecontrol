@@ -346,10 +346,10 @@ export function NetPage() {
                   <SRow label="大家都出門時" hint={`最後一個人離開 ${pres.grace_min || 10} 分鐘後`}>
                     <PSelect value={pres.away_scene || "none"} opts={sceneOpts} onChange={(v) => putPres({ away_scene: v === "none" ? null : v })} label="大家都出門時" />
                   </SRow>
-                  <a href="#settings/s-arrive" className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/60 sm:px-5">
+                  <a href="#schedule/arrive" className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/60 sm:px-5">
                     <div className="min-w-0 flex-1">
                       <div className="font-medium leading-snug">有人回家時</div>
-                      <div className="text-sm leading-relaxed text-muted-foreground">誰回家要開什麼，在「設定 → 自動化 → 回家自動開」</div>
+                      <div className="text-sm leading-relaxed text-muted-foreground">誰回家要開什麼，在「自動化 → 回家自動開」</div>
                     </div>
                     <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
                   </a>

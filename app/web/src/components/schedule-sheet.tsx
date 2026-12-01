@@ -315,7 +315,7 @@ function Body({ id, saved, d, set, onClose, onCopy, isCopy }: { id?: string; sav
           {/* 3. 例外和備援 */}
           <Step n={3} title="例外和備援" grow>
             <Group>
-              <Row label="國定假日不執行" hint="國定假日、補假跳過；颱風假到排程頁按「今天放假」" htmlFor="sk-h">
+              <Row label="國定假日不執行" hint="國定假日、補假跳過；颱風假到「自動化 → 排程」按「今天放假」" htmlFor="sk-h">
                 <Switch id="sk-h" checked={!!d.skip_holiday} onCheckedChange={(v) => up({ skip_holiday: v })} />
               </Row>
               <Row label="下雨不執行" hint="雨量或降雨機率超過門檻就跳過，適合澆水" htmlFor="sk-r">

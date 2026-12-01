@@ -510,7 +510,7 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setRules, setCams, upd, 
       {grp === "auto" && (
         <>
       <Task icon={ScanFace} title="認出家人" on={cam.faces !== false} onChange={(v) => upd({ faces: v }, v ? "會認臉" : "不認臉，只認有沒有人")}
-        hint={<>認臉用來分辨家人和陌生人{entry ? "，門口認出家人可以通知大家" : ""}。回家要開什麼，在 <a href="#settings/s-arrive" className="font-medium text-primary underline-offset-2 hover:underline">設定 → 回家自動開</a>（看手機連上 Wi-Fi）</>}>
+        hint={<>認臉用來分辨家人和陌生人{entry ? "，門口認出家人可以通知大家" : ""}。回家要開什麼，在 <a href="#schedule/arrive" className="font-medium text-primary underline-offset-2 hover:underline">設定 → 回家自動開</a>（看手機連上 Wi-Fi）</>}>
         {faces?.family.length ? faces.family.map((pp) => {
           const a = faces.actions[pp.id] || {};
           return (
