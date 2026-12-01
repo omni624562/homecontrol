@@ -91,7 +91,7 @@ cd app
 - 配對畫面上的「傳配對碼到手機通知」（有設定 LINE 時）
 - 樹莓派上：`docker exec plughub python -m plughub.auth`（第一次安裝、或所有裝置都不能用時）
 
-**家人的手機不用配對碼**：在「網路裝置 → 誰在家」登記的手機會自動認得（用樹莓派的 ARP 表和路由器清單，從 IP 找出是哪台裝置的 MAC）；家裡的平板、電腦在網路裝置裡打開「不用配對」。配對碼只給客人或其他裝置用。從外面（Tailscale）連進來看不到 MAC，要用配對碼。
+**家人的手機不用配對碼**：在「網路裝置 → 誰在家」登記的手機會自動認得（用樹莓派的 ARP 表和路由器清單，從 IP 找出是哪台裝置的 MAC）；家裡的平板、電腦在網路裝置裡打開「不用配對」。配對碼只給客人或其他裝置用。從外面連進來看不到 MAC，所以外面只認配對過、核准「在外面用」而且有通行金鑰的裝置（見下面）。
 
 設定 → 安全與備份可以看自動認得的裝置、已配對的裝置，移除弄丟的手機。有新裝置配對時會通知。
 樹莓派本機（Matterbridge 外掛、nginx 門口）不用配對；別的網站的頁面也不能借你的瀏覽器按開關（會檢查 Origin）。
@@ -157,7 +157,7 @@ python -m pytest
 先在手機瀏覽器開 `https://樹莓派的IP:8443`（出現安全性警告是正常的，表示連得到）：
 
 - 打不開：手機和樹莓派不在同一個網段（訪客 Wi-Fi、另一台路由器），或 Wi-Fi 開了「AP 隔離」。把手機換到主要的 Wi-Fi，或在路由器關掉隔離
-- 在外面也想用：樹莓派和手機都裝 [Tailscale](https://tailscale.com)（免費），手機用 `https://樹莓派的Tailscale位址:8443` 開
+- 在外面也想用：設定 → 連接與遠端 →「在外面用」（路由器的 DDNS 和連接埠轉送，加上通行金鑰）；或手機連上路由器的 VPN，VPN 連進來算在家裡
 
 ## Google Home（Matter，不經過雲端）
 
@@ -200,7 +200,7 @@ Matterbridge 管理頁：插座 App「設定 → Google Home → Matterbridge �
 | `plughub/anomaly.py` | 用電異常偵測 |
 | `tests/` | pytest 測試 |
 | `web/` | 網頁畫面（React + TypeScript + Vite）；`npm run build` 輸出到 `plughub/web/` |
-| `plughub/static/` | 圖示、加入主畫面用的設定；舊版畫面（`app.js`，在 `/old/`） |
+| `plughub/static/` | 圖示、加入主畫面用的設定 |
 | `matter/matterbridge-plughub/` | Google Home 串接：Matterbridge 外掛，把插座 App 的插座變成 Matter 插座 |
 
 ## API

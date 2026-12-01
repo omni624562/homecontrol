@@ -22,6 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from .codes import OneTimeCodes
 from .secretbox import SecretBox
 
 _LOGGER = logging.getLogger(__name__)
@@ -213,42 +214,18 @@ def dev_info(cam: dict[str, Any]) -> dict[str, str]:
     return {"model": tag("productName"), "name": tag("devName")}
 
 
-class AccessCode:
-    """開通「看攝影機畫面」的驗證碼：只送到手機通知（LINE），10 分鐘有效、用一次；輸錯 5 次鎖 5 分鐘。"""
+class AccessCode(OneTimeCodes):
+    """開通「看攝影機畫面」的驗證碼：只送到手機通知（LINE），10 分鐘有效、用一次；輸錯 5 次鎖 5 分鐘。
+    規則在 codes.py，跟配對碼、推播驗證碼同一套。"""
 
     TTL = 600
     MAX_FAILS = 5
     LOCK = 300
 
     def __init__(self, clock=time.time) -> None:
-        self.clock = clock
-        self._code: tuple[str, float] | None = None
-        self._fails = 0
-        self._locked_until = 0.0
+        super().__init__(6, self.TTL, self.MAX_FAILS, self.LOCK, clock=clock)
 
-    def new(self) -> str:
-        code = f"{secrets.randbelow(10**6):06d}"
-        self._code = (code, self.clock() + self.TTL)
-        return code
-
-    def locked_for(self) -> int:
-        return max(0, round(self._locked_until - self.clock()))
-
-    def claim(self, code: str) -> bool:
-        now = self.clock()
-        if self.locked_for():
-            return False
-        code = "".join(ch for ch in str(code) if ch.isdigit())
-        if self._code and self._code[1] > now and hmac.compare_digest(code, self._code[0]):
-            self._code = None
-            self._fails = 0
-            return True
-        self._fails += 1
-        if self._fails >= self.MAX_FAILS:
-            self._locked_until = now + self.LOCK
-            self._fails = 0
-            self._code = None  # 鎖住時這組碼也作廢
-        return False
+    claim = OneTimeCodes.check
 
 
 class Cameras:

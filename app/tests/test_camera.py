@@ -143,8 +143,8 @@ def test_api_cameras(app_module, monkeypatch):
     assert c.post("/api/cameras", json={"host": "10.0.0.5", "user": "u", "pwd": "ok"}).status_code == 403
     # 驗證碼送到手機通知 → 輸入 → 開通
     assert c.post("/api/cameras/access/send-code").status_code == 200
-    code = app_module.hub.cameras.code._code[0]
-    assert code in sent[-1][1]
+    code = sent[-1][1].split("\n")[0]  # 伺服器只存雜湊：從送到手機的通知裡拿
+    assert len(code) == 6 and code.isdigit()
     assert c.post("/api/cameras/access/claim", json={"code": "000000" if code != "000000" else "111111"}).status_code == 400
     acc = c.post("/api/cameras/access/claim", json={"code": code}).json()["access"]
     assert acc["can_view"] is True and acc["viewers"][0]["id"] == acc["me"]
