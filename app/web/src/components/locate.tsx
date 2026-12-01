@@ -7,14 +7,15 @@ import { api } from "@/lib/api";
 import type { Where } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-// 人在哪個房間（實驗）：拿著手機站在房間裡按「我在這裡」，記 2 分鐘訊號；之後就拿最近的訊號跟各房間比。
+// 人在哪個房間（實驗）：拿著手機站在房間裡按「我在這裡」，記幾分鐘訊號（可選，預設 5 分鐘）；之後就拿最近的訊號跟各房間比。
 
 interface LocateData {
   rooms: { id: string; name: string; count: number }[];
   where: Where | null;
-  training: { room: string; left: number } | null;
+  training: { room: string; left: number; got?: number } | null;
   min: number;
   train_s: number;
+  train_choices?: number[];
   online: boolean;
 }
 
@@ -28,6 +29,7 @@ export function whereText(w: Where | null | undefined): string {
 export function LocateSection({ personId }: { personId: string }) {
   const [d, setD] = useState<LocateData | null>(null);
   const [busy, setBusy] = useState("");
+  const [secs, setSecs] = useState<number | null>(null); // 這次要記多久（沒選就用預設）
   const load = () => api<LocateData>("GET", `/api/locate/${personId}`).then(setD).catch(() => {});
   useEffect(() => {
     load();
@@ -49,12 +51,14 @@ export function LocateSection({ personId }: { personId: string }) {
     }
   };
   const taught = d.rooms.filter((r) => r.count >= d.min).length;
+  const choices = d.train_choices ?? [d.train_s];
+  const len = secs ?? d.train_s;
   const tr = d.training;
 
   return (
     <Section
       title="在哪個房間（實驗）"
-      note={<>拿著他的手機站在房間裡，按「我在這裡」，手機照平常的樣子拿著或放著 {Math.round(d.train_s / 60)} 分鐘。至少教兩間才會開始猜（還沒教的話，先借用其他家人教的房間）；只有 2 台路由器，隔一道牆的房間常分不出來，可以多教幾次（不同位置、手機放口袋或桌上）。訊號只存在樹莓派上。</>}
+      note={<>拿著他的手機站在房間裡，按「我在這裡」，手機照平常的樣子拿著或放著，等它記完（預設 {Math.round(d.train_s / 60)} 分鐘）。手機閒著時常省電、少回報訊號，筆數不夠就選久一點、或同一間多教幾次。至少教兩間才會開始猜（還沒教的話，先借用其他家人教的房間）；只有 2 台路由器，隔一道牆的房間常分不出來，可以多教幾次（不同位置、手機放口袋或桌上）。訊號只存在樹莓派上。</>}
     >
       <div className="rounded-xl border p-3">
         <div className="flex items-center gap-2 text-sm">
@@ -74,11 +78,23 @@ export function LocateSection({ personId }: { personId: string }) {
         {tr && (
           <div className="mt-3 flex items-center gap-3 rounded-lg bg-primary/5 p-2 text-sm">
             <Loader2 className="size-4 animate-spin text-primary" />
-            <span className="flex-1">正在記「{d.rooms.find((r) => r.id === tr.room)?.name}」的訊號，還有 {tr.left} 秒</span>
+            <span className="flex-1">
+              正在記「{d.rooms.find((r) => r.id === tr.room)?.name}」的訊號，還有 {tr.left >= 60 ? `${Math.floor(tr.left / 60)} 分 ${tr.left % 60} 秒` : `${tr.left} 秒`}
+              {tr.got != null && <span className="block text-xs text-muted-foreground">這次已經記了 {tr.got} 筆</span>}
+            </span>
             <Button type="button" size="sm" variant="outline" onClick={() => act("stop", () => api("DELETE", `/api/locate/${personId}/train`))}><Square />停止</Button>
           </div>
         )}
       </div>
+      {choices.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">每次記</span>
+          {choices.map((c) => (
+            <Button key={c} type="button" size="sm" variant={len === c ? "default" : "outline"} disabled={!!tr}
+              aria-pressed={len === c} onClick={() => setSecs(c)}>{c / 60} 分鐘</Button>
+          ))}
+        </div>
+      )}
       <div className="divide-y rounded-xl border">
         {d.rooms.map((r) => (
           <div key={r.id} className="flex items-center gap-2 px-3 py-2">
@@ -93,7 +109,7 @@ export function LocateSection({ personId }: { personId: string }) {
                 onClick={() => act(`x${r.id}`, () => api("DELETE", `/api/locate/${personId}?room=${encodeURIComponent(r.id)}`))}><Trash2 /></Button>
             )}
             <Button type="button" size="sm" variant={tr?.room === r.id ? "default" : "outline"} disabled={!!busy || !!tr || !d.online}
-              onClick={() => act(r.id, () => api("POST", `/api/locate/${personId}/train`, { room: r.id }))}>
+              onClick={() => act(r.id, () => api("POST", `/api/locate/${personId}/train`, { room: r.id, seconds: len }))}>
               {busy === r.id && <Loader2 className="animate-spin" />}我在這裡
             </Button>
           </div>

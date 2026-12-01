@@ -118,10 +118,14 @@ def test_api(app_module):
     import time
     hub.router.clients = {PHONE: {"mac": PHONE, "seen": time.time(), "node": MAIN, "rssi": -50, "live": time.time()}}
     assert c.post("/api/locate/p1/train", json={"room": "nope"}).status_code == 400
+    assert c.post("/api/locate/p1/train", json={"room": "r3", "seconds": 77}).status_code == 400  # 只能選固定的長度
     r = c.post("/api/locate/p1/train", json={"room": "r3"}).json()
-    assert r["training"]["room"] == "r3"
+    assert r["training"]["room"] == "r3" and 290 <= r["training"]["left"] <= 300 and r["training"]["got"] == 0  # 預設 5 分鐘
+    r = c.post("/api/locate/p1/train", json={"room": "r3", "seconds": 900}).json()
+    assert r["training"]["left"] > 880
     hub._router_locate()
-    assert c.get("/api/locate/p1").json()["rooms"][2]["count"] == 1
+    got = c.get("/api/locate/p1").json()
+    assert got["rooms"][2]["count"] == 1 and got["training"]["got"] == 1 and got["train_choices"] == [120, 300, 600, 900]
     assert c.delete("/api/locate/p1/train").json()["ok"]
     assert c.delete("/api/locate/p1").json()["ok"]
     assert c.get("/api/locate/nobody").status_code == 404
