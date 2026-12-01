@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
+import { askNotify, enablePushQuiet } from "@/lib/push";
 
 // 配對：區網裡的裝置要先輸入一次 6 位數配對碼，才能控制插座。
 // 配對碼從已經配對的裝置（設定 → 已配對的裝置）或手機通知拿。
@@ -129,8 +130,11 @@ function PasskeyScreen({ enroll, push, onDone, onRefresh }: { enroll: boolean; p
     setBusy(true);
     setMsg("");
     try {
-      if (enroll) await registerPasskey();
-      else await verifyPasskey();
+      if (enroll) {
+        const allowed = await askNotify(); // 順便把推播備援打開：權限要在按下去的這一刻問
+        await registerPasskey();
+        await enablePushQuiet(allowed); // 沒開成不影響，之後可以在設定裡再開
+      } else await verifyPasskey();
       onDone();
     } catch (e) {
       setMsg((e as Error).message);
@@ -143,7 +147,7 @@ function PasskeyScreen({ enroll, push, onDone, onRefresh }: { enroll: boolean; p
         <div className="flex size-14 items-center justify-center rounded-2xl bg-primary/10"><Fingerprint className="size-7 text-primary" /></div>
         <h1 className="text-xl font-bold">{enroll ? "幫這台裝置新增通行金鑰" : "在外面連線，要先確認是你"}</h1>
         <p className="leading-relaxed text-muted-foreground">
-          {enroll ? "從外面連進來一律要通行金鑰。這台還沒有，10 分鐘內在這裡新增一把（指紋、臉、螢幕鎖或 Windows Hello），之後在外面就用它進來。" : "用這台裝置的指紋、臉或螢幕鎖確認一次，之後一段時間內不用再按。"}
+          {enroll ? "從外面連進來一律要通行金鑰。這台還沒有，10 分鐘內在這裡新增一把（指紋、臉、螢幕鎖或 Windows Hello），之後在外面就用它進來。會順便問要不要允許通知，請選允許：哪天金鑰失效，可以把驗證碼推播到這台，自己重新新增。" : "用這台裝置的指紋、臉或螢幕鎖確認一次，之後一段時間內不用再按。"}
         </p>
         {msg && <p role="alert" className="text-sm text-destructive">{msg}</p>}
         <Button className="h-11 w-full" disabled={busy || !can} onClick={go}>

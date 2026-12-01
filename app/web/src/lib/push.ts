@@ -33,3 +33,28 @@ export async function disablePush(): Promise<PushInfo> {
   if (sub) await sub.unsubscribe().catch(() => {});
   return api<PushInfo>("DELETE", "/api/push");
 }
+
+/**
+ * 新增通行金鑰時順便把推播備援打開，使用者只按一次。
+ * 通知權限要在「按下去的那一刻」問（瀏覽器規定），所以分兩段：按下去先問權限，通行金鑰好了之後再訂閱。
+ * 推播沒開成不算失敗，回傳原因讓畫面說明就好。
+ */
+export async function askNotify(): Promise<boolean> {
+  if (!pushSupported() || Notification.permission === "denied") return false;
+  try {
+    return (await Notification.requestPermission()) === "granted";
+  } catch {
+    return false;
+  }
+}
+
+export async function enablePushQuiet(allowed: boolean): Promise<string> {
+  if (!pushSupported()) return "這個瀏覽器不支援推播";
+  if (!allowed) return "通知沒有允許";
+  try {
+    const info = await enablePush();
+    return info.on ? "" : "這台不能綁推播";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
