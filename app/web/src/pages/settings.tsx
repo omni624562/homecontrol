@@ -838,7 +838,10 @@ function PasskeyCard() {
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [drop, setDrop] = useState("");
+  const [devs, setDevs] = useState<PairedDevice[]>([]);
+  const loadDevs = () => api<{ devices: PairedDevice[] }>("GET", "/api/auth/devices").then((x) => setDevs(x.devices)).catch(() => {});
   useEffect(() => {
+    loadDevs();
     api<PasskeyInfo>("GET", "/api/passkeys").then(setP).catch(() => setP(null));
     api<RemoteInfo>("GET", "/api/remote").then((r) => setUrl(r.url)).catch(() => {});
   }, []);
@@ -910,6 +913,26 @@ function PasskeyCard() {
           toast.success("登記好了：這支手機在外面可以用指紋進來了");
         })}>{busy === "add" ? <Loader2 className="animate-spin" /> : <Plus />}新增通行金鑰</Button>
       </div>
+      {devs.some((d) => d.remote && !d.pk_left && !d.current) && (
+        <div className="px-4 py-3.5 sm:px-5">
+          <p className="font-medium">人在外面、那台還沒有通行金鑰？</p>
+          <p className="text-sm leading-relaxed text-muted-foreground">在這裡按「讓它新增」，那台的畫面 10 分鐘內會變成「新增通行金鑰」，在外面也能加。只幫你自己手上的裝置按。</p>
+          <div className="mt-2 divide-y rounded-xl border">
+            {devs.filter((d) => d.remote && !d.pk_left && !d.current).map((d) => (
+              <div key={d.id} className="flex items-center gap-2 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                {d.boot ? <span className="text-sm text-emerald-700 dark:text-emerald-400">等它新增中（10 分鐘內）</span> : (
+                  <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("allow", async () => {
+                    await api("POST", `/api/passkeys/allow/${d.id}`);
+                    await loadDevs();
+                    toast.success(`可以了：請在「${d.name}」上按「新增通行金鑰」`);
+                  })}>讓它新增</Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <details className="group">
         <summary className="flex cursor-pointer list-none items-center gap-1 px-4 py-3 text-sm font-medium text-muted-foreground sm:px-5 [&::-webkit-details-marker]:hidden">
           <ChevronRight className="size-4 transition-transform group-open:rotate-90" />進階

@@ -37,7 +37,7 @@ async function get(o: Json) {
 // 瀏覽器的錯誤訊息是英文，換成看得懂的話
 function explain(e: unknown): Error {
   const name = (e as { name?: string })?.name;
-  if (name === "NotAllowedError") return new Error("取消了，或等太久沒有按");
+  if (name === "NotAllowedError") return new Error("沒有成功：取消了、等太久，或這台裝置沒有登記過的通行金鑰");
   if (name === "InvalidStateError") return new Error("這支手機已經登記過了");
   if (name === "SecurityError") return new Error("這個網址不能用通行金鑰：要用家庭中控的網址開");
   if (name === "NotSupportedError") return new Error("這台裝置不支援通行金鑰");

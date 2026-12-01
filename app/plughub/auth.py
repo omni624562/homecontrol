@@ -156,6 +156,15 @@ class Auth:
         self.save()
         return new, device
 
+    def allow_boot(self, device_id: str) -> dict[str, Any] | None:
+        """已經信任的裝置點頭：讓這台在 BOOT_S 秒內（從外面）新增它的通行金鑰。"""
+        for d in self.devices:
+            if d["id"] == device_id:
+                d["boot_until"] = round(self.clock() + BOOT_S)
+                self.save()
+                return d
+        return None
+
     def booting(self, device: dict[str, Any] | None) -> bool:
         """剛用通行碼換過來、還在可以登記第一把通行金鑰的時間內。"""
         return bool(device) and device.get("boot_until", 0) > self.clock()
@@ -230,7 +239,7 @@ class Auth:
     def public(self, current: str | None = None) -> list[dict[str, Any]]:
         return [
             {"id": d["id"], "name": d["name"], "created": d["created"], "last_seen": d["last_seen"], "current": d["id"] == current, "mac": d.get("mac"),
-             "remote": bool(d.get("remote")), "last_remote": d.get("last_remote")}
+             "remote": bool(d.get("remote")), "last_remote": d.get("last_remote"), "boot": self.booting(d)}
             for d in self.devices
         ]
 

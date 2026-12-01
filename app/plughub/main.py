@@ -41,7 +41,7 @@ POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code �
 GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用）
 GET/PUT /api/remote        在外面用：網址、轉送、總開關 {"on"}
 GET/PUT /api/passkeys      通行金鑰（從外面連一律要按指紋）：{"hours"}；POST …/register/options、…/register {"credential","name"} 登記；
-                           DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/auth/options、…/auth {"credential"} 驗證
+                           DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/allow/{裝置} 讓那台 10 分鐘內從外面新增；POST …/auth/options、…/auth {"credential"} 驗證
 GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證（不用配對）
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
 POST /api/backup            立刻備份 data/
@@ -536,6 +536,17 @@ def passkeys_remove(key_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(404, "找不到這把通行金鑰")
     _pk_prune()  # 用這把驗過的裝置馬上失效，下次在外面要重驗
     return passkeys_get(request)
+
+
+@app.post("/api/passkeys/allow/{device_id}")
+def passkeys_allow(device_id: str, request: Request) -> dict[str, Any]:
+    """讓某台裝置在 10 分鐘內從外面新增它自己的通行金鑰。只有已經信任的裝置（在家、VPN，或在外面按過指紋）叫得到這裡。"""
+    target = auth.allow_boot(device_id)
+    if target is None:
+        raise HTTPException(404, "找不到這台裝置")
+    by = getattr(request.state, "device", None)
+    hub.notifier.send("允許新增通行金鑰", f"「{(by or {}).get('name') or '樹莓派本機'}」讓「{target['name']}」在 10 分鐘內新增通行金鑰。不是你的話到設定 → 已配對的裝置移除它")
+    return {"ok": True, "seconds": authmod.BOOT_S}
 
 
 @app.post("/api/passkeys/reverify")
