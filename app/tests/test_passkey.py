@@ -393,3 +393,39 @@ def test_old_handoff_records_are_linked_by_name(data_dir):
         {"id": "c", "name": "孤單（網址）", "hash": "z", "created": 3, "last_seen": 3}]}), "utf-8")
     pub = {d["id"]: d["from"] for d in Auth(data_dir).public()}
     assert pub == {"a": None, "b": "a", "c": None}
+
+
+def test_api_invite_new_device_from_outside(mod):
+    """手機的配對被移除、人在外面：用已經信任的裝置產生 QR code，手機掃了就加回來，再自己新增通行金鑰。"""
+    pc, _t, _d = paired(mod, HOME)
+    assert pc.post("/api/auth/invite", json={"base": "https://evil.example"}).status_code == 400
+    r = pc.post("/api/auth/invite", json={"base": ORIGIN, "name": "Eric 手機"})
+    assert r.status_code == 200 and r.json()["qr"].lstrip().startswith("<?xml") and r.json()["expires_in"] == 300
+    token = r.json()["url"].split("handoff=")[1].split("#")[0]
+
+    stranger = mk(mod, OUT)
+    assert stranger.post("/api/auth/invite", json={"base": ORIGIN}).status_code == 401  # 外面的陌生人不能自己邀請
+    assert stranger.post("/api/auth/handoff/claim", json={"token": token}).status_code == 200
+    assert "有新裝置配對" in mod.sent
+    new = next(d for d in mod.auth.devices if d["name"] == "Eric 手機")
+    assert new["remote"] is True and new["from"] is None  # 是一台新裝置，不是誰的另一筆
+    st = stranger.get("/api/auth").json()
+    assert st["passkey"] is True and st["enroll"] is True  # 進來前還是要新增通行金鑰
+    assert stranger.get("/api/auth/devices").status_code == 401
+    enroll(stranger)
+    assert stranger.get("/api/auth/devices").status_code == 200
+    assert mk(mod, OUT).post("/api/auth/handoff/claim", json={"token": token}).status_code == 403  # 只能用一次
+
+
+def test_invite_expires_and_names_from_browser(data_dir):
+    from plughub.auth import INVITE_TTL, Auth
+
+    clock = Clock()
+    a = Auth(data_dir, clock=clock)
+    tok = a.invite_new()
+    clock.t += INVITE_TTL - 1
+    _new, dev = a.handoff_claim(tok, "Mozilla/5.0 (Linux; Android 16; Pixel 11)")
+    assert dev["name"] == "Android 手機" and dev["remote"] is True
+    tok = a.invite_new("x")
+    clock.t += INVITE_TTL + 1
+    assert a.handoff_claim(tok) is None

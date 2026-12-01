@@ -35,6 +35,7 @@ COOKIE_MAX_AGE = 400 * 86400  # 瀏覽器最多也只記 400 天；每次換新�
 ROTATE_AFTER = 30 * 86400  # 通行證用多久換新
 ROTATE_GRACE = 86400  # 換新後舊的再認多久
 HANDOFF_TTL = 120  # 「用網址打開這一頁」的一次性通行碼幾秒內有效
+INVITE_TTL = 5 * 60  # 「加一台裝置」的 QR code 幾秒內有效
 BOOT_S = 10 * 60  # 用通行碼換到網址後，幾秒內可以（從外面）登記第一把通行金鑰
 
 
@@ -135,12 +136,17 @@ class Auth:
     # 可以要一張一次性的通行碼，帶到網址那邊換一張新的通行證，不用再輸入配對碼。
     # 通行碼是 256 位元的亂數、2 分鐘有效、用一次就失效，所以從外面也可以換（配對碼只有 6 位數，才限定在家）。
 
-    def handoff_new(self, device: dict[str, Any] | None) -> str:
+    def handoff_new(self, device: dict[str, Any] | None, ttl: float = HANDOFF_TTL) -> str:
         now = self.clock()
         self._handoffs = {h: v for h, v in self._handoffs.items() if v[1] > now}
         token = secrets.token_urlsafe(32)
-        self._handoffs[_hash(token)] = (device, now + HANDOFF_TTL)
+        self._handoffs[_hash(token)] = (device, now + ttl)
         return token
+
+    def invite_new(self, name: str = "", remote: bool = True) -> str:
+        """已經信任的裝置邀請一台新裝置（給它掃 QR code）：一樣是一次性的通行碼，換到的是一台全新的裝置。
+        新裝置人在外面也能用這個加進來（配對碼只能在家用），加進來後還是要自己新增通行金鑰。"""
+        return self.handoff_new({"invite": True, "name": (name or "").strip()[:40], "remote": bool(remote)}, INVITE_TTL)
 
     def handoff_claim(self, token: str, ua: str = "") -> tuple[str, dict[str, Any]] | None:
         now = self.clock()
@@ -148,14 +154,15 @@ class Auth:
         if until <= now:
             return None
         new = secrets.token_urlsafe(32)
+        invite = bool(src and src.get("invite"))
         device = {
             "id": uuid.uuid4().hex[:8],
-            "name": ((src or {}).get("name") or _guess_name(ua))[:34] + "（網址）",
+            "name": ((src or {}).get("name") or _guess_name(ua)) if invite else ((src or {}).get("name") or _guess_name(ua))[:34] + "（網址）",
             "hash": _hash(new),
             "issued": round(now),
             "created": round(now),
             "last_seen": round(now),
-            "from": (src or {}).get("id"),  # 同一台裝置在 IP 那一邊的記錄（畫面上合成一筆）
+            "from": None if invite else (src or {}).get("id"),  # 同一台裝置在 IP 那一邊的記錄（畫面上合成一筆）
             "remote": bool((src or {}).get("remote")),  # 來源那台核准過在外面用，這張才能在外面用
             "boot_until": round(now + BOOT_S),
         }
