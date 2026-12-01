@@ -901,11 +901,28 @@ def _push_fanout(title: str, message: str, priority: str, cat: str | None, link:
 hub.notifier.listeners.append(_push_fanout)
 
 
+def _is_mobile(ua: str) -> bool:
+    """手機、平板的瀏覽器（推播以行動裝置為主：電腦要瀏覽器開著才收得到）。"""
+    return any(k in (ua or "") for k in ("Android", "iPhone", "iPad", "iPod", "Mobile"))
+
+
+def _note_mobile(device: dict[str, Any], request: Request, body: dict | None = None) -> None:
+    """記下這台是不是行動裝置：瀏覽器自己說的優先（iPad 會假裝成電腦），沒說就看 User-Agent。"""
+    mobile = bool(body["mobile"]) if body and "mobile" in body else device.get("mobile")
+    if mobile is None:
+        mobile = _is_mobile(request.headers.get("user-agent", ""))
+    if device.get("mobile") != mobile:
+        device["mobile"] = mobile
+        auth.save()
+
+
 def _push_info(request: Request) -> dict[str, Any]:
     device = getattr(request.state, "device", None)
     real = bool(device and "hash" in device)
     can_view = _can_view(request)
-    return {"key": push.public_key(), "can": real, "on": bool(real and device.get("push")),
+    if real:
+        _note_mobile(device, request)
+    return {"key": push.public_key(), "can": real, "on": bool(real and device.get("push")), "mobile": device.get("mobile") if real else None,
             "cats": [c for c in (device.get("push_cats") or []) if c in PUSH_CATS] if real else [],
             "all": [{"id": k, "name": n, "hint": h, "locked": k in PUSH_NEED_VIEW and not can_view} for k, (n, h) in PUSH_CATS.items()]}
 
@@ -926,6 +943,7 @@ def push_put(request: Request, body: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(403, "這一類跟攝影機有關，只有可以看攝影機的裝置才能收")
     device["push_cats"] = cats
     auth.save()
+    _note_mobile(device, request, body)
     return _push_info(request)
 
 
@@ -947,8 +965,11 @@ def push_devices(request: Request) -> dict[str, Any]:
         recs = _records(d)
         cats = [c for c in PUSH_CATS if any(c in (r.get("push_cats") or []) for r in recs if r.get("push"))]
         if d["paired"]:
+            kinds = [r["mobile"] for r in recs if r.get("push") and r.get("mobile") is not None] or [r["mobile"] for r in recs if r.get("mobile") is not None]
             out.append({"id": d["id"], "name": d["name"], "owner": d["owner"], "current": d["current"], "on": d["push"],
+                        "mobile": (any(kinds) if kinds else None),  # True 手機／平板、False 電腦、None 還不知道
                         "cats": [PUSH_CATS[c][0] for c in cats]})
+    out.sort(key=lambda x: (not x["on"], x["mobile"] is not True))  # 開著的、行動裝置排前面
     return {"devices": out}
 
 
@@ -962,6 +983,7 @@ def push_subscribe(request: Request, body: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(400, str(err)) from err
     device["push"] = sub
     auth.save()
+    _note_mobile(device, request, body)
     _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」收得到推播了", "url": "/#settings/s-notify", "tag": "push-on"})
     return _push_info(request)
 

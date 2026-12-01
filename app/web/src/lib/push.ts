@@ -2,7 +2,15 @@
 import { api } from "@/lib/api";
 
 export interface PushCat { id: string; name: string; hint: string; locked: boolean }
-export interface PushInfo { key: string; can: boolean; on: boolean; cats?: string[]; all?: PushCat[] }
+export interface PushInfo { key: string; can: boolean; on: boolean; mobile?: boolean | null; cats?: string[]; all?: PushCat[] }
+
+/** 這台是不是手機、平板。推播以行動裝置為主：電腦要瀏覽器開著才收得到，所以電腦上不主動叫人打開。 */
+export function isMobile(): boolean {
+  const uad = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
+  if (uad?.mobile) return true;
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return true;
+  return /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1; // iPad 會假裝成 Mac
+}
 
 export const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
@@ -25,7 +33,7 @@ export async function enablePush(): Promise<PushInfo> {
   const old = await reg.pushManager.getSubscription();
   if (old) await old.unsubscribe().catch(() => {}); // 換過伺服器金鑰的話舊的不能用
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: dec(info.key) });
-  return api<PushInfo>("POST", "/api/push", { subscription: sub.toJSON() });
+  return api<PushInfo>("POST", "/api/push", { subscription: sub.toJSON(), mobile: isMobile() });
 }
 
 export async function disablePush(): Promise<PushInfo> {

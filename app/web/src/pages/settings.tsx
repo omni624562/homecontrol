@@ -24,7 +24,7 @@ import { ArriveRules } from "@/components/arrive-rules";
 import { PatrolRows } from "@/components/patrol-rows";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
-import { askNotify, disablePush, enablePush, enablePushQuiet, pushHere, pushSupported, type PushInfo } from "@/lib/push";
+import { askNotify, disablePush, enablePush, enablePushQuiet, isMobile, pushHere, pushSupported, type PushInfo } from "@/lib/push";
 import { SetupList, UsageList, useSetup } from "@/components/setup-bits";
 import { pad2 } from "@/lib/format";
 import { useHub } from "@/lib/hub";
@@ -842,12 +842,15 @@ function DevicesCard() {
       return;
     }
     if (!canKey) throw new Error("這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開");
-    const allowed = pushOn || !pushCan ? false : await askNotify(); // 通知權限要在按下去的這一刻問
+    const wantPush = isMobile() && !pushOn && pushCan; // 推播以行動裝置為主：電腦不主動開
+    const allowed = wantPush ? await askNotify() : false; // 通知權限要在按下去的這一刻問
     if (!cur.remote) await api("PATCH", `/api/devices/${encodeURIComponent(cur.id)}`, { remote: true });
     if (!cur.key) await registerPasskey();
-    const why = pushOn ? "" : pushCan ? await enablePushQuiet(allowed) : "這台不能綁推播";
+    const why = wantPush ? await enablePushQuiet(allowed) : "";
     await load();
-    toast.success("這台設定好了：在外面可以用指紋進來", { description: why ? `推播備援沒有打開（${why}），之後可以再按一次` : "推播備援也打開了" });
+    toast.success("這台設定好了：在外面可以用指紋進來", {
+      description: !wantPush ? (pushOn ? undefined : "推播以手機為主，這台電腦沒有開") : why ? `推播備援沒有打開（${why}），之後可以再按一次` : "推播備援也打開了",
+    });
   });
 
   const curState = cur ? devState(cur) : null;
@@ -918,11 +921,11 @@ function DevicesCard() {
                 <Check ok={curState === "ok"}>在外面用{curState === "ok" ? `・${keyText(cur)}` : curState === "todo" ? "：還差通行金鑰" : "：沒有核准，只在家用"}</Check>
                 <Check ok={cur.view}>看攝影機{!cur.view && (info.viewers ? "：請可以看的裝置在這一頁幫這台打開" : "：還沒有任何裝置能看，到「攝影機」頁用 LINE 驗證碼開通第一台")}</Check>
                 {cur.auto && <Check ok>在家自動認得</Check>}
-                {cur.key && <Check ok={curPush}>推播備援{!curPush && "（通行金鑰失效時，把驗證碼推播到這台）"}</Check>}
+                {cur.key && (curPush || isMobile()) && <Check ok={curPush}>推播備援{!curPush && "（通行金鑰失效時，把驗證碼推播到這台）"}</Check>}
               </div>
               {!cur.paired ? (
                 <p className="text-sm leading-relaxed text-muted-foreground">這台是 Wi-Fi 自動認得的，沒有配對過，在外面不算數。要在外面用：用另一台裝置按上面的「加一台」，產生 QR code 給這台掃。</p>
-              ) : (curState !== "ok" || (!curPush && here && pushCan && pushSupported())) && (
+              ) : (curState !== "ok" || (!curPush && here && pushCan && pushSupported() && isMobile())) && (
                 <>
                   <Button variant={curState === "home" ? "outline" : "default"} disabled={!!busy || !remoteOn} onClick={setup}>
                     {busy === "setup" && <Loader2 className="animate-spin" />}
@@ -1159,7 +1162,7 @@ function RemoteCard() {
 function PushRows() {
   const [i, setI] = useState<PushInfo | null>(null);
   const [here, setHere] = useState(false);
-  const [list, setList] = useState<{ id: string; name: string; owner: string | null; current: boolean; on: boolean; cats: string[] }[]>([]);
+  const [list, setList] = useState<{ id: string; name: string; owner: string | null; current: boolean; on: boolean; mobile?: boolean | null; cats: string[] }[]>([]);
   const [busy, setBusy] = useState("");
   const load = () => Promise.all([
     api<PushInfo>("GET", "/api/push").then(setI).catch(() => {}),
@@ -1182,36 +1185,40 @@ function PushRows() {
   const on = i.on && here;
   const cats = i.cats || [];
   const others = list.filter((d) => d.on);
+  const mobile = isMobile(); // 推播以行動裝置為主：電腦可以開，但不主動叫人開
+  const kind = (d: { mobile?: boolean | null }) => (d.mobile === true ? "手機" : d.mobile === false ? "電腦" : "");
   return (
     <>
       <SRow wrap label="推播通知（這台裝置）"
         hint={!pushSupported() ? "這個瀏覽器不支援推播（iPhone 要先把家庭中控加到主畫面）"
           : !i.can ? "這台是 Wi-Fi 自動認得的，沒有自己的通行證：先用「裝置與權限 → 加一台」配對一次"
-            : on ? "打開了，下面選這台要收哪幾類。LINE 照常發，不受這裡影響"
-              : "直接送到這台的通知列，點了會開到那段錄影。LINE 照常發，不受這裡影響"}>
+            : on ? (mobile ? "打開了，下面選這支手機要收哪幾類。LINE 照常發，不受這裡影響"
+              : "這台電腦開著。推播以手機為主：電腦要瀏覽器開著才收得到，關機或離開超過 10 分鐘的通知不會補送")
+              : mobile ? "直接送到這支手機的通知列，點了會開到那段錄影。LINE 照常發，不受這裡影響"
+                : "推播以手機為主：請在手機上打開這一頁設定。電腦也可以開，但瀏覽器要開著才收得到，關機或離開超過 10 分鐘的通知不會補送"}>
         {pushSupported() && i.can && (on ? (
           <>
             <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("test", async () => { await api("POST", "/api/push/test"); toast.success("送出了：看這台的通知"); })}>送測試通知</Button>
             <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => run("off", async () => { await disablePush(); toast.success("這台的推播關掉了"); })}>關掉</Button>
           </>
         ) : (
-          <Button size="sm" disabled={!!busy} onClick={() => run("on", async () => {
+          <Button size="sm" variant={mobile ? "default" : "outline"} disabled={!!busy} onClick={() => run("on", async () => {
             await enablePush();
-            if (!cats.length) await api("PUT", "/api/push", { cats: ["urgent"] }); // 先幫它開「緊急」，其他自己選
+            if (!cats.length && mobile) await api("PUT", "/api/push", { cats: ["urgent"], mobile }); // 手機先幫它開「緊急」，其他自己選；電腦要收什麼自己開
             toast.success("推播打開了", { description: "應該會收到一則「推播設定好了」的通知" });
-          })}>{busy === "on" && <Loader2 className="animate-spin" />}打開推播</Button>
+          })}>{busy === "on" && <Loader2 className="animate-spin" />}{mobile ? "打開推播" : "這台電腦也要收"}</Button>
         ))}
       </SRow>
       {on && (i.all || []).map((c) => (
         <SRow key={c.id} label={<span className="pl-4">{c.name}</span>} hint={<span className="pl-4">{c.hint}{c.locked && "・這台不能看攝影機，收不到這一類"}</span>}>
           <Switch checked={cats.includes(c.id)} disabled={!!busy || c.locked} aria-label={`推播：${c.name}`}
-            onCheckedChange={(v) => run("cat", async () => { setI(await api<PushInfo>("PUT", "/api/push", { cats: v ? [...cats, c.id] : cats.filter((x) => x !== c.id) })); })} />
+            onCheckedChange={(v) => run("cat", async () => { setI(await api<PushInfo>("PUT", "/api/push", { cats: v ? [...cats, c.id] : cats.filter((x) => x !== c.id), mobile })); })} />
         </SRow>
       ))}
       <SRow label="哪些裝置開了推播"
         hint={<>
-          {others.length ? others.map((d) => `${d.name}${d.current ? "（這台）" : ""}：${d.cats.length ? d.cats.join("、") : "只收驗證碼"}`).join("；") : "還沒有裝置打開"}
-          <span className="block">要開關只能在那台裝置自己操作。內容經過 Google／Apple 的推播伺服器轉送（加密，它們看不到）；通知裡只有文字，不放畫面。插座、自動化、生活資訊這幾類之後再加。</span>
+          {others.length ? others.map((d) => `${d.name}${kind(d) ? `（${kind(d)}${d.current ? "・這台" : ""}）` : d.current ? "（這台）" : ""}：${d.cats.length ? d.cats.join("、") : "只收驗證碼"}`).join("；") : "還沒有裝置打開"}
+          <span className="block">推播以手機、平板為主。要開關只能在那台裝置自己操作。內容經過 Google／Apple 的推播伺服器轉送（加密，它們看不到）；通知裡只有文字，不放畫面。插座、自動化、生活資訊這幾類之後再加。</span>
         </>} />
     </>
   );
