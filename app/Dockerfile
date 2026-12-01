@@ -20,8 +20,9 @@ COPY fetch_models.py .
 RUN python fetch_models.py models
 COPY plughub ./plughub
 COPY --from=web /web/dist ./plughub/web
-EXPOSE 8100
+EXPOSE 8443
 # 主程式卡住 2 分鐘 /api/health 會回 503（卡住時程式也會自己結束、由 Docker 重新啟動）
 HEALTHCHECK --interval=60s --timeout=10s --start-period=90s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/api/health', timeout=8).status == 200 else 1)"
-CMD ["uvicorn", "plughub.main:app", "--host", "0.0.0.0", "--port", "8100", "--proxy-headers", "--timeout-graceful-shutdown", "3"]
+# http 8100 只給樹莓派自己（Matterbridge 外掛、nginx、健康檢查）；手機、電腦一律走 HTTPS 8443
+CMD ["uvicorn", "plughub.main:app", "--host", "127.0.0.1", "--port", "8100", "--proxy-headers", "--timeout-graceful-shutdown", "3"]

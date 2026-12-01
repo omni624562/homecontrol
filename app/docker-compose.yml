@@ -1,6 +1,6 @@
 # 插座 App：樹莓派上執行
 #   cd app && ./deploy.sh        （等於 docker compose up -d --build，另外帶入版本號）
-# 手機打開 http://樹莓派的IP:8100
+# 手機打開 https://樹莓派的IP:8443（http 8100 只給樹莓派自己用）
 #
 # 每天自動備份 data/：在 app/.env 設定（沒設定就備份到 app/backup/）
 #   BACKUP_HOST_DIR=/mnt/nas          掛進容器 /backup 的資料夾（NAS 用 autofs 的話掛它的上一層）

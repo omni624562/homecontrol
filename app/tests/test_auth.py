@@ -74,3 +74,29 @@ def test_remove_and_rename(data_dir):
     assert a.remove(dev["id"])
     assert a.check(token) is None
     assert a.check(None) is None
+
+
+def test_token_rotates_after_30_days(data_dir):
+    clock = Clock()
+    a = Auth(data_dir, clock=clock)
+    old, dev = a.pair(a.new_code())
+    assert not a.rotate_due(dev, old)
+    clock.t += authmod.ROTATE_AFTER
+    assert a.rotate_due(dev, old)
+    new = a.rotate(dev)
+    assert new != old and not a.rotate_due(dev, new)
+    # 換新後：新的能用，舊的再認 1 天（而且不會再被換一次）
+    assert a.check(new)["id"] == dev["id"]
+    assert a.check(old)["id"] == dev["id"] and not a.rotate_due(dev, old)
+    clock.t += authmod.ROTATE_GRACE + 1
+    assert a.check(old) is None
+    assert Auth(data_dir, clock=clock).check(new)  # 存檔了
+
+
+def test_old_devices_without_issued_rotate(data_dir):
+    clock = Clock()
+    a = Auth(data_dir, clock=clock)
+    token, dev = a.pair(a.new_code())
+    del dev["issued"]  # 以前配對的裝置沒有這個欄位，用配對時間算
+    clock.t += authmod.ROTATE_AFTER
+    assert a.rotate_due(dev, token)

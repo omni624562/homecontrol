@@ -293,3 +293,26 @@ def test_floorplan_drops_zero_length_wall(app_module, client):
     r = client.put("/api/floorplan", json={"walls": [{"id": "w1", "x1": 0, "y1": 0, "x2": 300, "y2": 0}, {"id": "w2", "x1": 538, "y1": 9000, "x2": 538, "y2": 9900}],
                                            "doors": [{"id": "d1", "wall": "w2", "t": 0.5, "w": 70}]})
     assert [w["id"] for w in r.json()["walls"]] == ["w1"] and r.json()["doors"] == []
+
+
+def test_cookie_rotates_via_api(app_module, client):
+    token, dev = app_module.auth.pair(app_module.auth.new_code())
+    dev["issued"] -= app_module.authmod.ROTATE_AFTER + 10
+    client.cookies.set("plughub_token", token)
+    r = client.get("/api/auth/devices")
+    assert r.status_code == 200
+    new = r.cookies.get("plughub_token")
+    assert new and new != token
+    assert app_module.auth.check(new)["id"] == dev["id"]
+    # 再用一次新的：不會又換
+    client.cookies.clear()
+    client.cookies.set("plughub_token", new)
+    assert "plughub_token" not in client.get("/api/auth/devices").cookies
+
+
+def test_bearer_token_not_rotated(app_module, client):
+    token, dev = app_module.auth.pair(app_module.auth.new_code())
+    dev["issued"] -= app_module.authmod.ROTATE_AFTER + 10
+    client.cookies.clear()
+    r = client.get("/api/auth/devices", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200 and "set-cookie" not in r.headers
