@@ -345,6 +345,7 @@ export interface PairedDevice {
   current: boolean;
   remote?: boolean;
   last_remote?: { t: number; ip: string } | null;
+  boot?: boolean; // 被允許中：10 分鐘內可以從外面新增通行金鑰
   pk_left?: number; // 通行金鑰的驗證還剩幾秒（0 = 下次在外面要按指紋）
 }
 

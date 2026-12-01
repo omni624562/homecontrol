@@ -347,3 +347,19 @@ def test_api_old_verification_without_key_is_dropped(mod):
     dev["pk_at"] = 1  # 以前的版本沒記是哪一把驗的
     mod._pk_prune()
     assert "pk_at" not in dev
+
+
+def test_api_trusted_device_lets_phone_enroll_outside(mod):
+    """人在外面、手機沒有通行金鑰：已經信任的裝置點頭，手機 10 分鐘內可以自己新增。"""
+    pc, _t, _pcdev = paired(mod, HOME)
+    phone, _token, dev = paired(mod, OUT)
+    assert phone.get("/api/auth").json()["enroll"] is False
+    assert phone.post("/api/passkeys/register/options").status_code == 401
+    assert phone.post(f"/api/passkeys/allow/{dev['id']}").status_code == 401  # 不能自己准自己
+    assert pc.post("/api/passkeys/allow/nope").status_code == 404
+    assert pc.post(f"/api/passkeys/allow/{dev['id']}").json()["ok"] and "允許新增通行金鑰" in mod.sent
+    assert next(d for d in pc.get("/api/auth/devices").json()["devices"] if d["id"] == dev["id"])["boot"] is True
+    assert phone.get("/api/auth").json()["enroll"] is True
+    assert phone.get("/api/auth/devices").status_code == 401  # 還是只能新增
+    enroll(phone)
+    assert phone.get("/api/auth/devices").status_code == 200

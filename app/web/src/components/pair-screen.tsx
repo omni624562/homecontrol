@@ -61,7 +61,7 @@ export function PairGate({ children }: { children: ReactNode }) {
     );
   if (!status) return null;
   if (status.paired) return <>{children}</>;
-  if (status.outside && status.passkey) return <PasskeyScreen enroll={!!status.enroll} onDone={() => location.reload()} />;
+  if (status.outside && status.passkey) return <PasskeyScreen enroll={!!status.enroll} onDone={() => location.reload()} onRefresh={load} />;
   if (status.outside) return <OutsideScreen />;
   return <PairScreen canSend={status.can_send} onDone={() => location.reload()} />;
 }
@@ -81,8 +81,15 @@ function OutsideScreen() {
 }
 
 // 從外面連進來：通行證對了，還要按一次指紋（通行金鑰）確認是本人
-function PasskeyScreen({ enroll, onDone }: { enroll: boolean; onDone: () => void }) {
+function PasskeyScreen({ enroll, onDone, onRefresh }: { enroll: boolean; onDone: () => void; onRefresh: () => void }) {
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    // 等別台裝置按「讓它新增」：一被允許，這裡就自動變成新增畫面
+    if (enroll) return;
+    const t = setInterval(() => { if (!document.hidden) onRefresh(); }, 4000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enroll]);
   const [msg, setMsg] = useState("");
   const can = passkeySupported();
   const go = async () => {
@@ -111,7 +118,7 @@ function PasskeyScreen({ enroll, onDone }: { enroll: boolean; onDone: () => void
         </Button>
         {!can && <p className="text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>}
       </Card>
-      <p className="max-w-sm text-center text-sm text-muted-foreground">這台裝置還沒有通行金鑰？回家連上家裡的 Wi-Fi 或 VPN，到「設定 → 連接與遠端 → 通行金鑰」按「用網址打開這一頁」再新增。確認之前看不到家裡的任何資料。</p>
+      <p className="max-w-sm text-center text-sm text-muted-foreground">這台裝置還沒有通行金鑰？在另一台已經能用的裝置（家裡的、連著 VPN 的，或已經解鎖的）打開「設定 → 連接與遠端 → 通行金鑰」，在這台旁邊按「讓它新增」，這個畫面就會自動變成新增。確認之前看不到家裡的任何資料。</p>
     </Center>
   );
 }
