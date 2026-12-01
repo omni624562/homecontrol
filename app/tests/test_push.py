@@ -271,3 +271,23 @@ def test_dead_subscription_is_dropped_on_notify(mod, monkeypatch):
     monkeypatch.setattr(mod.push, "send", gone)
     mod.hub.notifier.send("⚠️ 測試", "x", "urgent")
     assert "push" not in dev
+
+
+def test_mobile_first_flag(mod):
+    """推播以行動裝置為主：記下每台是手機還是電腦（瀏覽器說的優先，沒說看 User-Agent）。"""
+    home, _out, dev = phone(mod)
+    assert mod._is_mobile("Mozilla/5.0 (Linux; Android 16; Pixel 11) Chrome/140 Mobile Safari/537.36")
+    assert mod._is_mobile("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)") and not mod._is_mobile("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140")
+    # 沒說：看 User-Agent
+    pc = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140 Safari/537.36"}
+    assert home.get("/api/push", headers=pc).json()["mobile"] is False and dev["mobile"] is False
+    # 瀏覽器自己說是行動裝置（例如 iPad 的 User-Agent 會假裝成 Mac）：以它為準
+    r = home.post("/api/push", json={"subscription": Browser().sub, "mobile": True}, headers=pc)
+    assert r.json()["mobile"] is True and dev["mobile"] is True
+    assert home.get("/api/push", headers=pc).json()["mobile"] is True  # 之後不會被 User-Agent 改回去
+    # 清單：開著的、行動裝置排前面，並標出種類
+    _t, laptop = mod.auth.pair(mod.auth.new_code(), "筆電")
+    laptop.update(push=Browser("https://fcm.googleapis.com/fcm/send/pc").sub, mobile=False)
+    _t, idle = mod.auth.pair(mod.auth.new_code(), "沒開的")
+    rows = home.get("/api/push/devices").json()["devices"]
+    assert [(d["name"], d["on"], d["mobile"]) for d in rows] == [("Pixel 手機", True, True), ("筆電", True, False), ("沒開的", False, None)]
