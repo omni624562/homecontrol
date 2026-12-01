@@ -777,6 +777,34 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
   );
 }
 
+// 改名：同一台的兩筆記錄（IP、網址）一起改
+function RenameBox({ g, onDone }: { g: DevGroup; onDone: () => void }) {
+  const [name, setName] = useState(g.name);
+  const [busy, setBusy] = useState(false);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = name.trim();
+    if (!n || n === g.name) return;
+    setBusy(true);
+    try {
+      for (const m of g.members) await api("PATCH", `/api/auth/devices/${m.id}`, { name: m.from ? `${n.slice(0, 34)}（網址）` : n });
+      toast.success(`改名成「${n}」`);
+      onDone();
+    } catch (err) {
+      toast.error("沒有成功", { description: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="flex flex-wrap items-center gap-2" onSubmit={save}>
+      <Label htmlFor={`name-${g.id}`} className="text-sm text-muted-foreground">名字</Label>
+      <Input id={`name-${g.id}`} className="h-9 min-w-0 flex-1 basis-40" maxLength={34} value={name} onChange={(e) => setName(e.target.value)} />
+      <Button type="submit" variant="outline" size="sm" disabled={busy || !name.trim() || name.trim() === g.name}>改名</Button>
+    </form>
+  );
+}
+
 function RemoteCard() {
   const [r, setR] = useState<RemoteInfo | null>(null);
   const [p, setP] = useState<PasskeyInfo | null>(null);
@@ -790,6 +818,7 @@ function RemoteCard() {
   const [showHome, setShowHome] = useState(false);
   const [invite, setInvite] = useState<{ url: string; qr: string; until: number } | null>(null); // 加一台裝置的 QR code
   const [inviteName, setInviteName] = useState("");
+  const [renaming, setRenaming] = useState(false); // 這台裝置的改名框
   const [wide] = useState(() => typeof matchMedia !== "undefined" && matchMedia("(min-width: 1280px)").matches);
   const load = () => Promise.all([
     api<RemoteInfo>("GET", "/api/remote").then(setR).catch(() => setR(null)),
@@ -871,9 +900,11 @@ function RemoteCard() {
               <p className="rounded-xl bg-muted p-3 text-sm leading-relaxed text-muted-foreground">這台是 Wi-Fi 自動認得的（或樹莓派本機），在外面不算數。要在外面用，先到「安全與備份 → 新增裝置」用配對碼配對一次。</p>
             ) : (
               <div className={cn("space-y-2.5 rounded-xl p-3.5", curState === "ok" ? "bg-emerald-50 dark:bg-emerald-500/10" : curState === "todo" ? "bg-amber-50 dark:bg-amber-500/10" : "bg-muted")}>
-                <p className="text-base font-bold">
-                  {cur.name}：{curState === "ok" ? "在外面可以用" : curState === "todo" ? "在外面還不能用" : "只在家用"}
+                <p className="flex flex-wrap items-center gap-x-2 text-base font-bold">
+                  <span>{cur.name}：{curState === "ok" ? "在外面可以用" : curState === "todo" ? "在外面還不能用" : "只在家用"}</span>
+                  <button type="button" className="text-sm font-normal text-muted-foreground underline underline-offset-2" onClick={() => setRenaming((v) => !v)}>改名</button>
                 </p>
+                {renaming && <RenameBox g={cur} onDone={() => { setRenaming(false); load(); }} />}
                 {curState !== "home" && (
                   <div className="flex flex-col gap-1 xl:flex-row xl:flex-wrap xl:gap-x-5">
                     <Check ok={!!cur.eff.remote}>核准在外面用</Check>
@@ -961,6 +992,11 @@ function RemoteCard() {
                       </div>
                       {isOpen && (
                         <div className="space-y-2.5 border-t bg-muted/40 px-3 py-3">
+                          <RenameBox key={g.name} g={g} onDone={load} />
+                          <p className="text-sm text-muted-foreground">
+                            {g.members.map((m) => `${g.members.length > 1 ? (m.from ? "網址那邊：" : "家裡 IP 那邊：") : ""}${when(m.created)} 配對・上次用 ${when(m.last_seen)}`).join("；")}
+                            {g.members.length === 1 && !d.remote && "（只在家裡用的記錄）"}
+                          </p>
                           <div className="flex items-center justify-between gap-3 xl:hidden">
                             <span>核准在外面用</span>
                             <Switch checked={!!d.remote} disabled={!r.on || !!busy} aria-label={`${g.name} 核准在外面用`}
