@@ -1585,6 +1585,7 @@ class Hub(PresenceMixin, OwedMixin):
             return
         self.face_log.add({"camera": cam.get("name"), "kind": "pet", "name": word, "sim": None})
         if cam.get("pet_notify"):
+            self.notifier.mark("door", self.clip_link(cam["id"], now))
             self.notifier.send(f"{cam.get('name')}看到{word}", f"{datetime.now().strftime('%H:%M')} 看到{word}")
 
     def analyze_pose(self, jpeg: bytes, objects: list[dict[str, Any]] | None = None, detect: bool = False) -> list[dict[str, Any]]:
@@ -1643,6 +1644,7 @@ class Hub(PresenceMixin, OwedMixin):
             thumb = b""
         self.face_log.add({"camera": cam.get("name"), "kind": "fall", "sim": None}, thumb)
         if self._face_once(f"{cam['id']}:fall", camera.ALERT_GAP, now):
+            self.notifier.mark("urgent", self.clip_link(cam["id"], now))
             self.notifier.send("⚠️ 可能有人跌倒", f"{cam.get('name')} {datetime.now().strftime('%H:%M')} 看到有人站著突然倒下，"
                                f"超過 {vision.FALL_HOLD} 秒沒起來。請確認一下；照片在「設定 → 認臉 → 攝影機紀錄」", "urgent")
             self._second_opinion(cam, "可能有人跌倒（站著突然倒下、一直沒起來）", jpeg)
@@ -1820,6 +1822,7 @@ class Hub(PresenceMixin, OwedMixin):
                 entry["desc"] = desc[:150]
                 self.face_log.prune()  # 存檔
         if notify:
+            self.notifier.mark("door", self.clip_link(cam["id"], entry.get("t")))
             self.notifier.send(notify[0], f"{notify[1]}・{desc}" if desc else notify[1])
 
     def _zone_fire(self, cam: dict[str, Any], item: dict[str, Any], label: str, act: dict[str, Any], now: float, jpeg: bytes | None = None) -> None:
@@ -1840,6 +1843,7 @@ class Hub(PresenceMixin, OwedMixin):
         if scene and (not act.get("dark") or self.is_dark()) and self._face_once(f"{key}:scene", 60, now):
             self._presence_scene(scene, f"{name}：{label}")
         if mode == "always" and not wait:
+            self.notifier.mark("door", self.clip_link(cam["id"], now))
             self.notifier.send(f"{name}：{label}", at)
         elif mode == "away":
             if self.everyone_out() and key not in self._zone_pending:
@@ -1859,6 +1863,7 @@ class Hub(PresenceMixin, OwedMixin):
             elif now - x["t"] >= camera.ARRIVE_WAIT:
                 del self._zone_pending[key]
                 desc = (x.get("entry") or {}).get("desc")
+                self.notifier.mark("door", "/#cameras")
                 self.notifier.send(x["title"], f"{x['msg']}{'・' + desc if desc else ''}，之後 {camera.ARRIVE_WAIT // 60} 分鐘都沒有家人的手機連上 Wi-Fi、門口也沒認出家人", "urgent")
 
     # ---- 認臉：看到人時找臉，認出家人就做他的動作，不認得就通知 ----
@@ -1972,6 +1977,7 @@ class Hub(PresenceMixin, OwedMixin):
         thumb = self._zone_frame(v["app_jpeg"], {}) if v.get("app_jpeg") else None
         # 人走了才知道是不是同一個人：紀錄時間寫他「來的時候」，影片才看得到人（不是人走了以後的空畫面）
         self.face_log.add({"t": round(v["start"]), "camera": name, "kind": "stranger", "name": f"今天第 {n} 次出現（{times}）", "sim": None}, thumb or None)
+        self.notifier.mark("door", self.clip_link(cid, v["start"]))
         self.notifier.send(f"{name}：同一個不認得的人今天第 {n} 次出現", f"{times}；臉沒拍清楚，是用穿著、身形判斷的，可能是家人換了衣服")
 
 
@@ -2007,6 +2013,7 @@ class Hub(PresenceMixin, OwedMixin):
                 v["known"].add(pid)
                 self.face_log.add({"camera": cam.get("name"), "kind": "guest", "name": name, "sim": round(sim, 2)})
                 if g.get("notify", True) and self._face_once(f"{pid}:guest", FACE_COOL, now):
+                    self.notifier.mark("door", self.clip_link(cam["id"], now))
                     self.notifier.send(f"{name}（訪客）來了", f"{cam.get('name')} {datetime.now().strftime('%H:%M')} 認出是 {name}")
             return
         person = next((p for p in self.people_report() if p["id"] == pid), None)
@@ -2053,6 +2060,7 @@ class Hub(PresenceMixin, OwedMixin):
         cfg = (self.store.data["settings"].get("face_actions") or {}).get(pid) or {}
         at = datetime.now().strftime("%H:%M")
         if cfg.get("notify"):
+            self.notifier.mark("family", "/#cameras")
             self.notifier.send(f"{name}回到家了", f"門口攝影機 {at} 認出 {name}")
 
     def _face_leave(self, pid: str, name: str, now: float) -> None:
@@ -2067,6 +2075,7 @@ class Hub(PresenceMixin, OwedMixin):
             return
         risky = [self.name(p) for p in on if self.store.meta(p.id).risky]
         names = "、".join(self.name(p) for p in on[:8]) + (f" 等 {len(on)} 個" if len(on) > 8 else "")
+        self.notifier.mark("family", "/")
         self.notifier.send(f"{name}要出門了嗎？", f"家裡只剩你，還開著：{names}" + (f"（{'、'.join(risky)} 是高風險電器）" if risky else "")
                            + "。要關的話打開家庭中控的「出門前檢查」", "high" if risky else "default")
 
@@ -2104,6 +2113,7 @@ class Hub(PresenceMixin, OwedMixin):
             lit = f"已經打開「{self.name(light)}」5 分鐘。"
         where = cam.get("name") or cam["host"]
         title = "⚠️ 沒人在家，有不認得的人" if away else ("⚠️ 半夜有不認得的人" if late else "門口有不認得的人")
+        self.notifier.mark("door", self.clip_link(cam["id"], now))
         self.notifier.send(title, f"{where} {datetime.now().strftime('%H:%M')} 看到看得清楚、但不認得的臉"
                            f"（跟登記的家人、訪客都不像）。{lit}照片在「設定 → 攝影機 → 認臉紀錄」，只有有權限的裝置看得到",
                            "urgent" if away or late else "high")
@@ -2211,6 +2221,7 @@ class Hub(PresenceMixin, OwedMixin):
             self._cam_alert[cid] = now
             self._cam_quiet[cid] = now
             at = datetime.fromtimestamp(seen).strftime("%H:%M")
+            self.notifier.mark("urgent", self.clip_link(cid, seen))
             self.notifier.send("⚠️ 沒人在家，但攝影機看到人",
                                f"{name}在 {at} 看到有人，之後 {camera.ARRIVE_WAIT // 60} 分鐘都沒有家人的手機連上 Wi-Fi。"
                                "如果是家人沒帶手機（或手機沒開 Wi-Fi）就不用理會；這個人一直在的話不會再通知，"
@@ -2319,6 +2330,7 @@ class Hub(PresenceMixin, OwedMixin):
             name = cam.get("name") or cam["id"]
             dur = f"{gap // 60} 小時 {gap % 60} 分鐘" if gap >= 60 else f"{gap} 分鐘"
             self.face_log.add({"camera": name, "kind": "zone", "name": f"{dur}沒看到人走動", "sim": None})
+            self.notifier.mark("urgent", "/#cameras")
             self.notifier.send(f"⚠️ {name}：{dur}沒看到人走動",
                                f"{local.strftime('%H:%M')}・家裡有人（手機在家）" + (f"，平常最久大約 {usual} 分鐘" if usual else "") + "。打開 App 看現在的畫面", "urgent")
             self._second_opinion(cam, f"{dur}沒看到人走動（家裡有人）")
@@ -2355,6 +2367,7 @@ class Hub(PresenceMixin, OwedMixin):
             level = cfg.get(kind, SOUND_DEFAULT.get(kind, "normal"))
             if level != "off":
                 icon = "🔥 " if kind == "alarm" else "⚠️ " if level == "urgent" else ""
+                self.notifier.mark("door", self.clip_link(cam["id"], t))
                 self.notifier.send(f"{icon}{name}：{label}", f"{datetime.fromtimestamp(t).strftime('%H:%M')}・打開 App 的攝影機紀錄可以聽前後 10 秒",
                                    "urgent" if level == "urgent" else "normal")
 
@@ -2376,6 +2389,7 @@ class Hub(PresenceMixin, OwedMixin):
             if txt:
                 name = cam.get("name") or cam["id"]
                 self.face_log.add({"camera": name, "kind": "zone", "name": f"Claude 看了：{txt[:120]}", "sim": None})
+                self.notifier.mark("door", "/#cameras")
                 self.notifier.send(f"{name}：Claude 看了", txt)
 
         self._spawn(go())
@@ -2520,6 +2534,14 @@ class Hub(PresenceMixin, OwedMixin):
                 at = max(c.get("live", 0), c.get("list", 0))
                 if self.locator.feed(mac, at, c.get("node"), c.get("rssi")) and mac in self.locator.training:
                     self._dirty = True
+
+    @staticmethod
+    def clip_link(cam_id: Any, t: Any = None) -> str:
+        """推播通知點了要開的畫面：那台攝影機、那個時間的錄影。"""
+        try:
+            return f"/#cameras/clip/{cam_id}/{int(float(t if t is not None else time.time()))}"
+        except (TypeError, ValueError):
+            return "/#cameras"
 
     def locate_rooms(self) -> list[dict[str, str]]:
         """可以教的房間：訊號地圖上畫的房間（比較完整），沒畫就用插座的房間。同名的加編號。"""

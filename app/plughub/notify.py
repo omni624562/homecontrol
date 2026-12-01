@@ -55,6 +55,22 @@ class Notifier:
         self.error: str | None = None  # 最近一次 LINE 推播失敗的原因
         self._info: tuple[float, dict] | None = None
         self.on_send: Callable[[str], None] | None = None  # 使用統計：送了哪一種通知
+        # 其他通道（網頁推播）：每則通知都會叫一次 (標題, 內容, 重要程度, 分類, 點了要開哪裡)
+        self.listeners: list[Callable[[str, str, str, str | None, str | None], None]] = []
+        self._mark = threading.local()
+
+    def mark(self, cat: str, link: str | None = None) -> None:
+        """下一則通知（同一個執行緒裡的下一次 send）是哪一類、點了要開哪個畫面。給推播用；LINE 不看這個。"""
+        self._mark.v = (cat, link)
+
+    def _fan(self, title: str, message: str, priority: str) -> None:
+        cat, link = getattr(self._mark, "v", (None, None))
+        self._mark.v = (None, None)
+        for f in self.listeners:
+            try:
+                f(title, message, priority, cat, link)
+            except Exception:  # noqa: BLE001  別的通道出錯不能影響 LINE
+                _LOGGER.exception("通知的其他通道出錯")
 
     # ---- 權杖 ----
     def _secrets(self) -> dict:
@@ -117,6 +133,7 @@ class Notifier:
         """可以從任何執行緒呼叫（垃圾車、停水停電是在背景執行緒裡查的）。"""
         _LOGGER.info("通知：%s｜%s", title, message)
         self._count(title)
+        self._fan(title, message, priority)
         if self._token():
             threading.Thread(target=self._push, args=(title, message, priority), daemon=True).start()
 
@@ -124,6 +141,7 @@ class Notifier:
         """在這個執行緒裡送完才回來（程式馬上要結束時用）。"""
         _LOGGER.info("通知：%s｜%s", title, message)
         self._count(title)
+        self._fan(title, message, priority)
         if self._token():
             self._push(title, message, priority)
 

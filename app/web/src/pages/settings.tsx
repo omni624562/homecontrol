@@ -24,7 +24,7 @@ import { ArriveRules } from "@/components/arrive-rules";
 import { PatrolRows } from "@/components/patrol-rows";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
-import { askNotify, disablePush, enablePushQuiet, pushHere, pushSupported, type PushInfo } from "@/lib/push";
+import { askNotify, disablePush, enablePush, enablePushQuiet, pushHere, pushSupported, type PushInfo } from "@/lib/push";
 import { SetupList, UsageList, useSetup } from "@/components/setup-bits";
 import { pad2 } from "@/lib/format";
 import { useHub } from "@/lib/hub";
@@ -1155,6 +1155,68 @@ function RemoteCard() {
   );
 }
 
+// 推播通知：這台裝置自己選要收哪幾類（LINE 照常發全部）。內容只有文字，點了開到對應的畫面
+function PushRows() {
+  const [i, setI] = useState<PushInfo | null>(null);
+  const [here, setHere] = useState(false);
+  const [list, setList] = useState<{ id: string; name: string; owner: string | null; current: boolean; on: boolean; cats: string[] }[]>([]);
+  const [busy, setBusy] = useState("");
+  const load = () => Promise.all([
+    api<PushInfo>("GET", "/api/push").then(setI).catch(() => {}),
+    pushHere().then(setHere).catch(() => setHere(false)),
+    api<{ devices: typeof list }>("GET", "/api/push/devices").then((x) => setList(x.devices)).catch(() => {}),
+  ]);
+  useEffect(() => { load(); }, []);
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy("");
+    }
+  };
+  if (!i) return null;
+  const on = i.on && here;
+  const cats = i.cats || [];
+  const others = list.filter((d) => d.on);
+  return (
+    <>
+      <SRow wrap label="推播通知（這台裝置）"
+        hint={!pushSupported() ? "這個瀏覽器不支援推播（iPhone 要先把家庭中控加到主畫面）"
+          : !i.can ? "這台是 Wi-Fi 自動認得的，沒有自己的通行證：先用「裝置與權限 → 加一台」配對一次"
+            : on ? "打開了，下面選這台要收哪幾類。LINE 照常發，不受這裡影響"
+              : "直接送到這台的通知列，點了會開到那段錄影。LINE 照常發，不受這裡影響"}>
+        {pushSupported() && i.can && (on ? (
+          <>
+            <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("test", async () => { await api("POST", "/api/push/test"); toast.success("送出了：看這台的通知"); })}>送測試通知</Button>
+            <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => run("off", async () => { await disablePush(); toast.success("這台的推播關掉了"); })}>關掉</Button>
+          </>
+        ) : (
+          <Button size="sm" disabled={!!busy} onClick={() => run("on", async () => {
+            await enablePush();
+            if (!cats.length) await api("PUT", "/api/push", { cats: ["urgent"] }); // 先幫它開「緊急」，其他自己選
+            toast.success("推播打開了", { description: "應該會收到一則「推播設定好了」的通知" });
+          })}>{busy === "on" && <Loader2 className="animate-spin" />}打開推播</Button>
+        ))}
+      </SRow>
+      {on && (i.all || []).map((c) => (
+        <SRow key={c.id} label={<span className="pl-4">{c.name}</span>} hint={<span className="pl-4">{c.hint}{c.locked && "・這台不能看攝影機，收不到這一類"}</span>}>
+          <Switch checked={cats.includes(c.id)} disabled={!!busy || c.locked} aria-label={`推播：${c.name}`}
+            onCheckedChange={(v) => run("cat", async () => { setI(await api<PushInfo>("PUT", "/api/push", { cats: v ? [...cats, c.id] : cats.filter((x) => x !== c.id) })); })} />
+        </SRow>
+      ))}
+      <SRow label="哪些裝置開了推播"
+        hint={<>
+          {others.length ? others.map((d) => `${d.name}${d.current ? "（這台）" : ""}：${d.cats.length ? d.cats.join("、") : "只收驗證碼"}`).join("；") : "還沒有裝置打開"}
+          <span className="block">要開關只能在那台裝置自己操作。內容經過 Google／Apple 的推播伺服器轉送（加密，它們看不到）；通知裡只有文字，不放畫面。插座、自動化、生活資訊這幾類之後再加。</span>
+        </>} />
+    </>
+  );
+}
+
 function JetsonCard() {
   const [v, setV] = useState<{ configured: boolean; ok?: boolean; error?: string | null; avg_ms?: number | null } | null>(null);
   const [r, setR] = useState<{ configured: boolean; ok?: boolean; error?: string | null } | null>(null);
@@ -1630,6 +1692,7 @@ export function SettingsPage() {
             </SRow>
               ) },
             ]} />
+            <PushRows />
           </SCard>);
   const lifeCard = (
           <SCard id="s-life" icon={CloudSun} title="天氣與生活資訊">

@@ -47,7 +47,7 @@ GET/PUT /api/remote        在外面用：網址、轉送、總開關 {"on"}
 GET/PUT /api/passkeys      通行金鑰（從外面連一律要按指紋）：{"hours"}；POST …/register/options、…/register {"credential","name"} 登記；
                            DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/allow/{裝置} 讓那台 10 分鐘內從外面新增；
                            POST …/push-code 把驗證碼推播回這台、…/push-code/verify {"code"} 對了就能新增
-GET/POST/DELETE /api/push  這台裝置的網頁推播訂閱（POST {"subscription"}）；GET /sw.js 推播用的 service worker
+GET/POST/DELETE /api/push  這台裝置的網頁推播訂閱（POST {"subscription"}）；PUT {"cats"} 要收哪幾類通知；POST /api/push/test；GET /api/push/devices；GET /sw.js 推播用的 service worker
 POST …/auth/options、…/auth {"credential"} 驗證
 GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證（不用配對）
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
@@ -68,6 +68,7 @@ import math
 import os
 import re
 import secrets
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -855,10 +856,100 @@ def _push_send(device: dict[str, Any], payload: dict[str, Any]) -> None:
         raise HTTPException(502, str(err)) from err
 
 
+# 推播通知的分類：每台裝置自己選要收哪幾類（LINE 照常發全部，不受影響）
+PUSH_CATS: dict[str, tuple[str, str]] = {
+    "urgent": ("緊急", "跌倒、警報聲、沒人在家卻有人進門、高風險電器關不掉"),
+    "door": ("門口和攝影機", "有人來、陌生人、訪客、偵測到的事"),
+    "family": ("家人動態", "家人回家、要出門了"),
+}
+PUSH_NEED_VIEW = {"door"}  # 這幾類跟攝影機畫面有關：只有可以看攝影機的裝置才收
+
+
+def push_cat(title: str, priority: str, cat: str | None) -> str | None:
+    """這則通知算哪一類（None = 目前不推播）。重要程度是 urgent、或標題有警示符號的，一律算緊急。"""
+    if priority == "urgent" or title.lstrip().startswith(("⚠️", "🔥")):
+        return "urgent"
+    return cat if cat in PUSH_CATS else None
+
+
+def _push_one(device: dict[str, Any], payload: dict[str, Any]) -> None:
+    try:
+        push.send(device["push"], payload)
+    except pushmod.Gone:
+        device.pop("push", None)  # 訂閱失效（清了瀏覽器資料、移除 App）：清掉，畫面上會顯示沒開
+        auth.save()
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("推播沒送到「%s」：%s", device.get("name"), err)
+
+
+def _push_fanout(title: str, message: str, priority: str, cat: str | None, link: str | None) -> None:
+    """每則通知都會經過這裡：推給選了這一類的裝置。內容只有文字（不放畫面），點了再開 App 看。"""
+    cat = push_cat(title, priority, cat)
+    if cat is None:
+        return
+    viewers = set(hub.cameras.viewers)
+    payload = {"title": title, "body": message[:300], "url": link or "/", "tag": f"{cat}:{title[:40]}",
+               "actions": [{"action": "open", "title": "看錄影" if link and "/clip/" in link else "打開"}]}
+    for d in list(auth.devices):
+        if not d.get("push") or cat not in (d.get("push_cats") or []):
+            continue
+        if cat in PUSH_NEED_VIEW and not (_same(d["id"]) & viewers):
+            continue
+        threading.Thread(target=_push_one, args=(d, payload), daemon=True).start()
+
+
+hub.notifier.listeners.append(_push_fanout)
+
+
+def _push_info(request: Request) -> dict[str, Any]:
+    device = getattr(request.state, "device", None)
+    real = bool(device and "hash" in device)
+    can_view = _can_view(request)
+    return {"key": push.public_key(), "can": real, "on": bool(real and device.get("push")),
+            "cats": [c for c in (device.get("push_cats") or []) if c in PUSH_CATS] if real else [],
+            "all": [{"id": k, "name": n, "hint": h, "locked": k in PUSH_NEED_VIEW and not can_view} for k, (n, h) in PUSH_CATS.items()]}
+
+
 @app.get("/api/push")
 def push_get(request: Request) -> dict[str, Any]:
-    device = getattr(request.state, "device", None)
-    return {"key": push.public_key(), "can": bool(device and "hash" in device), "on": bool(device and device.get("push"))}
+    return _push_info(request)
+
+
+@app.put("/api/push")
+def push_put(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """這台裝置要收哪幾類通知：{"cats": ["urgent", "door"]}。要先打開推播（POST /api/push）。"""
+    device = _push_device(request)
+    if not device.get("push"):
+        raise HTTPException(409, "這台還沒打開推播")
+    cats = [c for c in PUSH_CATS if c in (body.get("cats") or [])]
+    if any(c in PUSH_NEED_VIEW for c in cats) and not _can_view(request):
+        raise HTTPException(403, "這一類跟攝影機有關，只有可以看攝影機的裝置才能收")
+    device["push_cats"] = cats
+    auth.save()
+    return _push_info(request)
+
+
+@app.post("/api/push/test")
+def push_test(request: Request) -> dict[str, Any]:
+    device = _push_device(request)
+    if not device.get("push"):
+        raise HTTPException(409, "這台還沒打開推播")
+    _push_send(device, {"title": "測試通知", "body": f"「{device['name']}」收得到推播", "url": "/#settings/s-notify", "tag": "push-test",
+                        "actions": [{"action": "open", "title": "打開"}]})
+    return {"ok": True}
+
+
+@app.get("/api/push/devices")
+def push_devices(request: Request) -> dict[str, Any]:
+    """哪些裝置開了推播、各收哪幾類（同一台的幾筆記錄合成一列）。"""
+    out = []
+    for d in _devices(request):
+        recs = _records(d)
+        cats = [c for c in PUSH_CATS if any(c in (r.get("push_cats") or []) for r in recs if r.get("push"))]
+        if d["paired"]:
+            out.append({"id": d["id"], "name": d["name"], "owner": d["owner"], "current": d["current"], "on": d["push"],
+                        "cats": [PUSH_CATS[c][0] for c in cats]})
+    return {"devices": out}
 
 
 @app.post("/api/push")
@@ -871,8 +962,8 @@ def push_subscribe(request: Request, body: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(400, str(err)) from err
     device["push"] = sub
     auth.save()
-    _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」之後可以用推播收驗證碼", "url": "/#settings/s-devices", "tag": "push-on"})
-    return push_get(request)
+    _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」收得到推播了", "url": "/#settings/s-notify", "tag": "push-on"})
+    return _push_info(request)
 
 
 @app.delete("/api/push")
