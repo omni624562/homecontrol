@@ -1190,6 +1190,10 @@ async def update_room(room_id: str, body: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(404, "沒有這個區域")
     if body.get("name", "").strip():
         room["name"] = body["name"].strip()
+        # 同一個房間在地圖上也有一份名字：一起改，免得兩邊對不上
+        for r in (store.data.get("floorplan") or {}).get("rooms") or []:
+            if r.get("id") == room_id:
+                r["name"] = room["name"][:20]
     if body.get("icon"):
         room["icon"] = body["icon"]
     store.save()
@@ -1350,7 +1354,17 @@ async def put_floorplan(body: dict = Body(...)) -> dict[str, Any]:
     w = _num(body.get("w", fp["w"]), 200, 4000)
     h = _num(body.get("h", fp["h"]), 200, 4000)
     if "rooms" in body:
+        before = {r.get("id"): r.get("name") for r in fp.get("rooms") or []}
         fp["rooms"] = [_fp_room(r, w, h) for r in body["rooms"][:40]] if body["rooms"] is not None else None
+        # 房間的名字有兩份（插座的房間、地圖上的房間，同一個代碼）：在地圖上改了名字，插座那邊跟著改；
+        # 地圖送來的是舊名字（沒在這裡改過）就用插座那邊的，兩邊永遠一樣
+        for r in fp["rooms"] or []:
+            plug_room = store.room(r["id"])
+            if plug_room and r["name"] and r["name"] != plug_room["name"]:
+                if r["name"] != before.get(r["id"]):
+                    plug_room["name"] = r["name"]
+                else:
+                    r["name"] = plug_room["name"][:20]
     if "walls" in body:  # 實牆：線段
         fp["walls"] = [{"id": str(x.get("id"))[:20], "x1": _num(x.get("x1"), 0, w), "y1": _num(x.get("y1"), 0, h),
                         "x2": _num(x.get("x2"), 0, w), "y2": _num(x.get("y2"), 0, h),
