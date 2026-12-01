@@ -505,7 +505,7 @@ async def auth_devices(request: Request) -> dict[str, Any]:
     online = {m for m in hub.router.clients if hub.router.online(m)}
     left = {d["id"]: passkeys.left(d) for d in auth.devices}
     return {
-        "devices": [{**d, "pk_left": left.get(d["id"], 0)} for d in auth.public(device["id"] if device else None)],
+        "devices": [{**d, "pk_left": left.get(d["id"], 0), "key": bool(passkeys.of(d["id"]))} for d in auth.public(device["id"] if device else None)],
         "passkey": passkeys.required(),
         # 自動認得的（不用配對）
         "trusted": [{"mac": m, "name": n, "online": m in online, "current": bool(device and device["id"] == f"mac:{m}")}
@@ -540,6 +540,13 @@ def _pk_prune() -> None:
 
 
 _pk_prune()  # 啟動時也對一次（以前驗過但沒記是哪一把的，一律重驗）
+# 以前登記的通行金鑰沒記是哪台裝置的：從「這台是用哪一把驗的」對回去
+for _k in passkeys.keys:
+    if "device" not in _k:
+        _d = next((d for d in auth.devices if d.get("pk_key") == _k["id"]), None) or next((d for d in auth.devices if d.get("name") == _k.get("name")), None)
+        if _d:
+            _k["device"] = _d["id"]
+            passkeys.save()
 
 
 def _pk_who(request: Request) -> str:
@@ -615,6 +622,18 @@ def passkeys_remove(key_id: str, request: Request) -> dict[str, Any]:
     return passkeys_get(request)
 
 
+@app.delete("/api/passkeys/device/{device_id}")
+def passkeys_remove_of(device_id: str) -> dict[str, Any]:
+    """移除某台裝置登記的通行金鑰（那台馬上要重新設定才能在外面用）。"""
+    mine = passkeys.of(device_id)
+    if not mine:
+        raise HTTPException(404, "這台沒有通行金鑰")
+    for k in mine:
+        passkeys.remove(k["id"])
+    _pk_prune()
+    return {"ok": True}
+
+
 @app.post("/api/passkeys/allow/{device_id}")
 def passkeys_allow(device_id: str, request: Request) -> dict[str, Any]:
     """讓某台裝置在 10 分鐘內從外面新增它自己的通行金鑰。只有已經信任的裝置（在家、VPN，或在外面按過指紋）叫得到這裡。"""
@@ -664,7 +683,7 @@ def push_subscribe(request: Request, body: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(400, str(err)) from err
     device["push"] = sub
     auth.save()
-    _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」之後可以用推播收驗證碼", "url": "/#settings/s-passkey", "tag": "push-on"})
+    _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」之後可以用推播收驗證碼", "url": "/#settings/s-remote", "tag": "push-on"})
     return push_get(request)
 
 
