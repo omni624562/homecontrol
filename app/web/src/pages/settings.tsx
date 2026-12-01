@@ -868,7 +868,7 @@ function PasskeyCard() {
       <div className="space-y-3 px-4 py-3.5 sm:px-5">
         <p className="text-sm leading-relaxed text-muted-foreground">
           打開後，從外面連進來除了要是核准過的裝置，還要用手機的指紋（或臉、螢幕鎖）確認一次；在家裡不受影響。指紋不會離開手機，這裡只存公鑰。
-          {!p.keys.length && " 先登記至少一把才能打開；建議再登記一把備用（第二支手機或實體金鑰）。"}
+          {!p.keys.length && " 右上角的開關要先登記至少一把才能打開；建議再登記一把備用（第二支手機或實體金鑰）。"}
         </p>
         {!p.supported ? (
           <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">這個版本沒有裝通行金鑰要用的套件。</p>
@@ -876,8 +876,12 @@ function PasskeyCard() {
           <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">路由器沒有開 DDNS。通行金鑰要綁在網址上，沒有網址不能用。</p>
         ) : !p.here ? (
           <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            通行金鑰綁在網址上，現在這頁是用別的位址（IP）開的，不能新增或試按。請改用這個網址開：
-            <a className="mt-1 block break-all font-mono underline" href={url || `https://${p.host}`}>{url || `https://${p.host}`}</a>
+            通行金鑰綁在網址上，現在這頁是用別的位址（IP）開的，所以不能新增、試按，上面的開關也還不能開。按下面的按鈕用網址重新打開這一頁（會自動配對，不用再輸入配對碼），再按「新增通行金鑰」。
+            <span className="mt-1 block break-all font-mono">{url || `https://${p.host}`}</span>
+            <Button className="mt-2" size="sm" disabled={!!busy} onClick={() => run("go", async () => {
+              const { code } = await api<{ code: string }>("POST", "/api/auth/code");
+              location.href = `${url || `https://${p.host}`}/?pair=${code}#settings/s-passkey`;
+            })}>{busy === "go" && <Loader2 className="animate-spin" />}用網址打開這一頁</Button>
           </p>
         ) : !passkeySupported() ? (
           <p className="text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>
