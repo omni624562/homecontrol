@@ -9,7 +9,7 @@ import { askNotify, enablePushQuiet, isMobile } from "@/lib/push";
 import { bindAtHome, keepProving, prove } from "@/lib/devkey";
 
 // 配對：區網裡的裝置要先輸入一次 6 位數配對碼，才能控制插座。
-// 配對碼從已經配對的裝置（設定 → 安全與備份）或手機通知拿。
+// 配對碼從已經配對的裝置（設定 → 裝置與權限 → 進階）或手機通知拿。
 
 interface AuthStatus {
   paired: boolean;
@@ -263,7 +263,7 @@ function PairScreen({ canSend, onDone }: { canSend: boolean; onDone: () => void 
         <div className="space-y-2 border-t pt-4 text-sm leading-relaxed text-muted-foreground">
           <p>家人的手機在「網路裝置 → 誰在家」登記後會自動認得，不用配對碼；家裡的平板可以在網路裝置裡打開「不用配對」。</p>
           <p className="font-medium text-foreground">配對碼在哪裡？</p>
-          <p>在已經能用的手機或電腦：設定 → 安全與備份 →「新增裝置」。更快的方式是請它在「設定 → 裝置與權限」按「加一台」，產生 QR code 給這台掃。</p>
+          <p>在已經能用的手機或電腦：設定 → 裝置與權限 → 進階 →「新增裝置」。更快的方式是請它在「設定 → 裝置與權限」按「加一台」，產生 QR code 給這台掃。</p>
           {canSend && (
             <Button variant="outline" size="sm" onClick={send}><Send />傳配對碼到手機通知</Button>
           )}

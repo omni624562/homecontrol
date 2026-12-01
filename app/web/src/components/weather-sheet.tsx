@@ -98,7 +98,7 @@ export function WeatherSheet({ open, onClose, inline }: { open: boolean; onClose
           ) : (
             <p className="py-6 text-center text-muted-foreground">{w.error ? `查不到天氣：${w.error}` : "查詢中，等幾秒…"}</p>
           )}
-          <Button asChild className="w-full" onClick={onClose}><a href="#settings">到設定貼上授權碼</a></Button>
+          <Button asChild className="w-full" onClick={onClose}><a href="#settings/s-life">到設定貼上授權碼</a></Button>
         </div>
       </Sheet>
     );
