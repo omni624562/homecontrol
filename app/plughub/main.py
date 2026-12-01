@@ -439,6 +439,10 @@ async def auth_handoff_claim(request: Request, body: dict = Body(...)) -> Respon
         raise HTTPException(403, "這個連結過期或用過了，回原本那一頁再按一次")
     token, device = got
     if device.get("from"):
+        # 同一台裝置、同一個瀏覽器自己帶過來的：原本能看攝影機的話，網址這邊也能看（用 QR code 邀請的新裝置不會有）
+        if device["from"] in hub.cameras.viewers and device["id"] not in hub.cameras.viewers:
+            hub.cameras.viewers.append(device["id"])
+            hub.cameras.save()
         _LOGGER.info("裝置換到網址：%s", device["name"])
         hub.notifier.send("有裝置改用網址開", f"「{device['name']}」用通行碼配對了網址這一邊；不是你的話到設定 → 已配對的裝置移除")
     else:

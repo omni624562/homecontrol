@@ -429,3 +429,19 @@ def test_invite_expires_and_names_from_browser(data_dir):
     tok = a.invite_new("x")
     clock.t += INVITE_TTL + 1
     assert a.handoff_claim(tok) is None
+
+
+def test_api_handoff_keeps_camera_permission_but_invite_does_not(mod):
+    vpn, _t, src = paired(mod, HOME, "https://10.0.2.5:8443")
+    mod.hub.cameras.viewers = [src["id"]]
+    out = mk(mod, OUT)
+    out.post("/api/auth/handoff/claim", json={"token": vpn.post("/api/auth/handoff").json()["token"]})
+    twin = next(d for d in mod.auth.devices if d.get("from") == src["id"])
+    assert twin["id"] in mod.hub.cameras.viewers  # 同一台自己帶過來的：照舊能看
+    new = mk(mod, OUT)
+    new.post("/api/auth/handoff/claim", json={"token": vpn.post("/api/auth/invite", json={"base": ORIGIN}).json()["url"].split("handoff=")[1].split("#")[0]})
+    invited = mod.auth.devices[-1]
+    assert invited["from"] is None and invited["id"] not in mod.hub.cameras.viewers  # 邀請來的新裝置：要另外開權限
+    # 手動把兩筆合併，不會因此拿到看攝影機的權限
+    assert vpn.patch(f"/api/auth/devices/{invited['id']}", json={"from": None}).status_code == 200
+    assert invited["id"] not in mod.hub.cameras.viewers
