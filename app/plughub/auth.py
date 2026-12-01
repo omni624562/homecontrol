@@ -239,7 +239,7 @@ class Auth:
     def public(self, current: str | None = None) -> list[dict[str, Any]]:
         return [
             {"id": d["id"], "name": d["name"], "created": d["created"], "last_seen": d["last_seen"], "current": d["id"] == current, "mac": d.get("mac"),
-             "remote": bool(d.get("remote")), "last_remote": d.get("last_remote"), "boot": self.booting(d)}
+             "remote": bool(d.get("remote")), "last_remote": d.get("last_remote"), "boot": self.booting(d), "push": bool(d.get("push"))}
             for d in self.devices
         ]
 
