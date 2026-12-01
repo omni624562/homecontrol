@@ -41,7 +41,10 @@ POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code �
 GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用）
 GET/PUT /api/remote        在外面用：網址、轉送、總開關 {"on"}
 GET/PUT /api/passkeys      通行金鑰（從外面連一律要按指紋）：{"hours"}；POST …/register/options、…/register {"credential","name"} 登記；
-                           DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/allow/{裝置} 讓那台 10 分鐘內從外面新增；POST …/auth/options、…/auth {"credential"} 驗證
+                           DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/allow/{裝置} 讓那台 10 分鐘內從外面新增；
+                           POST …/push-code 把驗證碼推播回這台、…/push-code/verify {"code"} 對了就能新增
+GET/POST/DELETE /api/push  這台裝置的網頁推播訂閱（POST {"subscription"}）；GET /sw.js 推播用的 service worker
+POST …/auth/options、…/auth {"credential"} 驗證
 GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證（不用配對）
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
 POST /api/backup            立刻備份 data/
@@ -77,6 +80,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import auth as authmod
 from . import passkey as passkeymod
+from . import push as pushmod
 from . import camera as camera_mod
 from . import vision as vision_mod
 from . import segment as segment_mod
@@ -107,6 +111,7 @@ hub.ideas = Ideas(hub)  # Claude 從習慣建議自動化（有金鑰才做）
 hub.assistant = assistant
 auth = authmod.Auth(DATA_DIR)
 passkeys = passkeymod.Passkeys(DATA_DIR)  # 從外面連一律要按指紋
+push = pushmod.Push(DATA_DIR)  # 網頁推播：把驗證碼送回同一台裝置
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -220,7 +225,7 @@ app.add_middleware(_Gzip)
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 # 不用配對就能用的：配對本身、健康檢查
 OPEN_PATHS = {"/api/auth", "/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff/claim", "/api/health", "/api/tls/ca.crt"}  # 根憑證是公開的，還沒配對的裝置也要能先裝
-PASSKEY_OPEN = {"/api/passkeys/auth/options", "/api/passkeys/auth"}  # 外面還沒按指紋的裝置只能做這兩件事
+PASSKEY_OPEN = {"/api/passkeys/auth/options", "/api/passkeys/auth", "/api/passkeys/push-code", "/api/passkeys/push-code/verify"}  # 外面還沒按指紋的裝置只能做這兩件事
 # 剛用通行碼換到網址的裝置：10 分鐘內可以從外面登記第一把通行金鑰（其他什麼都還不能做）
 PASSKEY_BOOT = {"/api/passkeys", "/api/passkeys/register/options", "/api/passkeys/register"}
 HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff", "/matterbridge"}  # 從外面不能配對、不能要配對碼、不能開 Matterbridge 管理頁
@@ -357,7 +362,7 @@ async def auth_status(request: Request) -> dict[str, Any]:
         need = ok and not passkeys.fresh(device)  # 通行證對了，但還要按指紋
         ok = ok and not need
         return {"paired": ok, "outside": True, "device": {"id": device["id"], "name": device["name"]} if ok and device else None,
-                "can_send": False, "locked_for": 0, **({"passkey": True, "enroll": auth.booting(device)} if need else {})}
+                "can_send": False, "locked_for": 0, **({"passkey": True, "enroll": auth.booting(device), "push": bool(device and device.get("push"))} if need else {})}
     device = auth.check(_token(request)) or _trusted(request)
     return {
         "paired": bool(device) or _is_local(request),
@@ -546,6 +551,103 @@ def passkeys_allow(device_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(404, "找不到這台裝置")
     by = getattr(request.state, "device", None)
     hub.notifier.send("允許新增通行金鑰", f"「{(by or {}).get('name') or '樹莓派本機'}」讓「{target['name']}」在 10 分鐘內新增通行金鑰。不是你的話到設定 → 已配對的裝置移除它")
+    return {"ok": True, "seconds": authmod.BOOT_S}
+
+
+# ---- 網頁推播：綁在這台裝置的這個瀏覽器上 ----
+
+
+def _push_device(request: Request) -> dict[str, Any]:
+    device = getattr(request.state, "device", None)
+    if not device or "hash" not in device:
+        raise HTTPException(409, "這台是 Wi-Fi 自動認得的（或樹莓派本機），沒有自己的通行證：先用配對碼配對一次，才能綁推播")
+    return device
+
+
+def _push_send(device: dict[str, Any], payload: dict[str, Any]) -> None:
+    try:
+        push.send(device["push"], payload)
+    except pushmod.Gone as err:
+        device.pop("push", None)
+        auth.save()
+        raise HTTPException(410, str(err)) from err
+    except pushmod.PushError as err:
+        raise HTTPException(502, str(err)) from err
+
+
+@app.get("/api/push")
+def push_get(request: Request) -> dict[str, Any]:
+    device = getattr(request.state, "device", None)
+    return {"key": push.public_key(), "can": bool(device and "hash" in device), "on": bool(device and device.get("push"))}
+
+
+@app.post("/api/push")
+def push_subscribe(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """這台裝置的瀏覽器訂閱推播（只有信任的環境叫得到：在家、VPN，或在外面按過指紋）。會先送一則試試看。"""
+    device = _push_device(request)
+    try:
+        sub = pushmod.clean(body.get("subscription"))
+    except pushmod.PushError as err:
+        raise HTTPException(400, str(err)) from err
+    device["push"] = sub
+    auth.save()
+    _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」之後可以用推播收驗證碼", "url": "/#settings/s-passkey", "tag": "push-on"})
+    return push_get(request)
+
+
+@app.delete("/api/push")
+def push_unsubscribe(request: Request) -> dict[str, Any]:
+    device = _push_device(request)
+    device.pop("push", None)
+    auth.save()
+    return push_get(request)
+
+
+# 推播驗證碼：手機在外面、沒有能用的通行金鑰時，把驗證碼推播回同一台（當初在信任環境訂閱的那個瀏覽器）
+PUSH_CODE_TTL = 10 * 60
+PUSH_CODE_TRIES = 5
+PUSH_CODE_PER_HOUR = 5
+_push_codes: dict[str, dict[str, Any]] = {}  # 裝置 → {"hash", "until", "fails"}
+_push_asked: dict[str, list[float]] = {}  # 裝置 → 最近一小時要過幾次
+
+
+@app.post("/api/passkeys/push-code")
+def passkeys_push_code(request: Request) -> dict[str, Any]:
+    device = _push_device(request)
+    if not device.get("push"):
+        raise HTTPException(409, "這台沒有打開推播")
+    now = time.time()
+    asked = _push_asked[device["id"]] = [t for t in _push_asked.get(device["id"], []) if now - t < 3600]
+    if asked and now - asked[-1] < 60:
+        raise HTTPException(429, "剛剛送過了，1 分鐘後再試")
+    if len(asked) >= PUSH_CODE_PER_HOUR:
+        raise HTTPException(429, "要太多次了，1 小時後再試")
+    asked.append(now)
+    code = f"{secrets.randbelow(10**8):08d}"
+    _push_codes[device["id"]] = {"hash": authmod._hash(code), "until": now + PUSH_CODE_TTL, "fails": 0}
+    _push_send(device, {"title": "家庭中控驗證碼", "body": f"{code[:4]} {code[4:]}（10 分鐘內有效）點這則通知就會自動填入。不是你要的話不用理它",
+                        "url": f"/?pkcode={code}", "tag": "pk-code"})
+    return {"ok": True, "expires_in": PUSH_CODE_TTL}
+
+
+@app.post("/api/passkeys/push-code/verify")
+def passkeys_push_code_verify(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """驗證碼對了：這台 10 分鐘內可以新增它的通行金鑰（跟別台幫它按「讓它新增」一樣）。"""
+    device = _push_device(request)
+    c = _push_codes.get(device["id"])
+    code = "".join(ch for ch in str(body.get("code") or "") if ch.isdigit())
+    if not c or c["until"] < time.time():
+        _push_codes.pop(device["id"], None)
+        raise HTTPException(403, "驗證碼過期了，再送一次")
+    if not secrets.compare_digest(authmod._hash(code), c["hash"]):
+        c["fails"] += 1
+        if c["fails"] >= PUSH_CODE_TRIES:
+            _push_codes.pop(device["id"], None)
+            raise HTTPException(403, "輸錯太多次，這組驗證碼作廢了，再送一次")
+        raise HTTPException(403, "驗證碼不對")
+    _push_codes.pop(device["id"], None)
+    auth.allow_boot(device["id"])
+    hub.notifier.send("允許新增通行金鑰", f"「{device['name']}」用推播驗證碼確認是同一台裝置，10 分鐘內可以新增通行金鑰。不是你的話到設定 → 已配對的裝置移除它")
     return {"ok": True, "seconds": authmod.BOOT_S}
 
 
@@ -2799,6 +2901,15 @@ async def index() -> FileResponse:
     return FileResponse(page, headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/sw.js")
+async def service_worker() -> Response:
+    """推播用的 service worker：要放在網站根目錄才管得到整個 App。只處理推播，不快取任何東西。"""
+    path = WEB / "sw.js"
+    if not path.exists():
+        raise HTTPException(404, "還沒編譯新版畫面")
+    return FileResponse(path, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/old")
 async def old_redirect() -> RedirectResponse:
     return RedirectResponse("/old/")
@@ -2814,12 +2925,6 @@ async def old_index() -> FileResponse:
 async def new_redirect() -> RedirectResponse:
     # 試用期間的網址：書籤改到首頁
     return RedirectResponse("/")
-
-
-@app.get("/sw.js")
-async def service_worker() -> FileResponse:
-    # service worker 要放在網站根目錄，才能管整個網站
-    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 class _Immutable(StaticFiles):

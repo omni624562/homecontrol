@@ -24,6 +24,7 @@ import { ArriveRules } from "@/components/arrive-rules";
 import { PatrolRows } from "@/components/patrol-rows";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
+import { disablePush, enablePush, pushHere, pushSupported, type PushInfo } from "@/lib/push";
 import { SetupList, UsageList, useSetup } from "@/components/setup-bits";
 import { pad2 } from "@/lib/format";
 import { useHub } from "@/lib/hub";
@@ -839,9 +840,14 @@ function PasskeyCard() {
   const [busy, setBusy] = useState("");
   const [drop, setDrop] = useState("");
   const [devs, setDevs] = useState<PairedDevice[]>([]);
+  const [pushOn, setPushOn] = useState<boolean | null>(null); // 這台的推播：伺服器記得、而且這個瀏覽器的訂閱還在
+  const [pushCan, setPushCan] = useState(false);
+  const loadPush = () => Promise.all([api<PushInfo>("GET", "/api/push"), pushHere().catch(() => false)])
+    .then(([i, here]) => { setPushCan(i.can); setPushOn(i.on && here); }).catch(() => {});
   const loadDevs = () => api<{ devices: PairedDevice[] }>("GET", "/api/auth/devices").then((x) => setDevs(x.devices)).catch(() => {});
   useEffect(() => {
     loadDevs();
+    loadPush();
     api<PasskeyInfo>("GET", "/api/passkeys").then(setP).catch(() => setP(null));
     api<RemoteInfo>("GET", "/api/remote").then((r) => setUrl(r.url)).catch(() => {});
   }, []);
@@ -913,6 +919,25 @@ function PasskeyCard() {
           toast.success("登記好了：這支手機在外面可以用指紋進來了");
         })}>{busy === "add" ? <Loader2 className="animate-spin" /> : <Plus />}新增通行金鑰</Button>
       </div>
+      <SRow label="這台裝置的推播（備用）" wrap
+        hint={!p.here ? "要用上面的網址開這一頁才能打開（推播綁在網址這一邊）"
+          : !pushSupported() ? "這個瀏覽器不支援推播（iPhone 要先把家庭中控加到主畫面）"
+          : !pushCan ? "這台是 Wi-Fi 自動認得的，要先用配對碼配對一次才能綁推播"
+          : pushOn ? "打開了。通行金鑰失效、人又在外面時，可以把驗證碼推播到這台，重新新增"
+          : "先打開備著：哪天通行金鑰失效、人又在外面，可以把驗證碼推播到這台，自己重新新增，不用找別台幫忙"}>
+        {p.here && pushSupported() && pushCan && (
+          <Button variant={pushOn ? "outline" : "default"} size="sm" disabled={!!busy || pushOn === null} onClick={() => run("push", async () => {
+            if (pushOn) {
+              await disablePush();
+              toast.success("這台的推播關掉了");
+            } else {
+              await enablePush();
+              toast.success("推播打開了", { description: "應該會收到一則「推播設定好了」的通知" });
+            }
+            await loadPush();
+          })}>{busy === "push" && <Loader2 className="animate-spin" />}{pushOn ? "關掉" : "打開推播"}</Button>
+        )}
+      </SRow>
       {devs.some((d) => d.remote && !d.pk_left && !d.current) && (
         <div className="px-4 py-3.5 sm:px-5">
           <p className="font-medium">人在外面、那台還沒有通行金鑰？</p>

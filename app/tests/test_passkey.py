@@ -294,7 +294,7 @@ def test_api_handoff_from_vpn_to_domain(mod):
 
     # 驗證過期後：用剛登記的那一把
     new["pk_at"] = 0
-    assert out.get("/api/auth").json() == {"paired": False, "outside": True, "device": None, "can_send": False, "locked_for": 0, "passkey": True, "enroll": False}
+    assert out.get("/api/auth").json() == {"paired": False, "outside": True, "device": None, "can_send": False, "locked_for": 0, "passkey": True, "enroll": False, "push": False}
     opts = out.post("/api/passkeys/auth/options").json()
     assert out.post("/api/passkeys/auth", json={"credential": k.get(opts)}).status_code == 200
 

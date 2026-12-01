@@ -14,6 +14,7 @@ interface AuthStatus {
   outside?: boolean;
   passkey?: boolean; // 在外面：通行證對了，但還要按指紋
   enroll?: boolean; // 剛換到網址：還沒有通行金鑰，可以在這裡新增第一把
+  push?: boolean; // 這台綁過推播：可以把驗證碼推播回來，自己重新新增通行金鑰
   can_send: boolean;
   locked_for: number;
 }
@@ -61,7 +62,7 @@ export function PairGate({ children }: { children: ReactNode }) {
     );
   if (!status) return null;
   if (status.paired) return <>{children}</>;
-  if (status.outside && status.passkey) return <PasskeyScreen enroll={!!status.enroll} onDone={() => location.reload()} onRefresh={load} />;
+  if (status.outside && status.passkey) return <PasskeyScreen enroll={!!status.enroll} push={!!status.push} onDone={() => location.reload()} onRefresh={load} />;
   if (status.outside) return <OutsideScreen />;
   return <PairScreen canSend={status.can_send} onDone={() => location.reload()} />;
 }
@@ -81,8 +82,40 @@ function OutsideScreen() {
 }
 
 // 從外面連進來：通行證對了，還要按一次指紋（通行金鑰）確認是本人
-function PasskeyScreen({ enroll, onDone, onRefresh }: { enroll: boolean; onDone: () => void; onRefresh: () => void }) {
+function PasskeyScreen({ enroll, push, onDone, onRefresh }: { enroll: boolean; push: boolean; onDone: () => void; onRefresh: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState(false);
+  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const check = async (c: string) => {
+    setNote(null);
+    try {
+      await api("POST", "/api/passkeys/push-code/verify", { code: c });
+      onRefresh(); // 對了：這個畫面會變成「新增通行金鑰」
+    } catch (e) {
+      setNote({ text: (e as Error).message, bad: true });
+    }
+  };
+  useEffect(() => {
+    // 點推播通知進來的：網址帶著驗證碼，自動填入
+    const c = new URLSearchParams(location.search).get("pkcode");
+    if (!c) return;
+    history.replaceState(null, "", location.pathname + location.hash);
+    setSent(true);
+    setCode(c);
+    check(c);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const sendCode = async () => {
+    setNote(null);
+    try {
+      await api("POST", "/api/passkeys/push-code");
+      setSent(true);
+      setNote({ text: "送出了：看這台裝置的通知，點它就會自動填入" });
+    } catch (e) {
+      setNote({ text: (e as Error).message, bad: true });
+    }
+  };
   useEffect(() => {
     // 等別台裝置按「讓它新增」：一被允許，這裡就自動變成新增畫面
     if (enroll) return;
@@ -117,8 +150,22 @@ function PasskeyScreen({ enroll, onDone, onRefresh }: { enroll: boolean; onDone:
           {busy ? <Loader2 className="animate-spin" /> : <Fingerprint />}{enroll ? "新增通行金鑰" : "用通行金鑰解鎖"}
         </Button>
         {!can && <p className="text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>}
+        {!enroll && push && (
+          <div className="w-full space-y-2 border-t pt-3 text-left">
+            <p className="text-sm leading-relaxed text-muted-foreground">這台的通行金鑰不能用了？把驗證碼推播到這台，確認是同一台裝置後就能重新新增。</p>
+            {sent && (
+              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); check(code); }}>
+                <Input id="pk-code" inputMode="numeric" autoComplete="one-time-code" maxLength={9} placeholder="8 位數驗證碼" value={code}
+                  onChange={(e) => setCode(e.target.value)} className="h-11 flex-1 text-center text-lg tracking-widest tabular-nums" />
+                <Button type="submit" className="h-11" disabled={code.replace(/\D/g, "").length !== 8}>確認</Button>
+              </form>
+            )}
+            <Button variant="outline" className="h-11 w-full" onClick={sendCode}><Send />{sent ? "再送一次" : "把驗證碼推播到這台"}</Button>
+            {note && <p role="status" className={note.bad ? "text-sm text-destructive" : "text-sm text-emerald-700 dark:text-emerald-400"}>{note.text}</p>}
+          </div>
+        )}
       </Card>
-      <p className="max-w-sm text-center text-sm text-muted-foreground">這台裝置還沒有通行金鑰？在另一台已經能用的裝置（家裡的、連著 VPN 的，或已經解鎖的）打開「設定 → 連接與遠端 → 通行金鑰」，在這台旁邊按「讓它新增」，這個畫面就會自動變成新增。確認之前看不到家裡的任何資料。</p>
+      <p className="max-w-sm text-center text-sm text-muted-foreground">這台裝置還沒有通行金鑰（也沒綁推播）？在另一台已經能用的裝置（家裡的、連著 VPN 的，或已經解鎖的）打開「設定 → 連接與遠端 → 通行金鑰」，在這台旁邊按「讓它新增」，這個畫面就會自動變成新增。確認之前看不到家裡的任何資料。</p>
     </Center>
   );
 }
