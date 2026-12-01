@@ -454,6 +454,22 @@ async def auth_rename(device_id: str, body: dict = Body(...)) -> dict[str, Any]:
 # ---- 通行金鑰：從外面連要按指紋 ----
 
 
+def _pk_prune() -> None:
+    """裝置的「驗過了」要對得上一把還在的通行金鑰：那把被移除了（或不知道是哪一把驗的），就要重驗。"""
+    alive = {k["id"] for k in passkeys.keys}
+    dirty = False
+    for d in auth.devices:
+        if d.get("pk_at") and d.get("pk_key") not in alive:
+            d.pop("pk_at", None)
+            d.pop("pk_key", None)
+            dirty = True
+    if dirty:
+        auth.save()
+
+
+_pk_prune()  # 啟動時也對一次（以前驗過但沒記是哪一把的，一律重驗）
+
+
 def _pk_who(request: Request) -> str:
     device = getattr(request.state, "device", None)
     return device["id"] if device else "local"
@@ -507,6 +523,7 @@ def passkeys_register(request: Request, body: dict = Body(...)) -> dict[str, Any
         raise HTTPException(400, str(err)) from err
     if device and "hash" in device:  # 登記時已經按過指紋，等於驗過了
         device["pk_at"] = round(time.time())
+        device["pk_key"] = key["id"]
         device.pop("boot_until", None)
         auth.save()
     hub.notifier.send("登記了新的通行金鑰", f"「{key['name']}」可以用來在外面確認身分了；不是你的話到設定 → 連接與遠端 → 通行金鑰 移除")
@@ -517,6 +534,7 @@ def passkeys_register(request: Request, body: dict = Body(...)) -> dict[str, Any
 def passkeys_remove(key_id: str, request: Request) -> dict[str, Any]:
     if not passkeys.remove(key_id):
         raise HTTPException(404, "找不到這把通行金鑰")
+    _pk_prune()  # 用這把驗過的裝置馬上失效，下次在外面要重驗
     return passkeys_get(request)
 
 
@@ -525,6 +543,7 @@ def passkeys_reverify() -> dict[str, Any]:
     """讓所有裝置在外面都要重按一次指紋（覺得手機被借走、通行證外洩時用）。"""
     for d in auth.devices:
         d.pop("pk_at", None)
+        d.pop("pk_key", None)
     auth.save()
     return {"ok": True}
 
@@ -550,6 +569,7 @@ def passkeys_auth(request: Request, body: dict = Body(...)) -> Response:
     response = JSONResponse({"ok": True, "key": key["name"], "left": passkeys.hours * 3600})
     if device and "hash" in device:  # 配對過的裝置（Wi-Fi 自動認得的、樹莓派本機只是試按，不用記）
         device["pk_at"] = round(time.time())
+        device["pk_key"] = key["id"]
         cookie = request.cookies.get(authmod.COOKIE)
         if cookie and auth.is_current(device, cookie):
             _set_token(response, request, auth.rotate(device, grace=0))

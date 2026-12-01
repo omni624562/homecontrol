@@ -57,6 +57,8 @@ def test_outside_needs_remote_flag(app_module, sent):
     # 外面一律還要通行金鑰（細節在 test_passkey.py）；這裡當作按過指紋了
     import time
     dev["pk_at"] = time.time()
+    dev["pk_key"] = "k"
+    app_module.passkeys.keys.append({"id": "k", "pub": "x", "name": "測試", "created": 0})
     sent.clear()
     assert c.get("/api/auth").json()["paired"] is True
     assert c.get("/api/auth/devices").status_code == 200

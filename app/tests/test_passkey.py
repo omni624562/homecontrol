@@ -325,3 +325,25 @@ def test_handoff_expires(data_dir):
     tok = a.handoff_new(None)
     clock.t += HANDOFF_TTL + 1
     assert a.handoff_claim(tok) is None
+
+
+def test_api_removing_a_key_locks_devices_it_verified(mod):
+    home, token, dev = paired(mod, HOME)
+    k1 = enroll(home)
+    k2 = enroll(home)  # 第二把（這台現在算是用 k2 驗的）
+    out = mk(mod, OUT)
+    out.cookies.set("plughub_token", token)
+    assert out.get("/api/auth/devices").status_code == 200
+    # 移除別的那一把：不受影響
+    assert home.delete(f"/api/passkeys/{b64(k1.id)}").status_code == 200
+    assert out.get("/api/auth/devices").status_code == 200
+    # 移除驗過這台的那一把：馬上進不來，不用等 30 天
+    assert home.delete(f"/api/passkeys/{b64(k2.id)}").status_code == 200
+    assert out.get("/api/auth/devices").status_code == 401 and "pk_at" not in dev
+
+
+def test_api_old_verification_without_key_is_dropped(mod):
+    _home, _token, dev = paired(mod, HOME)
+    dev["pk_at"] = 1  # 以前的版本沒記是哪一把驗的
+    mod._pk_prune()
+    assert "pk_at" not in dev
