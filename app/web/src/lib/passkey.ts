@@ -1,5 +1,6 @@
 // 通行金鑰（FIDO2 / WebAuthn）：瀏覽器這一端。伺服器給挑戰，手機按指紋簽名，再把簽名送回去。
 import { api } from "@/lib/api";
+import { devPub } from "@/lib/devkey";
 
 const dec = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const enc = (b: ArrayBuffer) => {
@@ -53,7 +54,8 @@ export async function registerPasskey<T>(name?: string): Promise<T> {
   } catch (e) {
     throw explain(e);
   }
-  return api<T>("POST", "/api/passkeys/register", { credential, name });
+  // 剛按過指紋：順便把這個瀏覽器的裝置金鑰綁上去（或換一把新的）
+  return api<T>("POST", "/api/passkeys/register", { credential, name, pub: await devPub() });
 }
 
 /** 按指紋確認身分。在外面成功後這台裝置一段時間內不用再按。 */
@@ -65,5 +67,5 @@ export async function verifyPasskey(): Promise<{ ok: boolean; key: string; left:
   } catch (e) {
     throw explain(e);
   }
-  return api("POST", "/api/passkeys/auth", { credential });
+  return api("POST", "/api/passkeys/auth", { credential, pub: await devPub() });
 }

@@ -37,6 +37,7 @@ POST /api/discover          立刻重新找插座
 PUT  /api/matter            Google Home 串接外掛回報配對狀態（只接受樹莓派本機）
 GET  /api/matter/qr.svg     配對用的 QR code
 GET  /api/auth              這台裝置配對了沒；POST /api/auth/pair {"code","name"} 配對（拿到 cookie）
+POST /api/auth/key {"pub"} 在家登記裝置金鑰；POST /api/auth/proof/challenge、/api/auth/proof {"sig"} 用它換短期通行證（外面來的連線要有）
 POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code 已配對的裝置產生配對碼
 GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用）
 GET/PUT /api/remote        在外面用：網址、轉送、總開關 {"on"}
@@ -79,6 +80,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from . import auth as authmod
+from . import devkey as devkeymod
 from . import passkey as passkeymod
 from . import push as pushmod
 from . import camera as camera_mod
@@ -111,6 +113,7 @@ hub.ideas = Ideas(hub)  # Claude 從習慣建議自動化（有金鑰才做）
 hub.assistant = assistant
 auth = authmod.Auth(DATA_DIR)
 passkeys = passkeymod.Passkeys(DATA_DIR)  # 從外面連一律要按指紋
+proofs = devkeymod.Proofs()  # 裝置金鑰：外面來的連線要有用它簽出來的短期通行證
 push = pushmod.Push(DATA_DIR)  # 網頁推播：把驗證碼送回同一台裝置
 _LOGGER = logging.getLogger(__name__)
 
@@ -226,6 +229,7 @@ LOCAL = {"127.0.0.1", "::1", "localhost"}
 # 不用配對就能用的：配對本身、健康檢查
 OPEN_PATHS = {"/api/auth", "/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff/claim", "/api/health", "/api/tls/ca.crt"}  # 根憑證是公開的，還沒配對的裝置也要能先裝
 PASSKEY_OPEN = {"/api/passkeys/auth/options", "/api/passkeys/auth", "/api/passkeys/push-code", "/api/passkeys/push-code/verify"}  # 外面還沒按指紋的裝置只能做這兩件事
+PROOF_PATHS = {"/api/auth/proof/challenge", "/api/auth/proof"}  # 用裝置金鑰換短期通行證
 # 剛用通行碼換到網址的裝置：10 分鐘內可以從外面登記第一把通行金鑰（其他什麼都還不能做）
 PASSKEY_BOOT = {"/api/passkeys", "/api/passkeys/register/options", "/api/passkeys/register"}
 HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff", "/matterbridge"}  # 從外面不能配對、不能要配對碼、不能開 Matterbridge 管理頁
@@ -308,7 +312,12 @@ async def require_pairing(request: Request, call_next):
         device = auth.check(token)
         if not remote.allow(device, request.client.host):
             return JSONResponse({"detail": "這台裝置不能在外面用", "unpaired": True, "outside": True}, status_code=401)
-        if path not in PASSKEY_OPEN and not passkeys.fresh(device) and not (path in PASSKEY_BOOT and auth.booting(device)):
+        # 還沒過關的裝置只能做「過關」要用的那幾件事：按指紋、要驗證碼、（被允許時）新增通行金鑰、用裝置金鑰簽名
+        opening = path in PASSKEY_OPEN or path in PROOF_PATHS or (path in PASSKEY_BOOT and auth.booting(device))
+        if not opening and device.get("dk") and not proofs.ok(request.cookies.get(devkeymod.COOKIE), device):
+            # 通行證對，但這個瀏覽器沒有用裝置金鑰簽出來的短期通行證（被複製到別台的通行證會卡在這裡）
+            return JSONResponse({"detail": "要先確認是原本那個瀏覽器", "unpaired": True, "outside": True, "proof": True}, status_code=401)
+        if not opening and not passkeys.fresh(device):
             return JSONResponse({"detail": "在外面要先用通行金鑰確認是你", "unpaired": True, "outside": True, "passkey": True}, status_code=401)
         request.state.device = device
     elif guarded and path not in OPEN_PATHS and not _is_local(request):
@@ -359,12 +368,15 @@ async def auth_status(request: Request) -> dict[str, Any]:
     if request.client and remotemod.is_outside(request.client.host):
         device = auth.check(_token(request))
         ok = remote.allow(device, request.client.host)
-        need = ok and not passkeys.fresh(device)  # 通行證對了，但還要按指紋
+        unproved = ok and bool(device.get("dk")) and not proofs.ok(request.cookies.get(devkeymod.COOKIE), device)  # 要先用裝置金鑰簽名
+        need = ok and (unproved or not passkeys.fresh(device))  # 通行證對了，但還要過關
         ok = ok and not need
         return {"paired": ok, "outside": True, "device": {"id": device["id"], "name": device["name"]} if ok and device else None,
-                "can_send": False, "locked_for": 0, **({"passkey": True, "enroll": auth.booting(device), "push": bool(device and device.get("push"))} if need else {})}
+                "can_send": False, "locked_for": 0, **({"dk": bool(device.get("dk"))} if ok and device else {}),
+                **({"passkey": True, "enroll": auth.booting(device), "push": bool(device and device.get("push")), **({"proof": True} if unproved else {})} if need else {})}
     device = auth.check(_token(request)) or _trusted(request)
     return {
+        **({"dk": bool(device.get("dk"))} if device and "hash" in device else {}),
         "paired": bool(device) or _is_local(request),
         "device": {"id": device["id"], "name": device["name"]} if device else None,
         "can_send": bool(hub.notifier.status().get("line")),
@@ -410,6 +422,61 @@ async def auth_handoff_claim(request: Request, body: dict = Body(...)) -> Respon
     hub.notifier.send("有裝置改用網址開", f"「{device['name']}」用通行碼配對了網址這一邊；不是你的話到設定 → 已配對的裝置移除")
     response = JSONResponse({"ok": True, "device": {"id": device["id"], "name": device["name"]}})
     _set_token(response, request, token)
+    return response
+
+
+# ---- 裝置金鑰：通行證綁在那一個瀏覽器上 ----
+
+
+def _set_proof(response: Response, request: Request, device: dict[str, Any]) -> None:
+    response.set_cookie(devkeymod.COOKIE, proofs.issue(device["id"]), max_age=devkeymod.PROOF_TTL, httponly=True, samesite="strict", path="/",
+                        secure=request.url.scheme == "https")
+
+
+def _bind_key(device: dict[str, Any], pub: Any) -> bool:
+    """把這個瀏覽器的公鑰記在這台裝置名下（換了一把的話，之前的短期通行證作廢）。"""
+    pub = devkeymod.clean_pub(pub)
+    if not pub:
+        return False
+    if device.get("dk") != pub:
+        device["dk"] = pub
+        proofs.drop(device["id"])
+        auth.save()
+    return True
+
+
+@app.post("/api/auth/key")
+async def auth_key(request: Request, body: dict = Body(...)) -> Response:
+    """在家（區網、VPN）登記或換掉這個瀏覽器的裝置金鑰。從外面只能在按通行金鑰的同時換（見 /api/passkeys/auth）。"""
+    if request.client and remotemod.is_outside(request.client.host):
+        raise HTTPException(403, "裝置金鑰只能在家裡換；在外面請用通行金鑰確認")
+    device = getattr(request.state, "device", None)
+    if not device or "hash" not in device:
+        raise HTTPException(409, "這台沒有自己的通行證，不用裝置金鑰")
+    if not _bind_key(device, body.get("pub")):
+        raise HTTPException(400, "公鑰的格式不對")
+    response = JSONResponse({"ok": True})
+    _set_proof(response, request, device)
+    return response
+
+
+@app.post("/api/auth/proof/challenge")
+async def auth_proof_challenge(request: Request) -> dict[str, Any]:
+    device = getattr(request.state, "device", None)
+    if not device or not device.get("dk"):
+        raise HTTPException(409, "這台沒有裝置金鑰")
+    return {"nonce": proofs.challenge(device["id"])}
+
+
+@app.post("/api/auth/proof")
+async def auth_proof(request: Request, body: dict = Body(...)) -> Response:
+    device = getattr(request.state, "device", None)
+    token = proofs.prove(device, body.get("sig")) if device else None
+    if not token:
+        raise HTTPException(403, "簽名不對：這個瀏覽器不是當初那一個")
+    response = JSONResponse({"ok": True, "seconds": devkeymod.PROOF_TTL})
+    response.set_cookie(devkeymod.COOKIE, token, max_age=devkeymod.PROOF_TTL, httponly=True, samesite="strict", path="/",
+                        secure=request.url.scheme == "https")
     return response
 
 
@@ -518,7 +585,7 @@ def passkeys_register_options(request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/passkeys/register")
-def passkeys_register(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+def passkeys_register(request: Request, body: dict = Body(...)) -> Response:
     host, origin = _pk_rp(request)
     device = getattr(request.state, "device", None)
     try:
@@ -526,13 +593,18 @@ def passkeys_register(request: Request, body: dict = Body(...)) -> dict[str, Any
                                 str(body.get("name") or "") or (device or {}).get("name") or "")
     except passkeymod.PasskeyError as err:
         raise HTTPException(400, str(err)) from err
+    bound = False
     if device and "hash" in device:  # 登記時已經按過指紋，等於驗過了
         device["pk_at"] = round(time.time())
         device["pk_key"] = key["id"]
         device.pop("boot_until", None)
         auth.save()
+        bound = _bind_key(device, body.get("pub"))  # 剛按過指紋：順便綁（或換）這個瀏覽器的裝置金鑰
     hub.notifier.send("登記了新的通行金鑰", f"「{key['name']}」可以用來在外面確認身分了；不是你的話到設定 → 連接與遠端 → 通行金鑰 移除")
-    return passkeys_get(request)
+    response = JSONResponse(passkeys_get(request))
+    if bound:
+        _set_proof(response, request, device)
+    return response
 
 
 @app.delete("/api/passkeys/{key_id}")
@@ -567,6 +639,7 @@ def _push_device(request: Request) -> dict[str, Any]:
 def _push_send(device: dict[str, Any], payload: dict[str, Any]) -> None:
     try:
         push.send(device["push"], payload)
+        _LOGGER.info("推播送出：%s（%s）", device["name"], payload.get("tag") or payload.get("title"))
     except pushmod.Gone as err:
         device.pop("push", None)
         auth.save()
@@ -683,6 +756,8 @@ def passkeys_auth(request: Request, body: dict = Body(...)) -> Response:
     if device and "hash" in device:  # 配對過的裝置（Wi-Fi 自動認得的、樹莓派本機只是試按，不用記）
         device["pk_at"] = round(time.time())
         device["pk_key"] = key["id"]
+        if _bind_key(device, body.get("pub")):  # 剛按過指紋：順便綁（或換）這個瀏覽器的裝置金鑰
+            _set_proof(response, request, device)
         cookie = request.cookies.get(authmod.COOKIE)
         if cookie and auth.is_current(device, cookie):
             _set_token(response, request, auth.rotate(device, grace=0))
