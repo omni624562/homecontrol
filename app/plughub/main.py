@@ -84,6 +84,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import auth as authmod
 from . import devices as devmod
+from .codes import OneTimeCodes
 from . import devkey as devkeymod
 from . import passkey as passkeymod
 from . import push as pushmod
@@ -886,7 +887,7 @@ def push_unsubscribe(request: Request) -> dict[str, Any]:
 PUSH_CODE_TTL = 10 * 60
 PUSH_CODE_TRIES = 5
 PUSH_CODE_PER_HOUR = 5
-_push_codes: dict[str, dict[str, Any]] = {}  # 裝置 → {"hash", "until", "fails"}
+_push_codes = OneTimeCodes(digits=8, ttl=PUSH_CODE_TTL, max_fails=PUSH_CODE_TRIES, lock_s=0)  # 每台裝置各一組
 _push_asked: dict[str, list[float]] = {}  # 裝置 → 最近一小時要過幾次
 
 
@@ -902,8 +903,7 @@ def passkeys_push_code(request: Request) -> dict[str, Any]:
     if len(asked) >= PUSH_CODE_PER_HOUR:
         raise HTTPException(429, "要太多次了，1 小時後再試")
     asked.append(now)
-    code = f"{secrets.randbelow(10**8):08d}"
-    _push_codes[device["id"]] = {"hash": authmod._hash(code), "until": now + PUSH_CODE_TTL, "fails": 0}
+    code = _push_codes.new(device["id"])
     _push_send(device, {"title": "家庭中控驗證碼", "body": f"{code[:4]} {code[4:]}（10 分鐘內有效）點這則通知就會自動填入。不是你要的話不用理它",
                         "url": f"/?pkcode={code}", "tag": "pk-code"})
     return {"ok": True, "expires_in": PUSH_CODE_TTL}
@@ -913,18 +913,9 @@ def passkeys_push_code(request: Request) -> dict[str, Any]:
 def passkeys_push_code_verify(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     """驗證碼對了：這台 10 分鐘內可以新增它的通行金鑰（跟別台幫它按「讓它新增」一樣）。"""
     device = _push_device(request)
-    c = _push_codes.get(device["id"])
-    code = "".join(ch for ch in str(body.get("code") or "") if ch.isdigit())
-    if not c or c["until"] < time.time():
-        _push_codes.pop(device["id"], None)
-        raise HTTPException(403, "驗證碼過期了，再送一次")
-    if not secrets.compare_digest(authmod._hash(code), c["hash"]):
-        c["fails"] += 1
-        if c["fails"] >= PUSH_CODE_TRIES:
-            _push_codes.pop(device["id"], None)
-            raise HTTPException(403, "輸錯太多次，這組驗證碼作廢了，再送一次")
-        raise HTTPException(403, "驗證碼不對")
-    _push_codes.pop(device["id"], None)
+    got = _push_codes.try_(body.get("code"), device["id"])
+    if got != "ok":
+        raise HTTPException(403, {"expired": "驗證碼過期了，再送一次", "void": "輸錯太多次，這組驗證碼作廢了，再送一次"}.get(got, "驗證碼不對"))
     auth.allow_boot(device["id"])
     hub.notifier.send("允許新增通行金鑰", f"「{device['name']}」用推播驗證碼確認是同一台裝置，10 分鐘內可以新增通行金鑰。不是你的話到設定 → 裝置與權限移除它")
     return {"ok": True, "seconds": authmod.BOOT_S}
@@ -3167,15 +3158,16 @@ async def matterbridge_auth(request: Request) -> Response:
 # ---- 網頁 ----
 
 
-# 新版畫面（React，app/web 編譯出來的）是首頁；舊版暫時留在 /old/ 備用
+# 畫面（React，app/web 編譯出來的）
 WEB = Path(__file__).parent / "web"
 
 
 @app.get("/")
-async def index() -> FileResponse:
+async def index() -> Response:
     page = WEB / "index.html"
-    if not page.exists():  # 還沒編譯新版：先用舊版
-        page = STATIC / "index.html"
+    if not page.exists():  # 沒有經過 Docker 編譯（例如直接跑測試）
+        return Response("<!doctype html><meta charset=utf-8><title>家庭中控</title><p>畫面還沒編譯：到 app/web 執行 npm run build，或用 ./deploy.sh。",
+                        media_type="text/html", headers={"Cache-Control": "no-cache"})
     return FileResponse(page, headers={"Cache-Control": "no-cache"})
 
 
@@ -3189,19 +3181,11 @@ async def service_worker() -> Response:
 
 
 @app.get("/old")
-async def old_redirect() -> RedirectResponse:
-    return RedirectResponse("/old/")
-
-
 @app.get("/old/")
-async def old_index() -> FileResponse:
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
-
-
 @app.get("/new")
 @app.get("/new/")
 async def new_redirect() -> RedirectResponse:
-    # 試用期間的網址：書籤改到首頁
+    # 以前試用期間的網址（/new）和舊版畫面的網址（/old，已經移除）：書籤都改到首頁
     return RedirectResponse("/")
 
 

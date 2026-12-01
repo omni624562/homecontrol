@@ -53,7 +53,8 @@ def test_wrong_codes_lock(data_dir):
     # 鎖住的時候，正確的也不行
     assert a.pair(code) is None
     clock.t += authmod.LOCK_S + 1
-    assert a.pair(code)
+    assert a.pair(code) is None  # 鎖解開了，但被猜過的那組碼已經作廢（跟其他驗證碼同一套規則）
+    assert a.pair(a.new_code())
 
 
 def test_cli_code_file(data_dir, monkeypatch, capsys):
