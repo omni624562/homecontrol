@@ -819,6 +819,7 @@ function RemoteCard() {
   const [invite, setInvite] = useState<{ url: string; qr: string; until: number } | null>(null); // 加一台裝置的 QR code
   const [inviteName, setInviteName] = useState("");
   const [renaming, setRenaming] = useState(false); // 這台裝置的改名框
+  const [mergeTo, setMergeTo] = useState(""); // 合併：這筆家裡的記錄是哪一台的
   const [wide] = useState(() => typeof matchMedia !== "undefined" && matchMedia("(min-width: 1280px)").matches);
   const load = () => Promise.all([
     api<RemoteInfo>("GET", "/api/remote").then(setR).catch(() => setR(null)),
@@ -1006,6 +1007,37 @@ function RemoteCard() {
                             <Check ok={!!d.key}>通行金鑰：{keyText(d)}</Check>
                             <Check ok={!!d.push}>推播備援{d.push ? "" : "：還沒有"}</Check>
                           </div>
+                          {g.members.length === 1 && st === "home" && (() => {
+                            // 同一台裝置在家用 IP 配對、在外面又用 QR code 加了一次：合成一筆
+                            const targets = groups.filter((x) => x.id !== g.id && x.members.length === 1 && x.eff.remote);
+                            if (!targets.length) return null;
+                            const to = targets.find((x) => x.id === mergeTo) ?? targets[0];
+                            return (
+                              <div className="flex flex-wrap items-center gap-2 text-sm">
+                                <span className="text-muted-foreground">這是哪一台在家裡的記錄？</span>
+                                <Select value={to.id} onValueChange={setMergeTo}>
+                                  <SelectTrigger className="h-9 w-44" aria-label="合併到哪一台"><SelectValue /></SelectTrigger>
+                                  <SelectContent>{targets.map((x) => <SelectItem key={x.id} value={x.id}>{x.name}</SelectItem>)}</SelectContent>
+                                </Select>
+                                <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("merge", async () => {
+                                  await api("PATCH", `/api/auth/devices/${to.id}`, { from: d.id });
+                                  await api("PATCH", `/api/auth/devices/${d.id}`, { name: to.name.slice(0, 34) });
+                                  await api("PATCH", `/api/auth/devices/${to.id}`, { name: `${to.name.slice(0, 34)}（網址）` });
+                                  setOpen("");
+                                  await load();
+                                  toast.success(`合併了：「${to.name}」現在是一筆（家裡和外面）`);
+                                })}>合併成同一台</Button>
+                              </div>
+                            );
+                          })()}
+                          {g.members.length > 1 && (
+                            <button type="button" className="text-sm text-muted-foreground underline underline-offset-2" disabled={!!busy} onClick={() => run("split", async () => {
+                              await api("PATCH", `/api/auth/devices/${g.eff.id}`, { from: null });
+                              await api("PATCH", `/api/auth/devices/${g.eff.id}`, { name: g.name });
+                              await load();
+                              toast.success("拆成兩筆了");
+                            })}>這其實是兩台不同的裝置：拆開</button>
+                          )}
                           {st === "todo" && (
                             <p className="text-sm leading-relaxed text-muted-foreground">
                               {d.boot ? "等它設定中：10 分鐘內在那台按「新增通行金鑰」。" : "那台人在外面、要現在設定？按了之後 10 分鐘內，它的畫面會變成新增通行金鑰。只幫你自己手上的裝置按。在家的話，直接在那台打開這一頁按「設定好這台」。"}

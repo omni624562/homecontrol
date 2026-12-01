@@ -241,6 +241,19 @@ class Auth:
                 return True
         return False
 
+    def link(self, device_id: str, home_id: str | None) -> bool:
+        """這兩筆是同一台裝置：device_id 是網址那邊的，home_id 是家裡 IP 那邊的（None = 拆開）。畫面上合成一筆。"""
+        d = next((x for x in self.devices if x["id"] == device_id), None)
+        if d is None or home_id == device_id:
+            return False
+        if home_id is not None:
+            src = next((x for x in self.devices if x["id"] == home_id), None)
+            if src is None or src.get("from") or any(x.get("from") == home_id for x in self.devices):
+                return False  # 找不到，或那一筆已經跟別台合在一起了
+        d["from"] = home_id
+        self.save()
+        return True
+
     def set_remote(self, device_id: str, on: bool) -> bool:
         """「在外面也能用」：只有打開的裝置能從家裡以外的網路連進來。"""
         for d in self.devices:
