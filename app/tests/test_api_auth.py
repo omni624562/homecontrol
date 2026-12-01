@@ -332,3 +332,25 @@ def test_link_two_records_of_one_device(app_module, client):
     assert client.patch(f"/api/auth/devices/{other['id']}", json={"from": None}).status_code == 200
     assert client.patch(f"/api/auth/devices/{url['id']}", json={"from": None}).status_code == 200  # 拆開
     assert app_module.auth.devices[1]["from"] is None
+
+
+def test_room_name_stays_in_sync_between_plugs_and_map(app_module, client):
+    token, _ = app_module.auth.pair(app_module.auth.new_code())
+    client.cookies.set("plughub_token", token)
+    store = app_module.store
+    room = store.add_room("客廳")
+    shape = {"id": room["id"], "name": "客廳", "x": 10, "y": 10, "w": 200, "h": 150}
+    extra = {"id": "rmx", "name": "走道", "x": 300, "y": 10, "w": 100, "h": 100}  # 只有地圖上有的房間
+    assert client.put("/api/floorplan", json={"rooms": [shape, extra]}).status_code == 200
+    # 改插座那邊的名字：地圖跟著改
+    assert client.patch(f"/api/rooms/{room['id']}", json={"name": "大客廳"}).status_code == 200
+    names = {r["id"]: r["name"] for r in store.data["floorplan"]["rooms"]}
+    assert names == {room["id"]: "大客廳", "rmx": "走道"}
+    # 在地圖上改名字：插座那邊跟著改；只有地圖上有的房間不受影響
+    client.put("/api/floorplan", json={"rooms": [{**shape, "name": "起居室"}, {**extra, "name": "玄關"}]})
+    assert store.room(room["id"])["name"] == "起居室"
+    assert {r["id"]: r["name"] for r in store.data["floorplan"]["rooms"]} == {room["id"]: "起居室", "rmx": "玄關"}
+    # 地圖送來舊名字（例如另一個分頁沒重新整理）：不會把插座那邊改回去
+    client.patch(f"/api/rooms/{room['id']}", json={"name": "客廳"})
+    client.put("/api/floorplan", json={"rooms": [{**shape, "name": "客廳"}, extra]})
+    assert store.room(room["id"])["name"] == "客廳"
