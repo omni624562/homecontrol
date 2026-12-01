@@ -16,6 +16,7 @@ self.addEventListener("push", (e) => {
     self.registration.showNotification(d.title || "家庭中控", {
       body: d.body || "",
       tag: d.tag,
+      renotify: !!d.tag, // 同一種通知再來一次也要響（例如重送驗證碼）
       icon: "/static/icon-192.png",
       data: { url: d.url || "/" },
     }),

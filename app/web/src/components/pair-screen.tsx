@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Fingerprint, KeyRound, Loader2, Lock, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
 import { askNotify, enablePushQuiet } from "@/lib/push";
+import { bindAtHome, keepProving, prove } from "@/lib/devkey";
 
 // 配對：區網裡的裝置要先輸入一次 6 位數配對碼，才能控制插座。
 // 配對碼從已經配對的裝置（設定 → 已配對的裝置）或手機通知拿。
@@ -15,6 +16,8 @@ interface AuthStatus {
   outside?: boolean;
   passkey?: boolean; // 在外面：通行證對了，但還要按指紋
   enroll?: boolean; // 剛換到網址：還沒有通行金鑰，可以在這裡新增第一把
+  proof?: boolean; // 在外面：要先用這個瀏覽器的裝置金鑰簽名（通行證被複製到別台會卡在這裡）
+  dk?: boolean; // 這台裝置登記過裝置金鑰了沒
   push?: boolean; // 這台綁過推播：可以把驗證碼推播回來，自己重新新增通行金鑰
   can_send: boolean;
   locked_for: number;
@@ -23,7 +26,8 @@ interface AuthStatus {
 export function PairGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [error, setError] = useState(false);
-  const load = () =>
+  const tried = useRef(false);
+  const load = (): Promise<void> =>
     fetch("/api/auth")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then(async (s: AuthStatus) => {
@@ -41,6 +45,13 @@ export function PairGate({ children }: { children: ReactNode }) {
             }
           }
         }
+        // 在外面、短期通行證沒了：用裝置金鑰簽一次再問。簽不出來（金鑰不見了）就往下，改用通行金鑰重綁
+        if (s.proof && !tried.current) {
+          tried.current = true;
+          if (await prove()) return load();
+        }
+        // 在家：這個瀏覽器還沒登記裝置金鑰的話，順手登記（之後在外面就多一層保護）
+        if (s.paired && !s.outside && s.dk === false) bindAtHome();
         setStatus(s);
         setError(false);
       })
@@ -49,10 +60,12 @@ export function PairGate({ children }: { children: ReactNode }) {
     load();
     const on = () => {
       setStatus((s) => (s ? { ...s, paired: false } : s));
+      tried.current = false; // 可能只是短期通行證過期：再用裝置金鑰簽一次
       load(); // 重新問一次：是沒配對，還是在外面要按指紋
     };
     addEventListener("plughub:unpaired", on);
-    return () => removeEventListener("plughub:unpaired", on);
+    const stop = keepProving();
+    return () => { removeEventListener("plughub:unpaired", on); stop(); };
   }, []);
   if (error && !status)
     return (
