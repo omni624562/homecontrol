@@ -363,3 +363,33 @@ def test_api_trusted_device_lets_phone_enroll_outside(mod):
     assert phone.get("/api/auth/devices").status_code == 401  # 還是只能新增
     enroll(phone)
     assert phone.get("/api/auth/devices").status_code == 200
+
+
+def test_api_devices_show_key_and_twin(mod):
+    """畫面照裝置顯示：哪台有通行金鑰、哪兩筆是同一台。"""
+    vpn, _t, src = paired(mod, HOME, "https://10.0.2.5:8443")
+    out = mk(mod, OUT)
+    out.post("/api/auth/handoff/claim", json={"token": vpn.post("/api/auth/handoff").json()["token"]})
+    k = enroll(out)
+    devs = {d["name"]: d for d in vpn.get("/api/auth/devices").json()["devices"]}
+    twin = devs["Pixel 手機（網址）"]
+    assert twin["from"] == src["id"] and twin["key"] is True and devs["Pixel 手機"]["key"] is False and devs["Pixel 手機"]["from"] is None
+    assert mod.passkeys.keys[0]["device"] == twin["id"]
+    # 移除那台的通行金鑰：它馬上要重新設定
+    assert vpn.delete("/api/passkeys/device/nope").status_code == 404
+    assert vpn.delete(f"/api/passkeys/device/{twin['id']}").json()["ok"]
+    assert mod.passkeys.keys == [] and out.get("/api/auth/devices").status_code == 401
+    assert next(d for d in vpn.get("/api/auth/devices").json()["devices"] if d["id"] == twin["id"])["key"] is False
+
+
+def test_old_handoff_records_are_linked_by_name(data_dir):
+    import json as _json
+
+    from plughub.auth import Auth
+
+    (data_dir / "auth.json").write_text(_json.dumps({"devices": [
+        {"id": "a", "name": "放公司DELL", "hash": "x", "created": 1, "last_seen": 1},
+        {"id": "b", "name": "放公司DELL（網址）", "hash": "y", "created": 2, "last_seen": 2},
+        {"id": "c", "name": "孤單（網址）", "hash": "z", "created": 3, "last_seen": 3}]}), "utf-8")
+    pub = {d["id"]: d["from"] for d in Auth(data_dir).public()}
+    assert pub == {"a": None, "b": "a", "c": None}

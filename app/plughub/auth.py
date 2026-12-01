@@ -57,6 +57,12 @@ class Auth:
             self.devices = json.loads(self.path.read_text("utf-8")).get("devices", [])
         except (OSError, ValueError):
             self.devices = []
+        # 以前換到網址的記錄沒記來源：用名字對回去（「某某（網址）」←「某某」）
+        for d in self.devices:
+            if "from" not in d and d.get("name", "").endswith("（網址）"):
+                src = next((x for x in self.devices if x is not d and x.get("name") == d["name"][:-4]), None)
+                if src:
+                    d["from"] = src["id"]
 
     # ---- 存檔 ----
 
@@ -149,6 +155,7 @@ class Auth:
             "issued": round(now),
             "created": round(now),
             "last_seen": round(now),
+            "from": (src or {}).get("id"),  # 同一台裝置在 IP 那一邊的記錄（畫面上合成一筆）
             "remote": bool((src or {}).get("remote")),  # 來源那台核准過在外面用，這張才能在外面用
             "boot_until": round(now + BOOT_S),
         }
@@ -239,7 +246,7 @@ class Auth:
     def public(self, current: str | None = None) -> list[dict[str, Any]]:
         return [
             {"id": d["id"], "name": d["name"], "created": d["created"], "last_seen": d["last_seen"], "current": d["id"] == current, "mac": d.get("mac"),
-             "remote": bool(d.get("remote")), "last_remote": d.get("last_remote"), "boot": self.booting(d), "push": bool(d.get("push"))}
+             "remote": bool(d.get("remote")), "last_remote": d.get("last_remote"), "boot": self.booting(d), "push": bool(d.get("push")), "from": d.get("from")}
             for d in self.devices
         ]
 

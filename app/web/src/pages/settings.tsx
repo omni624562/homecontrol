@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, Archive, Fingerprint, House, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, ShieldCheck, Trash2, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, CalendarClock, MessageSquareText, Mic, Moon, Palette, Search, Wifi, WifiOff } from "lucide-react";
+import { AlertCircle, Archive, House, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, ShieldCheck, Trash2, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, CalendarClock, MessageSquareText, Mic, Moon, Palette, Search, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -24,7 +24,7 @@ import { ArriveRules } from "@/components/arrive-rules";
 import { PatrolRows } from "@/components/patrol-rows";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
-import { askNotify, disablePush, enablePush, enablePushQuiet, pushHere, pushSupported, type PushInfo } from "@/lib/push";
+import { askNotify, disablePush, enablePushQuiet, pushHere, pushSupported, type PushInfo } from "@/lib/push";
 import { SetupList, UsageList, useSetup } from "@/components/setup-bits";
 import { pad2 } from "@/lib/format";
 import { useHub } from "@/lib/hub";
@@ -717,7 +717,9 @@ function AutoCards({ s }: { s: HubState }) {
   );
 }
 
-// 在外面用（不用 VPN）：路由器把外部的埠轉到樹莓派的 HTTPS；外面只認打開「在外面也能用」的配對裝置
+// 在外面用（不用 VPN）：照裝置看——這台在外面能不能用、還差什麼。
+// 外面來的連線要過：核准（在外面也能用）＋ 通行金鑰（FIDO，按指紋）＋ 裝置金鑰（自動，不顯示）；推播是通行金鑰失效時的備援。
+// 路由器把外部的埠轉到樹莓派的 HTTPS；通行金鑰綁在網址上，所以用 IP 開的頁面要先換到網址才能設定。
 interface RemoteInfo {
   on: boolean;
   host: string | null;
@@ -730,101 +732,6 @@ interface RemoteInfo {
   public: { issuer: string; until: string } | null;
 }
 
-function RemoteCard() {
-  const [r, setR] = useState<RemoteInfo | null>(null);
-  const [devices, setDevices] = useState<PairedDevice[]>([]);
-  const [trusted, setTrusted] = useState<{ mac: string; name: string }[]>([]);
-  const [needKey, setNeedKey] = useState(false); // 從外面連要按指紋（通行金鑰）
-  const load = () => {
-    api<RemoteInfo>("GET", "/api/remote").then(setR).catch(() => setR(null));
-    api<{ devices: PairedDevice[]; trusted?: { mac: string; name: string }[]; passkey?: boolean }>("GET", "/api/auth/devices")
-      .then((x) => { setDevices(x.devices); setTrusted(x.trusted || []); setNeedKey(!!x.passkey); })
-      .catch(() => {});
-  };
-  useEffect(load, []);
-  const fail = (e: unknown) => toast.error("沒有成功", { description: (e as Error).message });
-  const setOn = async (on: boolean) => {
-    try {
-      setR(await api<RemoteInfo>("PUT", "/api/remote", { on }));
-      toast.success(on ? "在外面用打開了" : "在外面用關了：外面都連不進來");
-    } catch (e) {
-      fail(e);
-    }
-  };
-  const setDev = async (d: PairedDevice, remote: boolean) => {
-    try {
-      await api("PATCH", `/api/auth/devices/${d.id}`, { remote });
-      setDevices((xs) => xs.map((x) => (x.id === d.id ? { ...x, remote } : x)));
-      toast.success(remote ? `${d.name} 在外面也能用了` : `${d.name} 在外面不能用了`);
-    } catch (e) {
-      fail(e);
-    }
-  };
-  const ok = "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300";
-  const warn = "bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300";
-  const chip = (good: boolean, text: string) => (
-    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm", good ? ok : warn)}>
-      <span aria-hidden className={cn("size-2 rounded-full", good ? "bg-emerald-500" : "bg-amber-500")} />{text}
-    </span>
-  );
-  return (
-    <SCard id="s-remote" icon={Link2} title="在外面用" badge={r && <Switch checked={r.on} onCheckedChange={setOn} aria-label="在外面用" />}>
-      <div className="space-y-3 px-4 py-3.5 sm:px-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">不用 VPN，從外面的網路打開家庭中控。外面看不到手機的 MAC，所以只認在家配對過、而且打開「在外面也能用」的裝置，進來時還要用通行金鑰（下面那張卡片）按指紋；配對只能在家做。</p>
-        {r && (
-          <>
-            {r.url ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">網址</span>
-                <span className="min-w-0 flex-1 break-all font-mono text-sm">{r.url}</span>
-                <Button variant="outline" size="sm" onClick={() => navigator.clipboard?.writeText(r.url!).then(() => toast.success("複製了"), fail)}>複製</Button>
-              </div>
-            ) : null}
-            <div className="flex flex-wrap gap-2">
-              {!r.router_read
-                ? chip(false, "還沒讀到路由器的設定")
-                : r.forward
-                  ? chip(true, `路由器把外部 ${r.forward.ext} 轉到這台`)
-                  : chip(false, `路由器沒有轉送到這台的 ${r.https_port}`)}
-              {!r.host
-                ? chip(false, "路由器沒有開 DDNS")
-                : r.public
-                  ? chip(true, `用路由器的 ${r.public.issuer} 憑證（到 ${r.public.until}，路由器自動更新）`)
-                  : chip(r.cert_ok, r.cert_ok ? `用家裡的憑證（要先裝根憑證）` : "憑證還沒更新（10 分鐘內）")}
-            </div>
-            {!r.forward && r.router_read && (
-              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                華碩 App → 外部網路 → 虛擬伺服器：新增一條，外部埠自訂（例如 9443）→ 這台樹莓派的 {r.https_port}，TCP。
-              </p>
-            )}
-            {!r.public && <p className="text-sm leading-relaxed text-muted-foreground">在外面用的手機、電腦要先裝過家裡的根憑證（下面「安全連線」）；路由器開了 Let's Encrypt 就不用。</p>}
-          </>
-        )}
-      </div>
-      {devices.map((d) => (
-        <SRow
-          key={d.id}
-          label={<span className="flex items-center gap-2">{d.name}{d.current && <Badge variant="secondary">這台</Badge>}</span>}
-          hint={<>
-            {d.last_remote ? `上次從外面用：${when(d.last_remote.t)}・${d.last_remote.ip}` : "還沒從外面用過"}
-            {needKey && d.remote && <span className="block">{d.pk_left ? `指紋驗過了，還有 ${leftText(d.pk_left)}` : "下次在外面要按指紋"}</span>}
-          </>}
-        >
-          <span className="text-sm text-muted-foreground max-sm:sr-only">在外面也能用</span>
-          <Switch checked={!!d.remote} disabled={!r?.on} onCheckedChange={(v) => setDev(d, v)} aria-label={`${d.name} 在外面也能用`} />
-        </SRow>
-      ))}
-      {trusted.length > 0 && (
-        <SRow label="Wi-Fi 自動認得的裝置" hint={`${trusted.map((t) => t.name).join("、")}：在外面不算數，要在家用配對碼配對一次（安全與備份 → 新增裝置），才能打開「在外面也能用」`} />
-      )}
-      <SRow label="也可以用 VPN" hint="手機連上路由器的 OpenVPN 後，照家裡的網址打開；VPN 連進來算在家裡。" />
-    </SCard>
-  );
-}
-
-const leftText = (s: number) => (s >= 86400 ? `${Math.ceil(s / 86400)} 天` : s >= 3600 ? `${Math.ceil(s / 3600)} 小時` : `${Math.max(1, Math.ceil(s / 60))} 分鐘`);
-
-// 通行金鑰（FIDO）：從外面連進來時，除了通行證還要按一次指紋。綁在網址上，用 IP 開的頁面不能登記
 interface PasskeyInfo {
   hours: number;
   choices: number[];
@@ -834,24 +741,63 @@ interface PasskeyInfo {
   here: boolean;
 }
 
-function PasskeyCard() {
+const leftText = (s: number) => (s >= 86400 ? `${Math.ceil(s / 86400)} 天` : s >= 3600 ? `${Math.ceil(s / 3600)} 小時` : `${Math.max(1, Math.ceil(s / 60))} 分鐘`);
+
+// 同一台裝置可能有兩筆記錄（用 IP 配對的、換到網址那邊的）：合成一筆，外面的狀態看網址那一筆
+interface DevGroup { id: string; name: string; members: PairedDevice[]; eff: PairedDevice; current: boolean }
+
+function groupDevices(devs: PairedDevice[]): DevGroup[] {
+  const byId = new Map(devs.map((d) => [d.id, d]));
+  const used = new Set<string>();
+  const out: DevGroup[] = [];
+  for (const d of devs) {
+    const src = d.from ? byId.get(d.from) : undefined;
+    if (!src) continue;
+    used.add(src.id).add(d.id);
+    out.push({ id: d.id, name: src.name, members: [src, d], eff: d, current: !!(src.current || d.current) });
+  }
+  for (const d of devs) if (!used.has(d.id)) out.push({ id: d.id, name: d.name, members: [d], eff: d, current: !!d.current });
+  return out;
+}
+
+type DevState = "ok" | "todo" | "home";
+const devState = (g: DevGroup): DevState => (!g.eff.remote ? "home" : g.eff.key ? "ok" : "todo");
+const PILL: Record<DevState, [string, string]> = {
+  ok: ["可以用", "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"],
+  todo: ["還差一步", "bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"],
+  home: ["只在家用", "bg-muted text-muted-foreground"],
+};
+
+function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
+  return (
+    <span className="flex items-start gap-1.5 text-sm">
+      <span aria-hidden className={cn("font-bold", ok ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400")}>{ok ? "✓" : "○"}</span>
+      <span>{children}<span className="sr-only">{ok ? "：好了" : "：還沒"}</span></span>
+    </span>
+  );
+}
+
+function RemoteCard() {
+  const [r, setR] = useState<RemoteInfo | null>(null);
   const [p, setP] = useState<PasskeyInfo | null>(null);
-  const [url, setUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState("");
-  const [drop, setDrop] = useState("");
-  const [devs, setDevs] = useState<PairedDevice[]>([]);
-  const [pushOn, setPushOn] = useState<boolean | null>(null); // 這台的推播：伺服器記得、而且這個瀏覽器的訂閱還在
+  const [devices, setDevices] = useState<PairedDevice[]>([]);
+  const [trusted, setTrusted] = useState<{ mac: string; name: string }[]>([]);
+  const [pushOn, setPushOn] = useState(false); // 這個瀏覽器的推播：伺服器記得、訂閱也還在
   const [pushCan, setPushCan] = useState(false);
-  const loadPush = () => Promise.all([api<PushInfo>("GET", "/api/push"), pushHere().catch(() => false)])
-    .then(([i, here]) => { setPushCan(i.can); setPushOn(i.on && here); }).catch(() => {});
-  const loadDevs = () => api<{ devices: PairedDevice[] }>("GET", "/api/auth/devices").then((x) => setDevs(x.devices)).catch(() => {});
-  useEffect(() => {
-    loadDevs();
-    loadPush();
-    api<PasskeyInfo>("GET", "/api/passkeys").then(setP).catch(() => setP(null));
-    api<RemoteInfo>("GET", "/api/remote").then((r) => setUrl(r.url)).catch(() => {});
-  }, []);
-  if (!p) return null;
+  const [busy, setBusy] = useState("");
+  const [open, setOpen] = useState(""); // 展開哪一台
+  const [confirm, setConfirm] = useState(""); // 等再按一次確認的動作
+  const [showHome, setShowHome] = useState(false);
+  const [wide] = useState(() => typeof matchMedia !== "undefined" && matchMedia("(min-width: 1280px)").matches);
+  const load = () => Promise.all([
+    api<RemoteInfo>("GET", "/api/remote").then(setR).catch(() => setR(null)),
+    api<PasskeyInfo>("GET", "/api/passkeys").then(setP).catch(() => setP(null)),
+    api<{ devices: PairedDevice[]; trusted?: { mac: string; name: string }[] }>("GET", "/api/auth/devices")
+      .then((x) => { setDevices(x.devices); setTrusted(x.trusted || []); }).catch(() => {}),
+    Promise.all([api<PushInfo>("GET", "/api/push"), pushHere().catch(() => false)])
+      .then(([i, here]) => { setPushCan(i.can); setPushOn(i.on && here); }).catch(() => {}),
+  ]);
+  useEffect(() => { load(); }, []);
   const fail = (e: unknown) => toast.error("沒有成功", { description: (e as Error).message });
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -861,133 +807,272 @@ function PasskeyCard() {
       fail(e);
     } finally {
       setBusy("");
+      setConfirm("");
     }
   };
-  const can = p.supported && p.here && passkeySupported();
-  const put = (body: object, done: string) => run("put", async () => {
-    setP(await api<PasskeyInfo>("PUT", "/api/passkeys", body));
-    toast.success(done);
+  if (!r) return null;
+
+  const groups = groupDevices(devices);
+  const cur = groups.find((g) => g.current);
+  const others = groups.filter((g) => !g.current).sort((a, b) => Number(!!b.eff.remote) - Number(!!a.eff.remote));
+  const shown = others.filter((g) => showHome || devState(g) !== "home");
+  const hidden = others.length - shown.length;
+  const base = r.url || (p?.host ? `https://${p.host}` : "");
+  const here = !!p?.here;
+  const canKey = !!p?.supported && passkeySupported();
+  const setRemote = (g: DevGroup, on: boolean) => Promise.all(g.members.map((m) => api("PATCH", `/api/auth/devices/${m.id}`, { remote: on })));
+
+  // 「設定好這台」：核准 → （用 IP 開的話先換到網址）→ 問通知權限 → 按指紋 → 推播備援。裝置金鑰會順便綁好
+  const setup = () => run("setup", async () => {
+    if (!cur) return;
+    if (!here) {
+      if (!base) throw new Error("路由器沒有開 DDNS：沒有網址就不能在外面用");
+      if (!cur.eff.remote) await setRemote(cur, true);
+      const { token } = await api<{ token: string }>("POST", "/api/auth/handoff");
+      location.href = `${base}/?handoff=${encodeURIComponent(token)}#settings/s-remote`;
+      return;
+    }
+    if (!canKey) throw new Error("這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開");
+    const allowed = pushOn || !pushCan ? false : await askNotify(); // 通知權限要在按下去的這一刻問
+    if (!cur.eff.remote) await setRemote(cur, true);
+    if (!cur.eff.key) await registerPasskey();
+    const why = pushOn ? "" : pushCan ? await enablePushQuiet(allowed) : "這台不能綁推播";
+    await load();
+    toast.success("這台設定好了：在外面可以用指紋進來", { description: why ? `推播備援沒有打開（${why}），之後可以再按一次` : "推播備援也打開了" });
   });
-  const hourText = (h: number) => (h < 24 ? `${h} 小時` : `${h / 24} 天`);
+
+  const ok = "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300";
+  const warn = "bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300";
+  const chip = (good: boolean, text: string) => (
+    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm", good ? ok : warn)}>
+      <span aria-hidden className={cn("size-2 rounded-full", good ? "bg-emerald-500" : "bg-amber-500")} />{text}
+    </span>
+  );
+  const keyText = (d: PairedDevice) => (!d.key ? "還沒有" : d.pk_left ? `有・還有 ${leftText(d.pk_left)}不用按` : "有・下次在外面要按指紋");
+  const curState = cur ? devState(cur) : null;
+  const curPush = cur ? (here ? pushOn : !!cur.eff.push) : false;
+
   return (
-    <SCard id="s-passkey" icon={Fingerprint} title="通行金鑰"
-      badge={<Badge variant={p.keys.length ? "secondary" : "destructive"}>{p.keys.length ? `${p.keys.length} 把` : "還沒有"}</Badge>}>
-      <div className="space-y-3 px-4 py-3.5 sm:px-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          從外面連進來，一律要用通行金鑰（FIDO：手機的指紋、臉或螢幕鎖）確認是本人；在家裡不用。每支要在外面用的手機都要各自新增一把。指紋不會離開手機，這裡只存公鑰。
-        </p>
-        {!p.keys.length && p.supported && (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">還沒有通行金鑰：現在從外面都連不進來。在這支手機按下面的「新增通行金鑰」就可以了。</p>
-        )}
-        {!p.supported ? (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">這個版本沒有裝通行金鑰要用的套件。</p>
-        ) : !p.host ? (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">路由器沒有開 DDNS。通行金鑰要綁在網址上，沒有網址不能用。</p>
-        ) : !p.here ? (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            通行金鑰綁在網址上，現在這頁是用別的位址（IP）開的，所以不能新增。按下面的按鈕用網址重新打開這一頁（會自動配對，不用再輸入配對碼），再按「新增通行金鑰」。
-            <span className="mt-1 block break-all font-mono">{url || `https://${p.host}`}</span>
-            <Button className="mt-2" size="sm" disabled={!!busy} onClick={() => run("go", async () => {
-              const { token } = await api<{ token: string }>("POST", "/api/auth/handoff");
-              location.href = `${url || `https://${p.host}`}/?handoff=${encodeURIComponent(token)}#settings/s-passkey`;
-            })}>{busy === "go" && <Loader2 className="animate-spin" />}用網址打開這一頁</Button>
-          </p>
-        ) : !passkeySupported() ? (
-          <p className="text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>
-        ) : null}
-      </div>
-      {p.keys.map((k) => (
-        <SRow key={k.id} label={k.name} hint={`${when(k.created)} 登記・${k.last_used ? `上次用：${when(k.last_used)}` : "還沒用過"}`}>
-          {drop === k.id ? (
-            <>
-              <Button variant="outline" size="sm" onClick={() => setDrop("")}>不要</Button>
-              <Button variant="destructive" size="sm" disabled={!!busy} onClick={() => run("del", async () => {
-                setP(await api<PasskeyInfo>("DELETE", `/api/passkeys/${encodeURIComponent(k.id)}`));
-                setDrop("");
-                toast.success(`移除了「${k.name}」`);
-              })}>確定移除</Button>
-            </>
-          ) : (
-            <Button variant="ghost" size="icon" aria-label={`移除${k.name}`} onClick={() => setDrop(k.id)}><Trash2 /></Button>
-          )}
-        </SRow>
-      ))}
-      {drop && p.keys.length === 1 && <p className="px-4 py-2 text-sm text-amber-700 sm:px-5 dark:text-amber-300">這是最後一把：移除後從外面都連不進來，要回家再新增。</p>}
-      <div className="px-4 py-3.5 sm:px-5">
-        <Button disabled={!can || !!busy} onClick={() => run("add", async () => {
-          const allowed = pushCan && !pushOn ? await askNotify() : false; // 要在按下去的這一刻問通知權限
-          setP(await registerPasskey<PasskeyInfo>());
-          const why = pushOn ? "" : pushCan ? await enablePushQuiet(allowed) : "skip";
-          await loadPush();
-          await loadDevs();
-          toast.success("登記好了：這台在外面可以用指紋進來了", {
-            description: why === "" ? "推播備援也打開了：哪天金鑰失效，可以把驗證碼推播到這台重新新增" : why === "skip" ? undefined : `推播備援沒有打開（${why}），之後可以在下面再開`,
-          });
-        })}>{busy === "add" ? <Loader2 className="animate-spin" /> : <Plus />}新增通行金鑰</Button>
-      </div>
-      <SRow label="這台裝置的推播（備用）" wrap
-        hint={!p.here ? "要用上面的網址開這一頁才能打開（推播綁在網址這一邊）"
-          : !pushSupported() ? "這個瀏覽器不支援推播（iPhone 要先把家庭中控加到主畫面）"
-          : !pushCan ? "這台是 Wi-Fi 自動認得的，要先用配對碼配對一次才能綁推播"
-          : pushOn ? "打開了。通行金鑰失效、人又在外面時，可以把驗證碼推播到這台，重新新增"
-          : "先打開備著：哪天通行金鑰失效、人又在外面，可以把驗證碼推播到這台，自己重新新增，不用找別台幫忙"}>
-        {p.here && pushSupported() && pushCan && (
-          <Button variant={pushOn ? "outline" : "default"} size="sm" disabled={!!busy || pushOn === null} onClick={() => run("push", async () => {
-            if (pushOn) {
-              await disablePush();
-              toast.success("這台的推播關掉了");
-            } else {
-              await enablePush();
-              toast.success("推播打開了", { description: "應該會收到一則「推播設定好了」的通知" });
-            }
-            await loadPush();
-          })}>{busy === "push" && <Loader2 className="animate-spin" />}{pushOn ? "關掉" : "打開推播"}</Button>
-        )}
-      </SRow>
-      {devs.some((d) => d.remote && !d.pk_left && !d.current) && (
-        <div className="px-4 py-3.5 sm:px-5">
-          <p className="font-medium">人在外面、那台還沒有通行金鑰？</p>
-          <p className="text-sm leading-relaxed text-muted-foreground">在這裡按「讓它新增」，那台的畫面 10 分鐘內會變成「新增通行金鑰」，在外面也能加。只幫你自己手上的裝置按。</p>
-          <div className="mt-2 divide-y rounded-xl border">
-            {devs.filter((d) => d.remote && !d.pk_left && !d.current).map((d) => (
-              <div key={d.id} className="flex items-center gap-2 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate">{d.name}</span>
-                {d.boot ? <span className="text-sm text-emerald-700 dark:text-emerald-400">等它新增中（10 分鐘內）</span> : (
-                  <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("allow", async () => {
-                    await api("POST", `/api/passkeys/allow/${d.id}`);
-                    await loadDevs();
-                    toast.success(`可以了：請在「${d.name}」上按「新增通行金鑰」`);
-                  })}>讓它新增</Button>
+    <SCard id="s-remote" icon={Link2} title="在外面用" badge={<Switch checked={r.on} aria-label="在外面用"
+      onCheckedChange={(on) => run("on", async () => {
+        setR(await api<RemoteInfo>("PUT", "/api/remote", { on }));
+        toast.success(on ? "在外面用打開了" : "在外面用關了：外面都連不進來");
+      })} />}>
+      <div className="grid items-start gap-5 px-4 py-4 sm:px-5 xl:grid-cols-[1.9fr_1fr]">
+        <div className="min-w-0 space-y-5">
+          {!r.on && <p className={cn("rounded-xl p-3 text-sm", warn)}>「在外面用」關著：現在外面全部連不進來，下面的設定都還留著。</p>}
+
+          {/* ① 這台裝置 */}
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold text-muted-foreground">這台裝置</h3>
+            {!cur ? (
+              <p className="rounded-xl bg-muted p-3 text-sm leading-relaxed text-muted-foreground">這台是 Wi-Fi 自動認得的（或樹莓派本機），在外面不算數。要在外面用，先到「安全與備份 → 新增裝置」用配對碼配對一次。</p>
+            ) : (
+              <div className={cn("space-y-2.5 rounded-xl p-3.5", curState === "ok" ? "bg-emerald-50 dark:bg-emerald-500/10" : curState === "todo" ? "bg-amber-50 dark:bg-amber-500/10" : "bg-muted")}>
+                <p className="text-base font-bold">
+                  {cur.name}：{curState === "ok" ? "在外面可以用" : curState === "todo" ? "在外面還不能用" : "只在家用"}
+                </p>
+                {curState !== "home" && (
+                  <div className="flex flex-col gap-1 xl:flex-row xl:flex-wrap xl:gap-x-5">
+                    <Check ok={!!cur.eff.remote}>核准在外面用</Check>
+                    <Check ok={!!cur.eff.key}>通行金鑰（指紋）{cur.eff.key && (cur.eff.pk_left ? `・還有 ${leftText(cur.eff.pk_left)}不用按` : "・下次在外面要按")}</Check>
+                    <Check ok={curPush}>推播備援{!curPush && cur.eff.key && "（通行金鑰失效時，把驗證碼推播到這台）"}</Check>
+                  </div>
+                )}
+                {(curState !== "ok" || (!curPush && here && pushCan && pushSupported())) && (
+                  <>
+                    <Button variant={curState === "home" ? "outline" : "default"} disabled={!!busy || !r.on} onClick={setup}>
+                      {busy === "setup" && <Loader2 className="animate-spin" />}
+                      {curState === "home" ? "讓這台在外面也能用" : curState === "todo" ? "設定好這台" : "打開推播備援"}
+                    </Button>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                      {!here
+                        ? "通行金鑰綁在網址上，這頁是用 IP 開的：會先換成用網址打開，到那邊再按一次就完成。"
+                        : curState === "ok" ? "會問要不要允許通知，選允許就好。" : "會問要不要允許通知，再按一次指紋（電腦是 Windows Hello，或用手機掃 QR code），就全部完成。"}
+                    </p>
+                  </>
                 )}
               </div>
-            ))}
-          </div>
+            )}
+          </section>
+
+          {/* ② 其他裝置 */}
+          {others.length > 0 && (
+            <section className="space-y-2">
+              <h3 className="text-sm font-semibold text-muted-foreground">其他裝置</h3>
+              <div className="overflow-hidden rounded-xl border">
+                <div className="hidden grid-cols-[1.5fr_3.5rem_1.6fr_3rem_1.5fr_5.5rem] gap-2 border-b bg-muted/50 px-3 py-2 text-sm text-muted-foreground xl:grid">
+                  <span>裝置</span><span>核准</span><span>通行金鑰</span><span>推播</span><span>上次從外面用</span><span>狀態</span>
+                </div>
+                {shown.map((g) => {
+                  const st = devState(g);
+                  const d = g.eff;
+                  const isOpen = open === g.id;
+                  return (
+                    <div key={g.id} className={cn("border-b last:border-b-0", isOpen && "bg-primary/5")}>
+                      <div role="button" tabIndex={0} aria-expanded={isOpen} className="grid cursor-pointer grid-cols-[1fr_auto] items-center gap-2 px-3 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset xl:grid-cols-[1.5fr_3.5rem_1.6fr_3rem_1.5fr_5.5rem]"
+                        onClick={() => { setOpen(isOpen ? "" : g.id); setConfirm(""); }}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(isOpen ? "" : g.id); } }}>
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{g.name}</span>
+                          <span className="block text-sm text-muted-foreground xl:hidden">
+                            {st === "home" ? "沒有核准" : st === "todo" ? "還差：通行金鑰" : d.last_remote ? `${when(d.last_remote.t)} 從外面用過` : "還沒從外面用過"}
+                          </span>
+                        </span>
+                        <span className="hidden xl:block" onClick={(e) => e.stopPropagation()}>
+                          <Switch checked={!!d.remote} disabled={!r.on || !!busy} aria-label={`${g.name} 核准在外面用`}
+                            onCheckedChange={(v) => run("dev", async () => { await setRemote(g, v); await load(); })} />
+                        </span>
+                        <span className={cn("hidden text-sm xl:block", st === "home" ? "text-muted-foreground" : d.key ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400")}>{st === "home" ? "—" : keyText(d)}</span>
+                        <span className={cn("hidden text-sm xl:block", d.push ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>{st === "home" ? "—" : d.push ? "✓" : "○"}</span>
+                        <span className="hidden truncate text-sm text-muted-foreground xl:block">{d.last_remote ? when(d.last_remote.t) : st === "home" ? "—" : "還沒用過"}</span>
+                        <span className={cn("justify-self-end rounded-full px-2.5 py-0.5 text-sm whitespace-nowrap xl:justify-self-start", PILL[st][1])}>{PILL[st][0]}</span>
+                      </div>
+                      {isOpen && (
+                        <div className="space-y-2.5 border-t bg-muted/40 px-3 py-3">
+                          <div className="flex items-center justify-between gap-3 xl:hidden">
+                            <span>核准在外面用</span>
+                            <Switch checked={!!d.remote} disabled={!r.on || !!busy} aria-label={`${g.name} 核准在外面用`}
+                              onCheckedChange={(v) => run("dev", async () => { await setRemote(g, v); await load(); })} />
+                          </div>
+                          <div className="space-y-1 xl:hidden">
+                            <Check ok={!!d.key}>通行金鑰：{keyText(d)}</Check>
+                            <Check ok={!!d.push}>推播備援{d.push ? "" : "：還沒有"}</Check>
+                          </div>
+                          {st === "todo" && (
+                            <p className="text-sm leading-relaxed text-muted-foreground">
+                              {d.boot ? "等它設定中：10 分鐘內在那台按「新增通行金鑰」。" : "那台人在外面、要現在設定？按了之後 10 分鐘內，它的畫面會變成新增通行金鑰。只幫你自己手上的裝置按。在家的話，直接在那台打開這一頁按「設定好這台」。"}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            {st === "todo" && !d.boot && (
+                              <Button size="sm" disabled={!!busy} onClick={() => run("allow", async () => {
+                                await api("POST", `/api/passkeys/allow/${d.id}`);
+                                await load();
+                                toast.success(`可以了：請在「${g.name}」上按「新增通行金鑰」`);
+                              })}>讓它現在設定（10 分鐘）</Button>
+                            )}
+                            {d.key && (confirm === `key:${g.id}` ? (
+                              <Button variant="destructive" size="sm" disabled={!!busy} onClick={() => run("delkey", async () => {
+                                await api("DELETE", `/api/passkeys/device/${d.id}`);
+                                await load();
+                                toast.success(`移除了「${g.name}」的通行金鑰：它在外面要重新設定`);
+                              })}>確定移除通行金鑰</Button>
+                            ) : (
+                              <Button variant="outline" size="sm" onClick={() => setConfirm(`key:${g.id}`)}>移除它的通行金鑰</Button>
+                            ))}
+                            {confirm === `dev:${g.id}` ? (
+                              <Button variant="destructive" size="sm" disabled={!!busy} onClick={() => run("deldev", async () => {
+                                if (d.key) await api("DELETE", `/api/passkeys/device/${d.id}`).catch(() => {});
+                                for (const m of g.members) await api("DELETE", `/api/auth/devices/${m.id}`);
+                                setOpen("");
+                                await load();
+                                toast.success(`移除了「${g.name}」：它要重新配對才能用`);
+                              })}>確定移除這台裝置</Button>
+                            ) : (
+                              <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => setConfirm(`dev:${g.id}`)}>移除這台裝置</Button>
+                            )}
+                            {confirm && <Button variant="ghost" size="sm" onClick={() => setConfirm("")}>不要</Button>}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {hidden > 0 && (
+                  <button type="button" className="flex w-full items-center justify-between px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted/60" onClick={() => setShowHome(true)}>
+                    <span>另外 {hidden} 台只在家用</span><ChevronRight className="size-4" />
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
         </div>
-      )}
-      <details className="group">
-        <summary className="flex cursor-pointer list-none items-center gap-1 px-4 py-3 text-sm font-medium text-muted-foreground sm:px-5 [&::-webkit-details-marker]:hidden">
-          <ChevronRight className="size-4 transition-transform group-open:rotate-90" />進階
-        </summary>
-        <div className="divide-y border-t">
-          <SRow label="多久要再按一次" hint="在外面驗過之後，這台裝置多久內不用再按" wrap>
-        <Segmented label="多久要再按一次" value={p.hours} options={p.choices.map((h) => [h, hourText(h)])}
-          onChange={(hours) => put({ hours }, `改成 ${hourText(hours)}`)} />
-          </SRow>
-          <SRow label="讓所有裝置重新驗證" hint="覺得手機被借走、通行證外洩時用：每台裝置下次在外面都要重按一次" wrap>
-            <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("re", async () => {
-              await api("POST", "/api/passkeys/reverify");
-              toast.success("好了：每台裝置下次在外面都要重按指紋");
-            })}>重新驗證</Button>
-          </SRow>
-          <SRow label="試按一次" hint="確認這支手機的通行金鑰能用（不影響其他裝置）" wrap>
-            <Button variant="outline" size="sm" disabled={!can || !p.keys.length || !!busy} onClick={() => run("try", async () => {
-              const r = await verifyPasskey();
-              toast.success(`「${r.key}」可以用`);
-              setP(await api<PasskeyInfo>("GET", "/api/passkeys"));
-            })}>{busy === "try" && <Loader2 className="animate-spin" />}試按</Button>
-          </SRow>
+
+        {/* ③ 連線設定、進階：手機預設收起來，電腦攤開 */}
+        <div className="min-w-0 space-y-3">
+          <details open={wide} className="group overflow-hidden rounded-xl border">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2.5 font-medium [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />連線設定
+            </summary>
+            <div className="space-y-2.5 border-t px-3 py-3">
+              {r.url && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 flex-1 break-all font-mono text-sm">{r.url}</span>
+                  <Button variant="outline" size="sm" onClick={() => navigator.clipboard?.writeText(r.url!).then(() => toast.success("複製了"), fail)}>複製</Button>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {!r.router_read ? chip(false, "還沒讀到路由器的設定") : r.forward ? chip(true, `路由器把外部 ${r.forward.ext} 轉到這台`) : chip(false, `路由器沒有轉送到這台的 ${r.https_port}`)}
+                {!r.host ? chip(false, "路由器沒有開 DDNS") : r.public ? chip(true, `${r.public.issuer} 憑證（到 ${r.public.until}）`) : chip(r.cert_ok, r.cert_ok ? "用家裡的憑證（要先裝根憑證）" : "憑證還沒更新（10 分鐘內）")}
+              </div>
+              {!r.forward && r.router_read && (
+                <p className={cn("rounded-xl p-3 text-sm leading-relaxed", warn)}>華碩 App → 外部網路 → 虛擬伺服器：新增一條，外部埠自訂（例如 9443）→ 這台樹莓派的 {r.https_port}，TCP。</p>
+              )}
+              {!r.public && <p className="text-sm leading-relaxed text-muted-foreground">在外面用的手機、電腦要先裝過家裡的根憑證（安全與備份 → 安全連線）；路由器開了 Let's Encrypt 就不用。</p>}
+              {p && !p.supported && <p className={cn("rounded-xl p-3 text-sm", warn)}>這個版本沒有裝通行金鑰要用的套件，外面來的連線暫時不會要求按指紋。</p>}
+            </div>
+          </details>
+          <details open={wide} className="group overflow-hidden rounded-xl border">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2.5 font-medium [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />進階
+            </summary>
+            <div className="divide-y border-t">
+              {p && (
+                <div className="space-y-2 px-3 py-3">
+                  <p className="font-medium leading-snug">多久要再按一次指紋</p>
+                  <p className="text-sm text-muted-foreground">在外面驗過之後，那台裝置多久內不用再按</p>
+                  <Segmented label="多久要再按一次指紋" value={p.hours} options={p.choices.map((h) => [h, h < 24 ? `${h} 小時` : `${h / 24} 天`])}
+                    onChange={(hours) => run("hours", async () => { setP(await api<PasskeyInfo>("PUT", "/api/passkeys", { hours })); toast.success("改好了"); })} />
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 px-3 py-3">
+                <span className="min-w-0 flex-1 basis-40">
+                  <span className="block font-medium leading-snug">讓所有裝置重新驗證</span>
+                  <span className="block text-sm text-muted-foreground">覺得手機被借走、通行證外洩時用</span>
+                </span>
+                <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("re", async () => {
+                  await api("POST", "/api/passkeys/reverify");
+                  await load();
+                  toast.success("好了：每台裝置下次在外面都要重按指紋");
+                })}>重新驗證</Button>
+              </div>
+              {here && cur?.eff.key && canKey && (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-3">
+                  <span className="min-w-0 flex-1 basis-40">
+                    <span className="block font-medium leading-snug">試按一次</span>
+                    <span className="block text-sm text-muted-foreground">確認這台的通行金鑰能用</span>
+                  </span>
+                  <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("try", async () => {
+                    const x = await verifyPasskey();
+                    await load();
+                    toast.success(`「${x.key}」可以用`);
+                  })}>試按</Button>
+                </div>
+              )}
+              {here && pushOn && (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-3">
+                  <span className="min-w-0 flex-1 basis-40">
+                    <span className="block font-medium leading-snug">這台的推播備援</span>
+                    <span className="block text-sm text-muted-foreground">打開了</span>
+                  </span>
+                  <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("push", async () => { await disablePush(); await load(); toast.success("這台的推播關掉了"); })}>關掉</Button>
+                </div>
+              )}
+              {trusted.length > 0 && (
+                <div className="px-3 py-3">
+                  <p className="font-medium leading-snug">Wi-Fi 自動認得的裝置</p>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{trusted.map((t) => t.name).join("、")}：在外面不算數，要在家用配對碼配對一次（安全與備份 → 新增裝置），才能在外面用</p>
+                </div>
+              )}
+              <div className="px-3 py-3">
+                <p className="font-medium leading-snug">也可以用 VPN</p>
+                <p className="text-sm leading-relaxed text-muted-foreground">手機連上路由器的 OpenVPN 後，照家裡的網址打開；VPN 連進來算在家裡，不用通行金鑰。</p>
+              </div>
+            </div>
+          </details>
         </div>
-      </details>
+      </div>
     </SCard>
   );
 }
@@ -1249,7 +1334,7 @@ const SEARCH: [string, string, string][] = [
   ["問家裡 Claude 金鑰 模型 上限", "ai", "s-ask"], ["Claude 看攝影機畫面", "ai", "s-ask"], ["Claude 巡家 每天檢查", "ai", "s-ask"],
   ["回家自動開 回家開燈", "auto", "s-arrive"], ["晚安檢查 睡前", "auto", "s-night"], ["排程 動靜自動化", "auto", "s-auto"], ["天氣 授權碼 氣象署", "life", "s-life"], ["垃圾車 公車 YouBike", "life", "s-life"], ["趣味小動畫", "life", "s-life"],
   ["裝置檢查 網路", "home", "s-dev"], ["停電後恢復插座", "auto", "s-auto"], ["Wi-Fi 感測", "home", "s-dev"], ["TP-Link 雲端", "home", "s-dev"], ["找新插座", "home", "s-dev"],
-  ["Google Home Matter", "link", "s-google"], ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置", "link", "s-remote"], ["通行金鑰 指紋 FIDO passkey 外面登入", "link", "s-passkey"], ["存取碼 配對 備份 還原", "security", "s-sys"], ["HTTPS 憑證 安全連線", "security", "s-tls"],
+  ["Google Home Matter", "link", "s-google"], ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置", "link", "s-remote"], ["通行金鑰 指紋 FIDO passkey 推播 外面登入", "link", "s-remote"], ["存取碼 配對 備份 還原", "security", "s-sys"], ["HTTPS 憑證 安全連線", "security", "s-tls"],
   ["畫面風格 科技感", "other", "s-look"], ["手機選單 下方分頁", "other", "s-look"], ["待機畫面 平板", "other", "s-look"], ["使用統計", "other", "s-usage"],
   ["隱私 資料 Anthropic", "privacy", ""], ["設定進度 還沒設定", "setup", ""],
 ];
@@ -1552,7 +1637,7 @@ export function SettingsPage() {
     ai: <AskCard />,
     life: lifeCard,
     home: devCard,
-    link: <><GoogleCard /><RemoteCard /><PasskeyCard /><JetsonCard /></>,
+    link: <><GoogleCard /><RemoteCard /><JetsonCard /></>,
     security: <><SystemCard s={state} /><TlsCard /></>,
     other: <>{lookCard}<SCard id="s-usage" icon={BarChart3} title="功能使用統計"><UsageList /></SCard></>,
   };

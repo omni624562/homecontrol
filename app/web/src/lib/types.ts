@@ -345,6 +345,9 @@ export interface PairedDevice {
   current: boolean;
   remote?: boolean;
   last_remote?: { t: number; ip: string } | null;
+  key?: boolean; // 這台有沒有登記通行金鑰
+  push?: boolean; // 這台有沒有綁推播
+  from?: string | null; // 換到網址那一邊的記錄：原本（IP 那邊）是哪一筆
   boot?: boolean; // 被允許中：10 分鐘內可以從外面新增通行金鑰
   pk_left?: number; // 通行金鑰的驗證還剩幾秒（0 = 下次在外面要按指紋）
 }

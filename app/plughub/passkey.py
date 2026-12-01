@@ -129,6 +129,10 @@ class Passkeys:
             timeout=CHALLENGE_TTL * 1000)
         return json.loads(webauthn.options_to_json(opts))
 
+    def of(self, device_id: str) -> list[dict[str, Any]]:
+        """這台裝置登記的通行金鑰。"""
+        return [k for k in self.keys if k.get("device") == device_id]
+
     def register(self, who: str, rp_id: str, origin: str, credential: dict[str, Any], name: str = "") -> dict[str, Any]:
         webauthn, _st, b64, _unb64 = _lib()
         challenge = self._take("reg", who)
@@ -140,7 +144,7 @@ class Passkeys:
         kid = b64(v.credential_id)
         if any(k["id"] == kid for k in self.keys):
             raise PasskeyError("這把已經登記過了")
-        key = {"id": kid, "pub": b64(v.credential_public_key), "count": v.sign_count,
+        key = {"id": kid, "pub": b64(v.credential_public_key), "count": v.sign_count, "device": who,  # 哪台裝置登記的
                "name": (name or "").strip()[:40] or "通行金鑰", "created": round(self.clock()), "last_used": None}
         self.keys.append(key)
         self.save()
