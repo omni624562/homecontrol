@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
-import { passkeySupported, verifyPasskey } from "@/lib/passkey";
+import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
 
 // 配對：區網裡的裝置要先輸入一次 6 位數配對碼，才能控制插座。
 // 配對碼從已經配對的裝置（設定 → 已配對的裝置）或手機通知拿。
@@ -13,6 +13,7 @@ interface AuthStatus {
   paired: boolean;
   outside?: boolean;
   passkey?: boolean; // 在外面：通行證對了，但還要按指紋
+  enroll?: boolean; // 剛換到網址：還沒有通行金鑰，可以在這裡新增第一把
   can_send: boolean;
   locked_for: number;
 }
@@ -24,17 +25,17 @@ export function PairGate({ children }: { children: ReactNode }) {
     fetch("/api/auth")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then(async (s: AuthStatus) => {
-        // 從別的位址（例如用 IP 開的那一頁）帶著一次性配對碼過來：自動配對，不用再手動輸入
-        const code = new URLSearchParams(location.search).get("pair");
-        if (code) {
+        // 從別的位址（例如用 IP 開的那一頁）帶著一次性通行碼過來：自動配對，不用再手動輸入
+        const token = new URLSearchParams(location.search).get("handoff");
+        if (token) {
           history.replaceState(null, "", location.pathname + location.hash);
-          if (!s.paired && !s.outside) {
+          if (!s.paired && !s.passkey) {
             try {
-              await api("POST", "/api/auth/pair", { code });
+              await fetch("/api/auth/handoff/claim", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }).then((r) => (r.ok ? r : Promise.reject()));
               location.reload();
               return;
             } catch {
-              /* 配對碼過期或用過了：照平常顯示配對畫面 */
+              /* 通行碼過期或用過了：照平常顯示 */
             }
           }
         }
@@ -60,7 +61,7 @@ export function PairGate({ children }: { children: ReactNode }) {
     );
   if (!status) return null;
   if (status.paired) return <>{children}</>;
-  if (status.outside && status.passkey) return <PasskeyScreen onDone={() => location.reload()} />;
+  if (status.outside && status.passkey) return <PasskeyScreen enroll={!!status.enroll} onDone={() => location.reload()} />;
   if (status.outside) return <OutsideScreen />;
   return <PairScreen canSend={status.can_send} onDone={() => location.reload()} />;
 }
@@ -80,7 +81,7 @@ function OutsideScreen() {
 }
 
 // 從外面連進來：通行證對了，還要按一次指紋（通行金鑰）確認是本人
-function PasskeyScreen({ onDone }: { onDone: () => void }) {
+function PasskeyScreen({ enroll, onDone }: { enroll: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const can = passkeySupported();
@@ -88,7 +89,8 @@ function PasskeyScreen({ onDone }: { onDone: () => void }) {
     setBusy(true);
     setMsg("");
     try {
-      await verifyPasskey();
+      if (enroll) await registerPasskey();
+      else await verifyPasskey();
       onDone();
     } catch (e) {
       setMsg((e as Error).message);
@@ -99,15 +101,17 @@ function PasskeyScreen({ onDone }: { onDone: () => void }) {
     <Center>
       <Card className="w-full max-w-sm items-center gap-3 px-6 py-7 text-center">
         <div className="flex size-14 items-center justify-center rounded-2xl bg-primary/10"><Fingerprint className="size-7 text-primary" /></div>
-        <h1 className="text-xl font-bold">在外面連線，要先確認是你</h1>
-        <p className="leading-relaxed text-muted-foreground">用這支手機的指紋、臉或螢幕鎖確認一次，之後一段時間內不用再按。</p>
+        <h1 className="text-xl font-bold">{enroll ? "幫這台裝置新增通行金鑰" : "在外面連線，要先確認是你"}</h1>
+        <p className="leading-relaxed text-muted-foreground">
+          {enroll ? "從外面連進來一律要通行金鑰。這台還沒有，10 分鐘內在這裡新增一把（指紋、臉、螢幕鎖或 Windows Hello），之後在外面就用它進來。" : "用這台裝置的指紋、臉或螢幕鎖確認一次，之後一段時間內不用再按。"}
+        </p>
         {msg && <p role="alert" className="text-sm text-destructive">{msg}</p>}
         <Button className="h-11 w-full" disabled={busy || !can} onClick={go}>
-          {busy ? <Loader2 className="animate-spin" /> : <Fingerprint />}用通行金鑰解鎖
+          {busy ? <Loader2 className="animate-spin" /> : <Fingerprint />}{enroll ? "新增通行金鑰" : "用通行金鑰解鎖"}
         </Button>
         {!can && <p className="text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>}
       </Card>
-      <p className="max-w-sm text-center text-sm text-muted-foreground">這支手機還沒有通行金鑰？回家連上家裡的 Wi-Fi，到「設定 → 連接與遠端 → 通行金鑰」新增一把。確認之前看不到家裡的任何資料。</p>
+      <p className="max-w-sm text-center text-sm text-muted-foreground">這台裝置還沒有通行金鑰？回家連上家裡的 Wi-Fi 或 VPN，到「設定 → 連接與遠端 → 通行金鑰」按「用網址打開這一頁」再新增。確認之前看不到家裡的任何資料。</p>
     </Center>
   );
 }

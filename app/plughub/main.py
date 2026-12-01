@@ -219,9 +219,11 @@ app.add_middleware(_Gzip)
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 # 不用配對就能用的：配對本身、健康檢查
-OPEN_PATHS = {"/api/auth", "/api/auth/pair", "/api/auth/send-code", "/api/health", "/api/tls/ca.crt"}  # 根憑證是公開的，還沒配對的裝置也要能先裝
+OPEN_PATHS = {"/api/auth", "/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff/claim", "/api/health", "/api/tls/ca.crt"}  # 根憑證是公開的，還沒配對的裝置也要能先裝
 PASSKEY_OPEN = {"/api/passkeys/auth/options", "/api/passkeys/auth"}  # 外面還沒按指紋的裝置只能做這兩件事
-HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/matterbridge"}  # 從外面不能配對、不能要配對碼、不能開 Matterbridge 管理頁
+# 剛用通行碼換到網址的裝置：10 分鐘內可以從外面登記第一把通行金鑰（其他什麼都還不能做）
+PASSKEY_BOOT = {"/api/passkeys", "/api/passkeys/register/options", "/api/passkeys/register"}
+HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff", "/matterbridge"}  # 從外面不能配對、不能要配對碼、不能開 Matterbridge 管理頁
 
 
 def _is_local(request: Request) -> bool:
@@ -301,7 +303,7 @@ async def require_pairing(request: Request, call_next):
         device = auth.check(token)
         if not remote.allow(device, request.client.host):
             return JSONResponse({"detail": "這台裝置不能在外面用", "unpaired": True, "outside": True}, status_code=401)
-        if path not in PASSKEY_OPEN and not passkeys.fresh(device):
+        if path not in PASSKEY_OPEN and not passkeys.fresh(device) and not (path in PASSKEY_BOOT and auth.booting(device)):
             return JSONResponse({"detail": "在外面要先用通行金鑰確認是你", "unpaired": True, "outside": True, "passkey": True}, status_code=401)
         request.state.device = device
     elif guarded and path not in OPEN_PATHS and not _is_local(request):
@@ -355,7 +357,7 @@ async def auth_status(request: Request) -> dict[str, Any]:
         need = ok and not passkeys.fresh(device)  # 通行證對了，但還要按指紋
         ok = ok and not need
         return {"paired": ok, "outside": True, "device": {"id": device["id"], "name": device["name"]} if ok and device else None,
-                "can_send": False, "locked_for": 0, **({"passkey": True} if need else {})}
+                "can_send": False, "locked_for": 0, **({"passkey": True, "enroll": auth.booting(device)} if need else {})}
     device = auth.check(_token(request)) or _trusted(request)
     return {
         "paired": bool(device) or _is_local(request),
@@ -384,6 +386,26 @@ def _set_token(response: Response, request: Request, token: str) -> None:
     # Secure：只走 HTTPS，不會在明文連線上被看到（http 8100 只剩樹莓派自己用）
     response.set_cookie(authmod.COOKIE, token, max_age=authmod.COOKIE_MAX_AGE, httponly=True, samesite="strict", path="/",
                         secure=request.url.scheme == "https")
+
+
+@app.post("/api/auth/handoff")
+async def auth_handoff(request: Request) -> dict[str, Any]:
+    """已經能用的裝置（在家、VPN）要換到另一個網址開：給一張一次性的通行碼（2 分鐘有效）。"""
+    device = getattr(request.state, "device", None)
+    return {"token": auth.handoff_new(device if device and "hash" in device else None), "expires_in": authmod.HANDOFF_TTL}
+
+
+@app.post("/api/auth/handoff/claim")
+async def auth_handoff_claim(request: Request, body: dict = Body(...)) -> Response:
+    got = auth.handoff_claim(str(body.get("token") or ""), request.headers.get("user-agent", ""))
+    if not got:
+        raise HTTPException(403, "這個連結過期或用過了，回原本那一頁再按一次")
+    token, device = got
+    _LOGGER.info("裝置換到網址：%s", device["name"])
+    hub.notifier.send("有裝置改用網址開", f"「{device['name']}」用通行碼配對了網址這一邊；不是你的話到設定 → 已配對的裝置移除")
+    response = JSONResponse({"ok": True, "device": {"id": device["id"], "name": device["name"]}})
+    _set_token(response, request, token)
+    return response
 
 
 @app.post("/api/auth/send-code")
@@ -483,6 +505,10 @@ def passkeys_register(request: Request, body: dict = Body(...)) -> dict[str, Any
                                 str(body.get("name") or "") or (device or {}).get("name") or "")
     except passkeymod.PasskeyError as err:
         raise HTTPException(400, str(err)) from err
+    if device and "hash" in device:  # 登記時已經按過指紋，等於驗過了
+        device["pk_at"] = round(time.time())
+        device.pop("boot_until", None)
+        auth.save()
     hub.notifier.send("登記了新的通行金鑰", f"「{key['name']}」可以用來在外面確認身分了；不是你的話到設定 → 連接與遠端 → 通行金鑰 移除")
     return passkeys_get(request)
 

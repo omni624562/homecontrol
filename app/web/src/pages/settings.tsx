@@ -879,8 +879,8 @@ function PasskeyCard() {
             通行金鑰綁在網址上，現在這頁是用別的位址（IP）開的，所以不能新增。按下面的按鈕用網址重新打開這一頁（會自動配對，不用再輸入配對碼），再按「新增通行金鑰」。
             <span className="mt-1 block break-all font-mono">{url || `https://${p.host}`}</span>
             <Button className="mt-2" size="sm" disabled={!!busy} onClick={() => run("go", async () => {
-              const { code } = await api<{ code: string }>("POST", "/api/auth/code");
-              location.href = `${url || `https://${p.host}`}/?pair=${code}#settings/s-passkey`;
+              const { token } = await api<{ token: string }>("POST", "/api/auth/handoff");
+              location.href = `${url || `https://${p.host}`}/?handoff=${encodeURIComponent(token)}#settings/s-passkey`;
             })}>{busy === "go" && <Loader2 className="animate-spin" />}用網址打開這一頁</Button>
           </p>
         ) : !passkeySupported() ? (
