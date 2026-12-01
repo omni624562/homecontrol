@@ -412,14 +412,38 @@ async def auth_handoff(request: Request) -> dict[str, Any]:
     return {"token": auth.handoff_new(device if device and "hash" in device else None), "expires_in": authmod.HANDOFF_TTL}
 
 
+@app.post("/api/auth/invite")
+async def auth_invite(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """加一台裝置：已經信任的裝置（在家、VPN，或在外面過了所有關卡）產生一次性的連結和 QR code，新裝置打開就配對好。
+    5 分鐘有效、只能用一次。新裝置在外面的話，接著要自己新增通行金鑰才進得來。"""
+    base = str(body.get("base") or "").rstrip("/")
+    host = remote.sync_host()
+    from urllib.parse import urlsplit
+
+    u = urlsplit(base)
+    if not host or u.scheme != "https" or (u.hostname or "").lower() != host.lower():
+        raise HTTPException(400, "要用家庭中控的網址（路由器的 DDNS）才能邀請")
+    by = getattr(request.state, "device", None)
+    token = auth.invite_new(str(body.get("name") or ""))
+    url = f"{base}/?handoff={token}#settings/s-remote"
+    out = io.BytesIO()
+    segno.make(url, error="m").save(out, kind="svg", scale=5, border=2, dark="#000", light="#fff")
+    _LOGGER.info("邀請新裝置：由 %s", (by or {}).get("name") or "樹莓派本機")
+    return {"url": url, "qr": out.getvalue().decode("utf-8"), "expires_in": authmod.INVITE_TTL}
+
+
 @app.post("/api/auth/handoff/claim")
 async def auth_handoff_claim(request: Request, body: dict = Body(...)) -> Response:
     got = auth.handoff_claim(str(body.get("token") or ""), request.headers.get("user-agent", ""))
     if not got:
         raise HTTPException(403, "這個連結過期或用過了，回原本那一頁再按一次")
     token, device = got
-    _LOGGER.info("裝置換到網址：%s", device["name"])
-    hub.notifier.send("有裝置改用網址開", f"「{device['name']}」用通行碼配對了網址這一邊；不是你的話到設定 → 已配對的裝置移除")
+    if device.get("from"):
+        _LOGGER.info("裝置換到網址：%s", device["name"])
+        hub.notifier.send("有裝置改用網址開", f"「{device['name']}」用通行碼配對了網址這一邊；不是你的話到設定 → 已配對的裝置移除")
+    else:
+        _LOGGER.info("新裝置用邀請連結配對：%s", device["name"])
+        hub.notifier.send("有新裝置配對", f"「{device['name']}」用邀請的 QR code 配對了；不是你的話到設定 → 在外面用 移除它")
     response = JSONResponse({"ok": True, "device": {"id": device["id"], "name": device["name"]}})
     _set_token(response, request, token)
     return response

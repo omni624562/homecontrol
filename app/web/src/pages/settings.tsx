@@ -788,6 +788,8 @@ function RemoteCard() {
   const [open, setOpen] = useState(""); // 展開哪一台
   const [confirm, setConfirm] = useState(""); // 等再按一次確認的動作
   const [showHome, setShowHome] = useState(false);
+  const [invite, setInvite] = useState<{ url: string; qr: string; until: number } | null>(null); // 加一台裝置的 QR code
+  const [inviteName, setInviteName] = useState("");
   const [wide] = useState(() => typeof matchMedia !== "undefined" && matchMedia("(min-width: 1280px)").matches);
   const load = () => Promise.all([
     api<RemoteInfo>("GET", "/api/remote").then(setR).catch(() => setR(null)),
@@ -896,6 +898,35 @@ function RemoteCard() {
             )}
           </section>
 
+          {/* 加一台裝置：新裝置掃 QR code 就配對好（人在外面也可以，配對碼只能在家用） */}
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold text-muted-foreground">加一台裝置</h3>
+            {invite && invite.until > Date.now() ? (
+              <div className="flex flex-wrap items-start gap-4 rounded-xl border p-3.5">
+                <img alt="邀請新裝置的 QR code" className="size-44 rounded-lg bg-white p-1" src={`data:image/svg+xml;utf8,${encodeURIComponent(invite.qr)}`} />
+                <div className="min-w-0 flex-1 basis-56 space-y-2 text-sm leading-relaxed">
+                  <p className="text-base font-medium">用新裝置的相機掃這個 QR code</p>
+                  <p className="text-muted-foreground">打開後就配對好了，接著照畫面按「新增通行金鑰」。5 分鐘內有效、只能用一次。只給你自己信任的裝置掃。</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => navigator.clipboard?.writeText(invite.url).then(() => toast.success("複製了：貼到新裝置的瀏覽器打開"), fail)}>複製連結</Button>
+                    <Button variant="ghost" size="sm" onClick={() => { setInvite(null); load(); }}>好了，收起來</Button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <Input id="invite-name" className="h-10 min-w-0 flex-1 basis-48" placeholder="新裝置的名字（選填），例如：Eric 手機" maxLength={40}
+                  value={inviteName} onChange={(e) => setInviteName(e.target.value)} />
+                <Button variant="outline" disabled={!!busy || !base || !r.on} onClick={() => run("invite", async () => {
+                  const x = await api<{ url: string; qr: string; expires_in: number }>("POST", "/api/auth/invite", { base, name: inviteName });
+                  setInvite({ url: x.url, qr: x.qr, until: Date.now() + x.expires_in * 1000 });
+                  setInviteName("");
+                })}>{busy === "invite" ? <Loader2 className="animate-spin" /> : <Plus />}產生 QR code</Button>
+              </div>
+            )}
+            <p className="text-sm text-muted-foreground">新手機、被移除的裝置、或人在外面沒辦法輸入配對碼時用。</p>
+          </section>
+
           {/* ② 其他裝置 */}
           {others.length > 0 && (
             <section className="space-y-2">
@@ -967,7 +998,7 @@ function RemoteCard() {
                                 for (const m of g.members) await api("DELETE", `/api/auth/devices/${m.id}`);
                                 setOpen("");
                                 await load();
-                                toast.success(`移除了「${g.name}」：它要重新配對才能用`);
+                                toast.success(`移除了「${g.name}」`, { description: "要加回來：用上面的「加一台裝置」產生 QR code 給它掃" });
                               })}>確定移除這台裝置</Button>
                             ) : (
                               <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => setConfirm(`dev:${g.id}`)}>移除這台裝置</Button>
