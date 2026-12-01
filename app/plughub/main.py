@@ -40,6 +40,9 @@ GET  /api/auth              這台裝置配對了沒；POST /api/auth/pair {"cod
 POST /api/auth/key {"pub"} 在家登記裝置金鑰；POST /api/auth/proof/challenge、/api/auth/proof {"sig"} 用它換短期通行證（外面來的連線要有）
 POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code 已配對的裝置產生配對碼
 GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用、{"from"} 跟家裡 IP 那一筆合成同一台）
+GET /api/devices           裝置（同一台的各種身分合成一列）；PATCH /api/devices/{id} {"name","remote","view","auto","merge","split"}；
+                           DELETE /api/devices/{id} 移除；POST …/{id}/allow 讓它在外面新增通行金鑰；DELETE …/{id}/key 移除它的通行金鑰
+POST /api/auth/invite {"base","name","remote","view"} 加一台裝置的 QR code
 GET/PUT /api/remote        在外面用：網址、轉送、總開關 {"on"}
 GET/PUT /api/passkeys      通行金鑰（從外面連一律要按指紋）：{"hours"}；POST …/register/options、…/register {"credential","name"} 登記；
                            DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/allow/{裝置} 讓那台 10 分鐘內從外面新增；
@@ -80,6 +83,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from . import auth as authmod
+from . import devices as devmod
 from . import devkey as devkeymod
 from . import passkey as passkeymod
 from . import push as pushmod
@@ -393,7 +397,7 @@ async def auth_pair(request: Request, body: dict = Body(...)) -> Response:
         raise HTTPException(403, "配對碼不對或已經過期")
     token, device = got
     _LOGGER.info("新裝置配對：%s", device["name"])
-    hub.notifier.send("有新裝置配對", f"「{device['name']}」可以控制家庭中控了；不是你的話到設定 → 已配對的裝置移除")
+    hub.notifier.send("有新裝置配對", f"「{device['name']}」可以控制家庭中控了；不是你的話到設定 → 裝置與權限移除")
     response = JSONResponse({"ok": True, "device": {"id": device["id"], "name": device["name"]}})
     _set_token(response, request, token)
     return response
@@ -416,6 +420,8 @@ async def auth_handoff(request: Request) -> dict[str, Any]:
 async def auth_invite(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     """加一台裝置：已經信任的裝置（在家、VPN，或在外面過了所有關卡）產生一次性的連結和 QR code，新裝置打開就配對好。
     5 分鐘有效、只能用一次。新裝置在外面的話，接著要自己新增通行金鑰才進得來。"""
+    if body.get("view") and not _can_view(request):
+        raise HTTPException(403, "這台自己不能看攝影機，不能把這個權限給新裝置")
     base = str(body.get("base") or "").rstrip("/")
     host = remote.sync_host()
     from urllib.parse import urlsplit
@@ -424,8 +430,8 @@ async def auth_invite(request: Request, body: dict = Body(...)) -> dict[str, Any
     if not host or u.scheme != "https" or (u.hostname or "").lower() != host.lower():
         raise HTTPException(400, "要用家庭中控的網址（路由器的 DDNS）才能邀請")
     by = getattr(request.state, "device", None)
-    token = auth.invite_new(str(body.get("name") or ""))
-    url = f"{base}/?handoff={token}#settings/s-remote"
+    token = auth.invite_new(str(body.get("name") or ""), remote=bool(body.get("remote", True)), view=bool(body.get("view")))
+    url = f"{base}/?handoff={token}#settings/s-devices"
     out = io.BytesIO()
     segno.make(url, error="m").save(out, kind="svg", scale=5, border=2, dark="#000", light="#fff")
     _LOGGER.info("邀請新裝置：由 %s", (by or {}).get("name") or "樹莓派本機")
@@ -444,10 +450,13 @@ async def auth_handoff_claim(request: Request, body: dict = Body(...)) -> Respon
             hub.cameras.viewers.append(device["id"])
             hub.cameras.save()
         _LOGGER.info("裝置換到網址：%s", device["name"])
-        hub.notifier.send("有裝置改用網址開", f"「{device['name']}」用通行碼配對了網址這一邊；不是你的話到設定 → 已配對的裝置移除")
+        hub.notifier.send("有裝置改用網址開", f"「{device['name']}」用通行碼配對了網址這一邊；不是你的話到設定 → 裝置與權限移除")
     else:
+        if auth.invited_view and device["id"] not in hub.cameras.viewers:  # 邀請時說好的權限
+            hub.cameras.viewers.append(device["id"])
+            hub.cameras.save()
         _LOGGER.info("新裝置用邀請連結配對：%s", device["name"])
-        hub.notifier.send("有新裝置配對", f"「{device['name']}」用邀請的 QR code 配對了；不是你的話到設定 → 在外面用 移除它")
+        hub.notifier.send("有新裝置配對", f"「{device['name']}」用邀請的 QR code 配對了；不是你的話到設定 → 裝置與權限 移除它")
     response = JSONResponse({"ok": True, "device": {"id": device["id"], "name": device["name"]}})
     _set_token(response, request, token)
     return response
@@ -542,15 +551,163 @@ async def auth_devices(request: Request) -> dict[str, Any]:
 
 
 @app.patch("/api/auth/devices/{device_id}")
-async def auth_rename(device_id: str, body: dict = Body(...)) -> dict[str, Any]:
+async def auth_rename(device_id: str, request: Request, body: dict = Body(...)) -> dict[str, Any]:
     if "remote" in body:
         if not auth.set_remote(device_id, bool(body["remote"])):
             raise HTTPException(404, "找不到這台裝置")
     if "name" in body and not auth.rename(device_id, str(body.get("name") or "")):
         raise HTTPException(404, "找不到這台裝置")
-    if "from" in body and not auth.link(device_id, str(body["from"]) if body["from"] else None):
-        raise HTTPException(400, "這兩筆不能合在一起（找不到，或其中一筆已經跟別台合併了）")
+    if "from" in body:
+        if body["from"] and not _can_view(request) and bool(_same(device_id) & set(hub.cameras.viewers)) != bool(_same(str(body["from"])) & set(hub.cameras.viewers)):
+            raise HTTPException(403, "其中一台可以看攝影機：要由可以看攝影機的裝置來合併")
+        if not auth.link(device_id, str(body["from"]) if body["from"] else None):
+            raise HTTPException(400, "這兩筆不能合在一起")
     return {"ok": True}
+
+
+# ---- 裝置：一台一列，權限（在家不用配對、在外面用、看攝影機）都在這裡改 ----
+
+
+def _owners() -> dict[str, str]:
+    return {m: p["name"] for p in store.data["people"] for m in p["macs"]}
+
+
+def _devices(request: Request | None = None) -> list[dict[str, Any]]:
+    return devmod.build(auth.devices, trusted_devices(), _owners(), set(hub.cameras.viewers),
+                        has_key=lambda i: bool(passkeys.of(i)), pk_left=passkeys.left, booting=auth.booting,
+                        me=_me(request) if request else None)
+
+
+def _device(dev_id: str) -> dict[str, Any]:
+    d = next((x for x in _devices() if dev_id in x["ids"]), None)
+    if d is None:
+        raise HTTPException(404, "找不到這台裝置")
+    return d
+
+
+def _records(d: dict[str, Any]) -> list[dict[str, Any]]:
+    return [x for x in auth.devices if x["id"] in d["ids"]]
+
+
+@app.get("/api/devices")
+def devices_get(request: Request) -> dict[str, Any]:
+    return {"devices": _devices(request), "can_view": _can_view(request), "viewers": len(hub.cameras.viewers)}
+
+
+@app.patch("/api/devices/{dev_id}")
+async def devices_patch(dev_id: str, request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """{"name"} 改名、{"remote"} 在外面用、{"view"} 看攝影機、{"auto"} 在家不用配對、{"merge": 另一台} 其實是同一台、{"split": true} 拆開"""
+    d = _device(dev_id)
+    recs = _records(d)
+    macs = [i[4:] for i in d["ids"] if i.startswith("mac:")]
+    if "name" in body:
+        name = str(body["name"] or "").strip()[:34]
+        if not name:
+            raise HTTPException(400, "名字不能空白")
+        if recs:
+            for r in recs:
+                auth.rename(r["id"], name)
+        elif d["auto_fixed"]:
+            raise HTTPException(409, "家人的手機名字在「網路裝置 → 誰在家」改")
+        else:
+            for m in macs:
+                store.data["net_devices"].setdefault(m, {"first": time.time()})["label"] = name
+            store.save()
+    if "remote" in body:
+        if not recs:
+            raise HTTPException(409, "這台只有 Wi-Fi 自動認得，在外面不算數：先用「加一台裝置」的 QR code 配對一次")
+        for r in recs:
+            auth.set_remote(r["id"], bool(body["remote"]))
+    if "view" in body:
+        if not _can_view(request):
+            raise HTTPException(403, "要由已經可以看攝影機的裝置來開關這個權限")
+        keep = [v for v in hub.cameras.viewers if v not in d["ids"]]
+        hub.cameras.viewers = keep + (d["ids"] if body["view"] else [])
+        hub.cameras.save()
+    if "auto" in body:
+        if not macs:
+            raise HTTPException(409, "還不知道這台的網路卡位址：讓它在家連一次 Wi-Fi 打開家庭中控，就能設成不用配對")
+        if not body["auto"] and d["auto_fixed"]:
+            raise HTTPException(409, "這是家人的手機（在「誰在家」登記的），一定會自動認得；要取消請到「網路裝置 → 誰在家」")
+        for m in macs:
+            if m not in _owners():
+                store.data["net_devices"].setdefault(m, {"first": time.time()})["trusted"] = bool(body["auto"])
+        store.save()
+    if body.get("merge"):
+        o = _device(str(body["merge"]))
+        if o["id"] == d["id"]:
+            raise HTTPException(400, "要選另一台裝置")
+        if d["view"] != o["view"] and not _can_view(request):
+            raise HTTPException(403, "其中一台可以看攝影機：要由可以看攝影機的裝置來合併")
+        orecs = _records(o)
+        if recs and orecs:
+            root = next((r for r in recs if not r.get("from")), None) or next((r for r in orecs if not r.get("from")), None)
+            other = orecs[0] if root in recs else recs[0]
+            if root is None or not auth.link(root["id"], other["id"]):
+                raise HTTPException(400, "這兩台合不起來")
+        elif recs or orecs:  # 一邊只有 MAC（Wi-Fi 自動認得的）：把那個 MAC 記到配對記錄上
+            rec, mac = (recs or orecs)[0], next(i[4:] for i in (o if recs else d)["ids"] if i.startswith("mac:"))
+            rec["mac"] = mac
+            auth.save()
+        else:
+            raise HTTPException(400, "兩台都只是 Wi-Fi 自動認得的：到「網路裝置」把它們設成同一台")
+        if d["remote"] or o["remote"]:  # 合起來之後權限要一致
+            for r in recs + orecs:
+                auth.set_remote(r["id"], True)
+        if d["view"] or o["view"]:
+            hub.cameras.viewers = list(dict.fromkeys([*hub.cameras.viewers, *d["ids"], *o["ids"]]))
+            hub.cameras.save()
+        name = d["name"] if d["remote"] or not o["remote"] else o["name"]
+        for r in recs + orecs:
+            auth.rename(r["id"], name)
+    if body.get("split"):
+        for r in recs:
+            if r.get("from"):
+                auth.link(r["id"], None)
+    return devices_get(request)
+
+
+@app.delete("/api/devices/{dev_id}")
+async def devices_delete(dev_id: str, request: Request) -> dict[str, Any]:
+    """移除這台裝置：配對、通行金鑰、看攝影機的權限都拿掉（家人手機、不用配對的還是會在家自動認得）。"""
+    d = _device(dev_id)
+    recs = _records(d)
+    if not recs:
+        raise HTTPException(409, "這台沒有配對過，只是 Wi-Fi 自動認得：要取消請關掉「在家不用配對」")
+    for r in recs:
+        for k in passkeys.of(r["id"]):
+            passkeys.remove(k["id"])
+        proofs.drop(r["id"])
+        auth.remove(r["id"])
+    gone = {r["id"] for r in recs}
+    if gone & set(hub.cameras.viewers):
+        hub.cameras.viewers = [v for v in hub.cameras.viewers if v not in gone]
+        hub.cameras.save()
+    _pk_prune()
+    return devices_get(request)
+
+
+@app.post("/api/devices/{dev_id}/allow")
+def devices_allow(dev_id: str, request: Request) -> dict[str, Any]:
+    d = _device(dev_id)
+    if not d["outside"]:
+        raise HTTPException(409, "這台沒有配對過")
+    passkeys_allow(d["outside"], request)
+    return devices_get(request)
+
+
+@app.delete("/api/devices/{dev_id}/key")
+def devices_key_delete(dev_id: str, request: Request) -> dict[str, Any]:
+    d = _device(dev_id)
+    done = False
+    for r in _records(d):
+        for k in passkeys.of(r["id"]):
+            passkeys.remove(k["id"])
+            done = True
+    if not done:
+        raise HTTPException(404, "這台沒有通行金鑰")
+    _pk_prune()
+    return devices_get(request)
 
 
 # ---- 通行金鑰：從外面連要按指紋 ----
@@ -637,7 +794,7 @@ def passkeys_register(request: Request, body: dict = Body(...)) -> Response:
         device.pop("boot_until", None)
         auth.save()
         bound = _bind_key(device, body.get("pub"))  # 剛按過指紋：順便綁（或換）這個瀏覽器的裝置金鑰
-    hub.notifier.send("登記了新的通行金鑰", f"「{key['name']}」可以用來在外面確認身分了；不是你的話到設定 → 連接與遠端 → 通行金鑰 移除")
+    hub.notifier.send("登記了新的通行金鑰", f"「{key['name']}」可以用來在外面確認身分了；不是你的話到設定 → 裝置與權限 移除")
     response = JSONResponse(passkeys_get(request))
     if bound:
         _set_proof(response, request, device)
@@ -671,7 +828,7 @@ def passkeys_allow(device_id: str, request: Request) -> dict[str, Any]:
     if target is None:
         raise HTTPException(404, "找不到這台裝置")
     by = getattr(request.state, "device", None)
-    hub.notifier.send("允許新增通行金鑰", f"「{(by or {}).get('name') or '樹莓派本機'}」讓「{target['name']}」在 10 分鐘內新增通行金鑰。不是你的話到設定 → 已配對的裝置移除它")
+    hub.notifier.send("允許新增通行金鑰", f"「{(by or {}).get('name') or '樹莓派本機'}」讓「{target['name']}」在 10 分鐘內新增通行金鑰。不是你的話到設定 → 裝置與權限移除它")
     return {"ok": True, "seconds": authmod.BOOT_S}
 
 
@@ -713,7 +870,7 @@ def push_subscribe(request: Request, body: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(400, str(err)) from err
     device["push"] = sub
     auth.save()
-    _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」之後可以用推播收驗證碼", "url": "/#settings/s-remote", "tag": "push-on"})
+    _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」之後可以用推播收驗證碼", "url": "/#settings/s-devices", "tag": "push-on"})
     return push_get(request)
 
 
@@ -769,7 +926,7 @@ def passkeys_push_code_verify(request: Request, body: dict = Body(...)) -> dict[
         raise HTTPException(403, "驗證碼不對")
     _push_codes.pop(device["id"], None)
     auth.allow_boot(device["id"])
-    hub.notifier.send("允許新增通行金鑰", f"「{device['name']}」用推播驗證碼確認是同一台裝置，10 分鐘內可以新增通行金鑰。不是你的話到設定 → 已配對的裝置移除它")
+    hub.notifier.send("允許新增通行金鑰", f"「{device['name']}」用推播驗證碼確認是同一台裝置，10 分鐘內可以新增通行金鑰。不是你的話到設定 → 裝置與權限移除它")
     return {"ok": True, "seconds": authmod.BOOT_S}
 
 
@@ -813,7 +970,7 @@ def passkeys_auth(request: Request, body: dict = Body(...)) -> Response:
         else:
             auth.save()
         if request.client and remotemod.is_outside(request.client.host):
-            hub.notifier.send("在外面用通行金鑰登入", f"「{device['name']}」在外面用「{key['name']}」確認了身分。不是你的話到設定 → 連接與遠端 → 通行金鑰 按「讓所有裝置重新驗證」")
+            hub.notifier.send("在外面用通行金鑰登入", f"「{device['name']}」在外面用「{key['name']}」確認了身分。不是你的話到設定 → 裝置與權限 按「讓所有裝置重新驗證」")
     return response
 
 
@@ -1472,15 +1629,8 @@ def _me(request: Request) -> str | None:
 
 
 def _same(dev_id: str) -> set[str]:
-    """同一台裝置的所有代號：配對的裝置 ID ↔ 它的 MAC（家人手機、信任的裝置用「mac:…」）。"""
-    out = {dev_id}
-    if dev_id.startswith("mac:"):
-        out |= {d["id"] for d in auth.devices if d.get("mac") and f"mac:{d['mac']}" == dev_id}
-    else:
-        mac = next((d.get("mac") for d in auth.devices if d["id"] == dev_id), None)
-        if mac:
-            out.add(f"mac:{mac}")
-    return out
+    """同一台裝置的所有代號：配對記錄（家裡 IP 那筆、網址那筆）↔ 它的 MAC（家人手機、不用配對的裝置用「mac:…」）。"""
+    return devmod.same(dev_id, auth.devices, trusted_devices())
 
 
 def _can_view(request: Request) -> bool:
@@ -1551,6 +1701,8 @@ async def cameras_access_code(request: Request) -> dict[str, Any]:
     global _cam_code_sent
     if _me(request) is None:
         raise HTTPException(401, "這台裝置還沒配對")
+    if hub.cameras.viewers:  # 平常由已經有權限的裝置在「裝置」清單打開；驗證碼只在「沒有任何裝置能看」時救急
+        raise HTTPException(409, "已經有裝置可以看攝影機：請在那台的「設定 → 裝置」把這台的「看攝影機」打開")
     if _cam_code_sent is not None and time.monotonic() - _cam_code_sent < 60:
         raise HTTPException(429, "剛剛送過了，1 分鐘後再試")
     _cam_code_sent = time.monotonic()
@@ -1566,6 +1718,8 @@ async def cameras_access_claim(request: Request, body: dict = Body(...)) -> dict
     me = _me(request)
     if me is None or me == "local":
         raise HTTPException(400, "這台裝置不能開通")
+    if hub.cameras.viewers:
+        raise HTTPException(409, "已經有裝置可以看攝影機：請在那台的「設定 → 裝置」把這台的「看攝影機」打開")
     if hub.cameras.code.locked_for():
         raise HTTPException(429, f"輸錯太多次，{hub.cameras.code.locked_for() // 60 + 1} 分鐘後再試")
     if not hub.cameras.code.claim(str(body.get("code") or "")):

@@ -327,6 +327,8 @@ def test_link_two_records_of_one_device(app_module, client):
     assert client.patch(f"/api/auth/devices/{url['id']}", json={"from": "nope"}).status_code == 400
     assert client.patch(f"/api/auth/devices/{url['id']}", json={"from": home["id"]}).status_code == 200
     assert {d["id"]: d["from"] for d in client.get("/api/auth/devices").json()["devices"]}[url["id"]] == home["id"]
-    assert client.patch(f"/api/auth/devices/{other['id']}", json={"from": home["id"]}).status_code == 400  # 那一筆已經合過了
+    assert client.patch(f"/api/auth/devices/{other['id']}", json={"from": home["id"]}).status_code == 200  # 三筆也可以是同一台
+    assert client.patch(f"/api/auth/devices/{home['id']}", json={"from": other["id"]}).status_code == 400  # 不能繞成一圈
+    assert client.patch(f"/api/auth/devices/{other['id']}", json={"from": None}).status_code == 200
     assert client.patch(f"/api/auth/devices/{url['id']}", json={"from": None}).status_code == 200  # 拆開
     assert app_module.auth.devices[1]["from"] is None

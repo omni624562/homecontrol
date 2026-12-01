@@ -151,7 +151,7 @@ class Remote:
             return
         self._blocked[device["id"]] = now
         why = "「在外面用」關著" if not self.cfg["on"] else "這台還沒打開「在外面也能用」"
-        self.hub.notifier.send("有裝置想從外面連", f"「{device['name']}」從外面連進來，被擋下了（{why}）。是你的話到設定 → 在外面用 打開")
+        self.hub.notifier.send("有裝置想從外面連", f"「{device['name']}」從外面連進來，被擋下了（{why}）。是你的話到設定打開（總開關在「連接與遠端 → 在外面用」，個別裝置在「裝置與權限」）")
 
     def _seen(self, device: dict[str, Any], host: str) -> None:
         now = self.clock()
@@ -166,7 +166,7 @@ class Remote:
             dirty = True
             if first or now - device.get("remote_notified", 0) >= NOTIFY_GAP:
                 device["remote_notified"] = round(now)
-                self.hub.notifier.send("從外面連進來", f"「{device['name']}」從外面的網路（{host}）連進家庭中控。不是你的話到設定 → 在外面用 關掉它")
+                self.hub.notifier.send("從外面連進來", f"「{device['name']}」從外面的網路（{host}）連進家庭中控。不是你的話到設定 → 裝置與權限 把它的「在外面用」關掉")
                 _LOGGER.info("「%s」從外面連進來：%s", device["name"], host)
         if dirty:
             self.auth.save()
