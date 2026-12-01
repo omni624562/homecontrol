@@ -779,8 +779,9 @@ function DevicesCard() {
   const [adding, setAdding] = useState(false);
   const [invite, setInvite] = useState<{ url: string; qr: string; until: number } | null>(null);
   const [inv, setInv] = useState({ name: "", remote: true, view: false });
+  const [loadErr, setLoadErr] = useState("");
   const load = () => Promise.all([
-    api<DevicesInfo>("GET", "/api/devices").then(setInfo).catch(() => setInfo(null)),
+    api<DevicesInfo>("GET", "/api/devices").then((x) => { setInfo(x); setLoadErr(""); }).catch((e) => setLoadErr((e as Error).message || "讀不到")),
     api<RemoteInfo>("GET", "/api/remote").then(setR).catch(() => setR(null)),
     api<PasskeyInfo>("GET", "/api/passkeys").then(setP).catch(() => setP(null)),
     Promise.all([api<PushInfo>("GET", "/api/push"), pushHere().catch(() => false)])
@@ -798,7 +799,22 @@ function DevicesCard() {
       setConfirm("");
     }
   };
-  if (!info) return null;
+  // 資料還沒回來：先把卡片畫出來（不要整頁空白）；讀不到就說原因
+  if (!info)
+    return (
+      <SCard id="s-devices" icon={MonitorSmartphone} title="裝置與權限">
+        {loadErr ? (
+          <SRow label="讀不到裝置清單" hint={loadErr}><Button variant="outline" size="sm" onClick={() => { setLoadErr(""); load(); }}>再試一次</Button></SRow>
+        ) : (
+          <div className="space-y-3 px-4 py-4 sm:px-5" aria-busy="true" aria-label="載入中">
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-11 w-full rounded-xl" />
+            <Skeleton className="h-11 w-full rounded-xl" />
+            <Skeleton className="h-11 w-full rounded-xl" />
+          </div>
+        )}
+      </SCard>
+    );
 
   const devs = info.devices;
   const cur = devs.find((d) => d.current);
@@ -1063,7 +1079,15 @@ function RemoteCard() {
       setBusy("");
     }
   };
-  if (!r) return null;
+  if (!r)
+    return (
+      <SCard id="s-remote" icon={Link2} title="在外面用">
+        <div className="space-y-3 px-4 py-4 sm:px-5" aria-busy="true" aria-label="載入中">
+          <Skeleton className="h-12 w-full rounded-xl" />
+          <Skeleton className="h-20 w-full rounded-xl" />
+        </div>
+      </SCard>
+    );
   const chip = (good: boolean, text: string) => (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm", good ? OK_BG : WARN_BG)}>
       <span aria-hidden className={cn("size-2 rounded-full", good ? "bg-emerald-500" : "bg-amber-500")} />{text}
