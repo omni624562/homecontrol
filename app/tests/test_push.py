@@ -112,7 +112,8 @@ def phone(mod):
 def test_api_subscribe_only_when_trusted(mod):
     home, out, dev = phone(mod)
     b = Browser()
-    assert home.get("/api/push").json() == {"key": mod.push.public_key(), "can": True, "on": False}
+    got = home.get("/api/push").json()
+    assert (got["key"], got["can"], got["on"], got["cats"]) == (mod.push.public_key(), True, False, [])
     # 在外面、還沒按指紋：不能綁推播（不然偷通行證的人可以綁自己的）
     assert out.post("/api/push", json={"subscription": b.sub}).status_code == 401
     assert home.post("/api/push", json={"subscription": {**b.sub, "endpoint": "https://evil.example/x"}}).status_code == 400
@@ -174,4 +175,99 @@ def test_api_dead_subscription_is_dropped(mod, monkeypatch):
         raise mod.pushmod.Gone("這台的推播訂閱失效了，要重新打開")  # 要用 app 那一份模組的類別（測試會重新載入）
     monkeypatch.setattr(mod.push, "send", gone)
     assert out.post("/api/passkeys/push-code").status_code == 410
+    assert "push" not in dev
+
+
+# ---- 通知推播：每台裝置自己選類別 ----
+
+
+def inline(mod, monkeypatch):
+    """推播本來是開執行緒送的：測試裡改成當場送（只換 main 裡用的那一個，不動測試工具自己的執行緒）。"""
+    class Now:
+        def __init__(self, target, args=(), daemon=None):
+            self.go = lambda: target(*args)
+
+        def start(self):
+            self.go()
+
+    class Shim:
+        Thread = Now
+
+    monkeypatch.setattr(mod, "threading", Shim)
+    # 這份測試的 fixture 把 notifier.send 換成空的（免得真的發 LINE）：這裡要走真的那一個，才會經過推播
+    n = mod.hub.notifier
+    monkeypatch.setattr(n, "send", lambda *a, **k: type(n).send(n, *a, **k))
+
+
+def test_push_cat_rules(mod):
+    assert mod.push_cat("⚠️ 可能有人跌倒", "urgent", "urgent") == "urgent"
+    assert mod.push_cat("🔥 客廳：煙霧警報", "normal", "door") == "urgent"  # 警示符號一律算緊急
+    assert mod.push_cat("插座功率過高", "urgent", None) == "urgent"
+    assert mod.push_cat("大門口：同一個不認得的人今天第 2 次出現", "default", "door") == "door"
+    assert mod.push_cat("May回到家了", "default", "family") == "family"
+    assert mod.push_cat("這週的家", "default", None) is None  # 其他類別還沒做：不推播
+    assert mod.push_cat("電器開很久了", "default", "nope") is None
+
+
+def test_notify_reaches_only_devices_that_chose_the_category(mod, monkeypatch):
+    inline(mod, monkeypatch)
+    home, out, dev = phone(mod)
+    _t, other = mod.auth.pair(mod.auth.new_code(), "客人的手機")
+    b1, b2 = Browser("https://fcm.googleapis.com/fcm/send/one"), Browser("https://fcm.googleapis.com/fcm/send/two")
+    home.post("/api/push", json={"subscription": b1.sub})
+    other["push"] = b2.sub
+    mod.hub.cameras.viewers = [dev["id"]]
+    info = home.get("/api/push").json()
+    assert info["cats"] == [] and [c["id"] for c in info["all"]] == ["urgent", "door", "family"] and not any(c["locked"] for c in info["all"])
+    assert home.put("/api/push", json={"cats": ["door", "urgent", "nope"]}).json()["cats"] == ["urgent", "door"]
+    other["push_cats"] = ["urgent", "door"]  # 客人的手機沒有看攝影機的權限
+
+    mod.pushed.clear()
+    n = mod.hub.notifier
+    n.mark("door", mod.hub.clip_link("g", 1795488000.9))
+    n.send("大門口有不認得的人", "14:32 看到看得清楚、但不認得的臉")
+    assert [e for e, _ in mod.pushed] == [b1.sub["endpoint"]]  # 沒權限的那台收不到門口的通知
+    payload = mod.pushed[0][1]
+    assert payload["url"] == "/#cameras/clip/g/1795488000" and payload["actions"] == [{"action": "open", "title": "看錄影"}]
+    assert payload["title"] == "大門口有不認得的人" and "image" not in payload  # 只有文字，不放畫面
+
+    mod.pushed.clear()
+    n.send("⚠️ 高風險電器關不掉！", "電暖器 沒有回應", "urgent")  # 緊急：兩台都收
+    assert sorted(e for e, _ in mod.pushed) == sorted([b1.sub["endpoint"], b2.sub["endpoint"]])
+
+    mod.pushed.clear()
+    n.mark("family", "/#cameras")
+    n.send("May回到家了", "門口攝影機 18:02 認出 May")  # 沒人選「家人動態」
+    n.send("這週的家", "…")  # 沒分類的不推播；而且上一則的分類不會留到這一則
+    assert mod.pushed == []
+
+    # 「誰收得到」的清單
+    rows = {d["name"]: d for d in home.get("/api/push/devices").json()["devices"]}
+    assert rows["Pixel 手機"]["on"] and rows["Pixel 手機"]["cats"] == ["緊急", "門口和攝影機"] and rows["Pixel 手機"]["current"]
+    assert rows["客人的手機"]["cats"] == ["緊急", "門口和攝影機"]
+    # 測試通知；沒開推播的不能設
+    assert home.post("/api/push/test").json()["ok"] and mod.pushed[-1][1]["title"] == "測試通知"
+    home.delete("/api/push")
+    assert home.put("/api/push", json={"cats": ["urgent"]}).status_code == 409
+
+
+def test_door_category_needs_camera_permission(mod):
+    home, _out, dev = phone(mod)
+    home.post("/api/push", json={"subscription": Browser().sub})
+    mod.hub.cameras.viewers = ["someone-else"]
+    assert next(c for c in home.get("/api/push").json()["all"] if c["id"] == "door")["locked"] is True
+    assert home.put("/api/push", json={"cats": ["door"]}).status_code == 403
+    assert home.put("/api/push", json={"cats": ["urgent", "family"]}).json()["cats"] == ["urgent", "family"]
+
+
+def test_dead_subscription_is_dropped_on_notify(mod, monkeypatch):
+    inline(mod, monkeypatch)
+    home, _out, dev = phone(mod)
+    home.post("/api/push", json={"subscription": Browser().sub})
+    home.put("/api/push", json={"cats": ["urgent"]})
+
+    def gone(sub, payload):
+        raise mod.pushmod.Gone("失效")
+    monkeypatch.setattr(mod.push, "send", gone)
+    mod.hub.notifier.send("⚠️ 測試", "x", "urgent")
     assert "push" not in dev

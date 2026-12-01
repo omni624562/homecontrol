@@ -1,7 +1,8 @@
 // 網頁推播：把這個瀏覽器的訂閱綁到這台配對過的裝置上。之後伺服器可以把驗證碼推播回「同一台」。
 import { api } from "@/lib/api";
 
-export interface PushInfo { key: string; can: boolean; on: boolean }
+export interface PushCat { id: string; name: string; hint: string; locked: boolean }
+export interface PushInfo { key: string; can: boolean; on: boolean; cats?: string[]; all?: PushCat[] }
 
 export const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 

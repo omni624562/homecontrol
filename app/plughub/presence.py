@@ -400,17 +400,20 @@ class PresenceMixin:
                 return
             if p.get("out"):
                 self._presence_log({"alert": "inout", "door_t": round(p["t"]), "cam": p["cam"], "why": f"大門口 {hm(p['t'])} 有人進門，{hm(p['out'])} 出去"})
+                self.notifier.mark("urgent", self.clip_link(p["cam"], p["t"]))
                 self.notifier.send("⚠️ 沒人在家，有人進了家門又出去",
                                    f"大門口 {hm(p['t'])} 看到有人進門，{hm(p['out'])} 出去；這段時間沒有家人的手機連上 Wi-Fi", "urgent")
                 self._door_in_pending = None
                 return
             p["sent"] = now
             self._presence_log({"alert": "in", "door_t": round(p["t"]), "cam": p["cam"], "why": f"大門口 {hm(p['t'])} 有人進門，還沒出去"})
+            self.notifier.mark("urgent", self.clip_link(p["cam"], p["t"]))
             self.notifier.send("⚠️ 沒人在家，有人進了家門",
                                f"大門口 {hm(p['t'])} 看到有人進門，之後 {wait} 分鐘沒有家人的手機連上 Wi-Fi，也沒看到他出去。"
                                "如果是家人沒帶手機（或手機沒開 Wi-Fi）就不用理會；他出去的時候會再講", "urgent")
         elif p.get("out"):
             self._presence_log({"alert": "out", "door_t": round(p["out"]), "cam": p["cam"], "why": f"{hm(p['t'])} 進門的人 {hm(p['out'])} 出去了"})
+            self.notifier.mark("door", self.clip_link(p["cam"], p["out"]))
             self.notifier.send("進家門的人出去了", f"大門口 {hm(p['out'])} 看到人出去（{hm(p['t'])} 進門的）", "high")
             self._door_in_pending = None
         elif now - p["sent"] > PIN_MAX:

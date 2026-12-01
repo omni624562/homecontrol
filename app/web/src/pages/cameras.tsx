@@ -94,6 +94,21 @@ function todos(c: Cam, faces: FaceRep | null): { text: string; tab: Tab }[] {
   return out;
 }
 
+// 從推播通知點進來：網址是 #cameras/clip/攝影機/時間，直接打開那段錄影
+function DeepClip() {
+  const read = (): ClipTarget | null => {
+    const [, kind, cam, t] = location.hash.slice(1).split("/");
+    return kind === "clip" && cam && Number(t) ? { cam, t: Number(t), title: "通知的那一刻" } : null;
+  };
+  const [target, setTarget] = useState<ClipTarget | null>(read);
+  useEffect(() => {
+    const on = () => setTarget(read());
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  return <ClipPlayer target={target} onClose={() => { history.replaceState(null, "", "#cameras"); setTarget(null); }} />;
+}
+
 export function CamerasPage() {
   const { state } = useHub();
   const [cams, setCams] = useState<Cam[] | null>(null);
@@ -143,6 +158,7 @@ export function CamerasPage() {
   return (
     <>
       <PageHeader title="攝影機" sub="即時畫面、這台要幫我做什麼、紀錄；影像只在樹莓派上處理、不存檔" />
+      <DeepClip />
       <div className="mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
         {acc && !acc.can_view && <Card className="gap-0 py-0 pb-3"><CamAccessBox acc={acc} onChange={(a) => { setAcc(a); loadCams(); }} /></Card>}
         {cams === null ? (

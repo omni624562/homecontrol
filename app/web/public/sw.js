@@ -18,6 +18,7 @@ self.addEventListener("push", (e) => {
       tag: d.tag,
       renotify: !!d.tag, // 同一種通知再來一次也要響（例如重送驗證碼）
       icon: "/static/icon-192.png",
+      actions: Array.isArray(d.actions) ? d.actions.slice(0, 2) : [], // 按鈕（看錄影、打開）：按了都是開到 url 那個畫面
       data: { url: d.url || "/" },
     }),
   );
