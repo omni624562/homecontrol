@@ -1,4 +1,4 @@
-"""通行金鑰（FIDO2 / WebAuthn）：從外面連進來時，除了通行證（cookie）還要按一次指紋。
+"""通行金鑰（FIDO2 / WebAuthn）：從外面連進來一律要按一次指紋，沒有開關、沒有例外。
 
 為什麼：cookie 是「拿到就能用」的東西，被偷了對方就是你。通行金鑰的私鑰鎖在手機的安全晶片裡拿不出來，
 每次驗證都要本人按指紋（或臉、螢幕鎖），伺服器只收到一個簽名。
@@ -8,7 +8,8 @@
 - 驗過之後這台裝置在一段時間內（1 小時～30 天，預設 30 天）不用再按；驗證成功時通行證順便換新，
   之前被偷的通行證當場失效
 - 這裡只存公鑰、名稱和使用時間（data/passkeys.json），都不是秘密
-- 預設關閉；至少登記一把才能打開，最後一把移除時自動關掉（不會把自己鎖在外面）
+- 沒有登記通行金鑰的裝置從外面進不來：要先回家（區網、VPN）用網址開，登記一把
+- 一把都沒登記時，外面全部進不來（在家照常）
 """
 
 from __future__ import annotations
@@ -40,7 +41,6 @@ class Passkeys:
     def __init__(self, data_dir: Path, clock=time.time) -> None:
         self.path = Path(data_dir) / "passkeys.json"
         self.clock = clock
-        self.on = False
         self.hours = 720
         self.keys: list[dict[str, Any]] = []
         self._challenges: dict[tuple[str, str], tuple[bytes, float]] = {}  # (做什麼, 哪台裝置) → (挑戰, 到幾點)
@@ -48,7 +48,6 @@ class Passkeys:
             d = json.loads(self.path.read_text("utf-8"))
             self.keys = [k for k in d.get("keys", []) if k.get("id") and k.get("pub")]
             self.hours = d.get("hours") if d.get("hours") in HOURS else 720
-            self.on = bool(d.get("on")) and bool(self.keys)
         except (OSError, ValueError, TypeError, AttributeError):
             pass
         try:
@@ -59,25 +58,20 @@ class Passkeys:
 
     def save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"on": self.on, "hours": self.hours, "keys": self.keys}, ensure_ascii=False, indent=1), "utf-8")
+        tmp.write_text(json.dumps({"hours": self.hours, "keys": self.keys}, ensure_ascii=False, indent=1), "utf-8")
         os.chmod(tmp, 0o600)
         tmp.replace(self.path)
 
     # ---- 設定 ----
 
     def public(self) -> dict[str, Any]:
-        return {"on": self.on, "hours": self.hours, "choices": list(HOURS), "supported": self.ok,
+        return {"hours": self.hours, "choices": list(HOURS), "supported": self.ok,
                 "keys": [{"id": k["id"], "name": k["name"], "created": k["created"], "last_used": k.get("last_used")} for k in self.keys]}
 
-    def set(self, on: bool | None = None, hours: int | None = None) -> None:
-        if hours is not None:
-            if hours not in HOURS:
-                raise PasskeyError("多久再驗一次只能選 1 小時、1 天、7 天、30 天")
-            self.hours = hours
-        if on is not None:
-            if on and not self.keys:
-                raise PasskeyError("要先登記至少一把通行金鑰，才能打開")
-            self.on = bool(on)
+    def set(self, hours: int) -> None:
+        if hours not in HOURS:
+            raise PasskeyError("多久再驗一次只能選 1 小時、1 天、7 天、30 天")
+        self.hours = hours
         self.save()
 
     def remove(self, key_id: str) -> bool:
@@ -85,15 +79,14 @@ class Passkeys:
         self.keys = [k for k in self.keys if k["id"] != key_id]
         if len(self.keys) == before:
             return False
-        if not self.keys:
-            self.on = False  # 沒有金鑰了還開著，在外面就永遠進不來
         self.save()
         return True
 
     # ---- 這台裝置驗過了沒 ----
 
     def required(self) -> bool:
-        return self.on and bool(self.keys)
+        """外面來的一律要驗（沒裝套件的版本驗不了，只好不驗）。"""
+        return self.ok
 
     def left(self, device: dict[str, Any] | None) -> int:
         """這台裝置的驗證還剩幾秒（0 = 要重驗）。"""

@@ -119,16 +119,14 @@ def test_challenge_expires(data_dir):
         p.verify("d1", RP, ORIGIN, k.get(opts))
 
 
-def test_switch_needs_a_key_and_last_key_turns_it_off(data_dir):
-    p = Passkeys(data_dir)
-    with pytest.raises(PasskeyError):
-        p.set(on=True)
-    with pytest.raises(PasskeyError):
-        p.set(hours=5)
+def test_hours_and_remove(data_dir):
     p, k = enrolled(data_dir)
-    p.set(on=True, hours=24)
-    assert p.required() and Passkeys(data_dir).on
-    assert p.remove(b64(k.id)) and not p.on and not p.required()
+    with pytest.raises(PasskeyError):
+        p.set(5)
+    p.set(24)
+    assert Passkeys(data_dir).hours == 24
+    assert p.required()
+    assert p.remove(b64(k.id)) and p.required()  # 沒有金鑰也一樣要驗：外面就是進不來
     assert not p.remove("nope")
 
 
@@ -136,9 +134,8 @@ def test_fresh_window(data_dir):
     clock = Clock()
     p, _k = enrolled(data_dir, clock)
     dev = {"id": "d1"}
-    assert p.fresh(dev)  # 還沒打開：不用驗
-    p.set(on=True, hours=1)
-    assert not p.fresh(dev) and p.left(dev) == 0
+    p.set(1)
+    assert not p.fresh(dev) and p.left(dev) == 0  # 一律要驗，沒有開關
     dev["pk_at"] = clock.t
     assert p.fresh(dev) and p.left(dev) == 3600
     clock.t += 3601
@@ -185,10 +182,10 @@ def enroll(c) -> SoftKey:
 def test_api_needs_the_domain(mod):
     c, _t, _d = paired(mod, HOME, "https://10.0.2.5:8443")
     r = c.get("/api/passkeys").json()
-    assert r["here"] is False and r["host"] == RP and r["on"] is False and r["supported"]
+    assert r["here"] is False and r["host"] == RP and "on" not in r and r["supported"]
     r = c.post("/api/passkeys/register/options")
     assert r.status_code == 409 and RP in r.json()["detail"]
-    assert c.put("/api/passkeys", json={"on": True}).status_code == 400  # 還沒有金鑰
+    assert c.put("/api/passkeys", json={"hours": 5}).status_code == 400
 
 
 def test_api_outside_flow(mod):
@@ -201,15 +198,14 @@ def test_api_outside_flow(mod):
 
     out = mk(mod, OUT)
     out.cookies.set("plughub_token", token)
-    assert out.get("/api/auth/devices").status_code == 200  # 還沒打開：外面照舊
-    assert home.put("/api/passkeys", json={"on": True, "hours": 24}).json()["on"] is True
+    assert home.put("/api/passkeys", json={"hours": 24}).json()["hours"] == 24
 
-    # 打開之後：外面有通行證也不夠，要按指紋
+    # 外面有通行證也不夠，一律要按指紋
     r = out.get("/api/auth/devices")
     assert r.status_code == 401 and r.json()["passkey"] is True
     assert out.get("/api/auth").json()["passkey"] is True and out.get("/api/auth").json()["paired"] is False
     assert home.get("/api/auth/devices").status_code == 200  # 在家不受影響
-    assert out.put("/api/passkeys", json={"on": False}).status_code == 401  # 沒驗過不能關掉它
+    assert out.put("/api/passkeys", json={"hours": 720}).status_code == 401  # 沒驗過不能改設定
     assert out.post("/api/passkeys/register/options").status_code == 401  # 也不能自己登記一把
 
     # 按錯（別的金鑰）不行
@@ -237,16 +233,16 @@ def test_api_outside_flow(mod):
     assert out.post("/api/passkeys/reverify").json()["ok"]
     assert out.get("/api/auth/devices").status_code == 401
 
-    # 最後一把移除：自動關掉，不會鎖在外面
+    # 最後一把移除：外面還是要通行金鑰（進不來，要回家再登記）
     assert home.cookies.set("plughub_token", new) is None
-    assert home.delete(f"/api/passkeys/{b64(k.id)}").json()["on"] is False
-    assert out.get("/api/auth/devices").status_code == 200
+    assert home.delete(f"/api/passkeys/{b64(k.id)}").json()["keys"] == []
+    assert out.get("/api/auth/devices").status_code == 401
+    assert out.post("/api/passkeys/auth/options").status_code == 400
 
 
 def test_api_outside_without_cookie_gets_nothing(mod):
     home, _t, _d = paired(mod, HOME)
     enroll(home)
-    home.put("/api/passkeys", json={"on": True})
     stranger = mk(mod, OUT)
     assert stranger.post("/api/passkeys/auth/options").status_code == 401
     assert stranger.get("/api/passkeys").status_code == 401
@@ -259,3 +255,11 @@ def test_api_try_at_home_does_not_change_cookie(mod):
     r = home.post("/api/passkeys/auth", json={"credential": k.get(opts)})
     assert r.status_code == 200 and dev.get("pk_at")
     assert "在外面用通行金鑰登入" not in mod.sent
+
+
+def test_api_no_keys_means_no_way_in_from_outside(mod):
+    _home, token, _dev = paired(mod, HOME)
+    out = mk(mod, OUT)
+    out.cookies.set("plughub_token", token)
+    r = out.get("/api/auth/devices")
+    assert r.status_code == 401 and r.json()["passkey"] is True

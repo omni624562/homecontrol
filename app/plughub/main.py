@@ -40,7 +40,7 @@ GET  /api/auth              這台裝置配對了沒；POST /api/auth/pair {"cod
 POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code 已配對的裝置產生配對碼
 GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用）
 GET/PUT /api/remote        在外面用：網址、轉送、總開關 {"on"}
-GET/PUT /api/passkeys      通行金鑰（從外面連要按指紋）：{"on","hours"}；POST …/register/options、…/register {"credential","name"} 登記；
+GET/PUT /api/passkeys      通行金鑰（從外面連一律要按指紋）：{"hours"}；POST …/register/options、…/register {"credential","name"} 登記；
                            DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/auth/options、…/auth {"credential"} 驗證
 GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證（不用配對）
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
@@ -106,7 +106,7 @@ hub.patrol = Patrol(hub)  # Claude 巡家（預設關）
 hub.ideas = Ideas(hub)  # Claude 從習慣建議自動化（有金鑰才做）
 hub.assistant = assistant
 auth = authmod.Auth(DATA_DIR)
-passkeys = passkeymod.Passkeys(DATA_DIR)  # 從外面連要按指紋（預設關）
+passkeys = passkeymod.Passkeys(DATA_DIR)  # 從外面連一律要按指紋
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -459,8 +459,8 @@ def passkeys_get(request: Request) -> dict[str, Any]:
 @app.put("/api/passkeys")
 def passkeys_set(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     try:
-        passkeys.set(on=bool(body["on"]) if "on" in body else None, hours=int(body["hours"]) if "hours" in body else None)
-    except (passkeymod.PasskeyError, TypeError, ValueError) as err:
+        passkeys.set(int(body["hours"]))
+    except (passkeymod.PasskeyError, KeyError, TypeError, ValueError) as err:
         raise HTTPException(400, str(err) if isinstance(err, passkeymod.PasskeyError) else "設定的值不對") from err
     return passkeys_get(request)
 

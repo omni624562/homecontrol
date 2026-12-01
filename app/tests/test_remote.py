@@ -54,6 +54,9 @@ def test_outside_needs_remote_flag(app_module, sent):
     h.cookies.set("plughub_token", token)
     assert h.get("/api/auth/devices").status_code == 200
     assert h.patch(f"/api/auth/devices/{dev['id']}", json={"remote": True}).status_code == 200
+    # 外面一律還要通行金鑰（細節在 test_passkey.py）；這裡當作按過指紋了
+    import time
+    dev["pk_at"] = time.time()
     sent.clear()
     assert c.get("/api/auth").json()["paired"] is True
     assert c.get("/api/auth/devices").status_code == 200
