@@ -39,7 +39,7 @@ GET  /api/matter/qr.svg     配對用的 QR code
 GET  /api/auth              這台裝置配對了沒；POST /api/auth/pair {"code","name"} 配對（拿到 cookie）
 POST /api/auth/key {"pub"} 在家登記裝置金鑰；POST /api/auth/proof/challenge、/api/auth/proof {"sig"} 用它換短期通行證（外面來的連線要有）
 POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code 已配對的裝置產生配對碼
-GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用）
+GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用、{"from"} 跟家裡 IP 那一筆合成同一台）
 GET/PUT /api/remote        在外面用：網址、轉送、總開關 {"on"}
 GET/PUT /api/passkeys      通行金鑰（從外面連一律要按指紋）：{"hours"}；POST …/register/options、…/register {"credential","name"} 登記；
                            DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/allow/{裝置} 讓那台 10 分鐘內從外面新增；
@@ -544,6 +544,8 @@ async def auth_rename(device_id: str, body: dict = Body(...)) -> dict[str, Any]:
             raise HTTPException(404, "找不到這台裝置")
     if "name" in body and not auth.rename(device_id, str(body.get("name") or "")):
         raise HTTPException(404, "找不到這台裝置")
+    if "from" in body and not auth.link(device_id, str(body["from"]) if body["from"] else None):
+        raise HTTPException(400, "這兩筆不能合在一起（找不到，或其中一筆已經跟別台合併了）")
     return {"ok": True}
 
 

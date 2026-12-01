@@ -316,3 +316,17 @@ def test_bearer_token_not_rotated(app_module, client):
     client.cookies.clear()
     r = client.get("/api/auth/devices", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200 and "set-cookie" not in r.headers
+
+
+def test_link_two_records_of_one_device(app_module, client):
+    token, home = app_module.auth.pair(app_module.auth.new_code(), "Android 手機")
+    _t, url = app_module.auth.pair(app_module.auth.new_code(), "Pixel")
+    _t, other = app_module.auth.pair(app_module.auth.new_code(), "DELL")
+    client.cookies.set("plughub_token", token)
+    assert client.patch(f"/api/auth/devices/{url['id']}", json={"from": url["id"]}).status_code == 400  # 不能跟自己合
+    assert client.patch(f"/api/auth/devices/{url['id']}", json={"from": "nope"}).status_code == 400
+    assert client.patch(f"/api/auth/devices/{url['id']}", json={"from": home["id"]}).status_code == 200
+    assert {d["id"]: d["from"] for d in client.get("/api/auth/devices").json()["devices"]}[url["id"]] == home["id"]
+    assert client.patch(f"/api/auth/devices/{other['id']}", json={"from": home["id"]}).status_code == 400  # 那一筆已經合過了
+    assert client.patch(f"/api/auth/devices/{url['id']}", json={"from": None}).status_code == 200  # 拆開
+    assert app_module.auth.devices[1]["from"] is None
