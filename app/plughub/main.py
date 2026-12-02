@@ -148,7 +148,7 @@ async def _https(app_: FastAPI) -> tuple[uvicorn.Server, asyncio.Task] | None:
     try:
         p = await asyncio.to_thread(tlsmod.ensure, DATA_DIR, names=_tls_names())
         cfg = uvicorn.Config(app_, host="0.0.0.0", port=HTTPS_PORT, ssl_keyfile=str(p["key"]), ssl_certfile=str(p["crt"]),
-                             lifespan="off", proxy_headers=True, log_level="warning", timeout_graceful_shutdown=3)
+                             lifespan="off", proxy_headers=True, server_header=False, log_level="warning", timeout_graceful_shutdown=3)
         cfg.load()
         _sni.attach(cfg.ssl)  # 用外面網址連時換成路由器的 Let's Encrypt 憑證
         _sni.load(DATA_DIR, remote.sync_host())
@@ -208,7 +208,7 @@ async def lifespan(app_: FastAPI):
     hub.activity.maybe_save(force=True)
 
 
-app = FastAPI(title="插座", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="插座", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)  # API 清單不公開（不在 /api/ 底下，會漏在驗證之外）
 
 
 class _Gzip:
@@ -340,6 +340,9 @@ async def require_pairing(request: Request, call_next):
             return JSONResponse({"detail": "這台裝置還沒配對", "unpaired": True}, status_code=401)
         request.state.device = device
     response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")  # 別的網站不能把這個畫面包進去騙人點
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
     # 通行證用滿 30 天就換一張新的（只換 cookie 裡的；換了舊的還認 1 天）
     device = getattr(request.state, "device", None)
     cookie = request.cookies.get(authmod.COOKIE)
@@ -1123,8 +1126,10 @@ async def auth_remove(device_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/health")
-async def health() -> Response:
+async def health(request: Request) -> Response:
     ok = hub.watchdog.healthy()
+    if request.client and remotemod.is_outside(request.client.host):  # 外面不用驗證就問得到：只說活著沒，不說版本
+        return JSONResponse({"ok": ok}, status_code=200 if ok else 503)
     return JSONResponse(
         {"ok": ok, "version": APP_VERSION, "stalled_s": round(hub.watchdog.stalled_for(), 1)},
         status_code=200 if ok else 503,
