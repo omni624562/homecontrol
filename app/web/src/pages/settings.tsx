@@ -631,7 +631,7 @@ interface RemoteInfo {
 }
 
 interface PasskeyInfo {
-  hours: number;
+  minutes: number;
   choices: number[];
   supported: boolean;
   keys: { id: string; name: string; created: number; last_used: number | null }[];
@@ -1057,8 +1057,8 @@ function RemoteCard() {
       </div>
       {p && (
         <SRow label="多久要再按一次指紋" hint="在外面驗過之後，那台裝置多久內不用再按" wrap>
-          <Segmented label="多久要再按一次指紋" value={p.hours} options={p.choices.map((h) => [h, h < 24 ? `${h} 小時` : `${h / 24} 天`])}
-            onChange={(hours) => run("hours", async () => { setP(await api<PasskeyInfo>("PUT", "/api/passkeys", { hours })); toast.success("改好了"); })} />
+          <Segmented label="多久要再按一次指紋" value={p.minutes} options={p.choices.map((m) => [m, m < 60 ? `${m} 分鐘` : m < 1440 ? `${m / 60} 小時` : `${m / 1440} 天`])}
+            onChange={(minutes) => run("hours", async () => { setP(await api<PasskeyInfo>("PUT", "/api/passkeys", { minutes })); toast.success("改好了"); })} />
         </SRow>
       )}
       <SRow label="讓所有裝置重新驗證" hint="覺得手機被借走、通行證外洩時用：每台下次在外面都要重按指紋">

@@ -45,7 +45,7 @@ GET /api/devices           裝置（同一台的各種身分合成一列）；PA
                            DELETE /api/devices/{id} 移除；POST …/{id}/allow 讓它在外面新增通行金鑰；DELETE …/{id}/key 移除它的通行金鑰
 POST /api/auth/invite {"base","name","remote","view"} 加一台裝置的 QR code
 GET/PUT /api/remote        在外面用：網址、轉送、總開關 {"on"}
-GET/PUT /api/passkeys      通行金鑰（從外面連一律要按指紋）：{"hours"}；POST …/register/options、…/register {"credential","name"} 登記；
+GET/PUT /api/passkeys      通行金鑰（從外面連一律要按指紋）：{"minutes"}；POST …/register/options、…/register {"credential","name"} 登記；
                            DELETE /api/passkeys/{id} 移除；POST …/reverify 全部重驗；POST …/allow/{裝置} 讓那台 10 分鐘內從外面新增；
                            POST …/push-code 把驗證碼推播回這台、…/push-code/verify {"code"} 對了就能新增
 GET/POST/DELETE /api/push  這台裝置的網頁推播訂閱（POST {"subscription"}）；PUT {"cats"} 要收哪幾類通知；POST /api/push/test；GET /api/push/devices；GET /sw.js 推播用的 service worker
@@ -766,7 +766,7 @@ def passkeys_get(request: Request) -> dict[str, Any]:
 @app.put("/api/passkeys")
 def passkeys_set(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     try:
-        passkeys.set(int(body["hours"]))
+        passkeys.set(int(body["minutes"]))
     except (passkeymod.PasskeyError, KeyError, TypeError, ValueError) as err:
         raise HTTPException(400, str(err) if isinstance(err, passkeymod.PasskeyError) else "設定的值不對") from err
     return passkeys_get(request)
@@ -1076,7 +1076,7 @@ def passkeys_auth(request: Request, body: dict = Body(...)) -> Response:
     except passkeymod.PasskeyError as err:
         raise HTTPException(403, str(err)) from err
     device = getattr(request.state, "device", None)
-    response = JSONResponse({"ok": True, "key": key["name"], "left": passkeys.hours * 3600})
+    response = JSONResponse({"ok": True, "key": key["name"], "left": passkeys.minutes * 60})
     if device and "hash" in device:  # 配對過的裝置（Wi-Fi 自動認得的、樹莓派本機只是試按，不用記）
         device["pk_at"] = round(time.time())
         device["pk_key"] = key["id"]
