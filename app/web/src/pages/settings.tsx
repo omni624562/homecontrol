@@ -23,6 +23,7 @@ import { SettingNumber } from "@/components/settings-bits";
 import { SCard, SRow } from "@/components/settings-rows";
 import { put } from "@/lib/settings-put";
 import { PatrolRows } from "@/components/patrol-rows";
+import { GuardRows } from "@/components/guard-rows";
 import { api } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
 import { askNotify, disablePush, enablePush, enablePushQuiet, isMobile, pushHere, pushSupported, type PushInfo } from "@/lib/push";
@@ -1069,6 +1070,7 @@ function RemoteCard() {
           <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("try", async () => { const x = await verifyPasskey(); await load(); toast.success(`「${x.key}」可以用`); })}>試按</Button>
         </SRow>
       )}
+      <GuardRows />
       <div className="px-4 py-3.5 sm:px-5">
         <button type="button" aria-expanded={linkOpen} onClick={() => setShowLink(!linkOpen)} className="flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="flex-1 font-medium">連線狀態、VPN</span>
@@ -1377,6 +1379,7 @@ const OLD_CAT: Record<string, string> = { google: "services", ai: "services", li
 const MOVED: Record<string, string> = { "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
+  ["外面的連線紀錄 攻擊 封鎖 被擋", "devices", "s-remote"],
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
   ["開太久通知", "notify", "s-remind"], ["使用時間異常 開太久", "notify", "s-remind"],
   ["每週摘要", "notify", "s-report"], ["每月報告", "notify", "s-report"],
@@ -1497,7 +1500,9 @@ function PrivacyView({ go }: { go: (to: string) => void }) {
   const { state } = useHub();
   const [cv, setCv] = useState<{ on: boolean; cams: string[] } | null>(null);
   const [ask, setAsk] = useState<{ configured: boolean } | null>(null);
+  const [gd, setGd] = useState<{ ai: boolean } | null>(null);
   useEffect(() => {
+    api<typeof gd>("GET", "/api/guard").then(setGd).catch(() => {});
     api<typeof cv>("GET", "/api/claude-vision").then(setCv).catch(() => {});
     api<typeof ask>("GET", "/api/assistant").then(setAsk).catch(() => {});
   }, []);
@@ -1516,6 +1521,7 @@ function PrivacyView({ go }: { go: (to: string) => void }) {
       <div className="divide-y">
         <Row t="ai" title="問家裡（Claude）" hint={ask?.configured ? "你問的話、需要的家裡資料（裝置名稱、開關狀態、誰在家）送到 Anthropic" : "沒設定金鑰：不會送"} right={link("s-ask", "設定")} />
         <Row t="ai" title="Claude 看攝影機畫面" hint={cv?.on ? `開著：事件那幾張（縮小）送到 Anthropic・可以送的攝影機 ${cv.cams.length} 台` : "關著：不會送任何畫面"} right={link("s-ask", cv?.on ? "去關掉" : "設定")} />
+        <Row t="ai" title="Claude 判讀可疑連線" hint={gd?.ai ? "開著：有可疑連線時，紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic" : "關著：不會送"} right={link("s-remote", gd?.ai ? "去關掉" : "設定")} />
         <Row t="out" title="Google Home" hint={state?.matter?.commissioned ? "插座名稱和開關狀態（Matter，家裡網路）；Google 帳號那邊看得到" : "沒連結"} right={link("s-google", "設定")} />
         <Row t="out" title="LINE 通知" hint={state?.notify?.line ? "通知的文字（不含照片）經過 LINE 送到手機" : "沒設定：不會送"} right={link("notify", "到通知")} />
         <Row t="out" title="手機推播" hint="通知的文字經過 Google／Apple 的推播伺服器轉送；加密過，它們看不到內容" right={link("notify", "到通知")} />
