@@ -128,7 +128,33 @@ _LOGGER = logging.getLogger(__name__)
 
 
 HTTPS_PORT = int(os.environ.get("PLUGHUB_HTTPS_PORT", "8443"))  # 0 = 不開 HTTPS
-guard = guardmod.Guard(DATA_DIR, lambda title, text: hub.notifier.send(title, text))  # 外面來的：紀錄、試太多次就暫時封鎖
+_LOOP: asyncio.AbstractEventLoop | None = None  # 主迴圈（有些端點在別的執行緒跑，要排工作回來用）
+_guard_tasks: set[Any] = set()
+
+
+async def _guard_judge(title: str, text: str) -> None:
+    """先請 Claude 看一下紀錄，把它的判斷接在通知後面；問不到就照原樣送（通知不能因為它而不見）。"""
+    note = ""
+    try:
+        note, _usd = await asyncio.wait_for(guardmod.judge(hub.assistant, guard.log), 35)
+        guard.ai_last = {"t": round(time.time()), "text": note}
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Claude 判讀連線紀錄失敗：%s", err)
+        guard.ai_last = {"t": round(time.time()), "error": str(err)[:200] or type(err).__name__}
+    guard.save(force=True)
+    hub.notifier.send(title, text + (f"\nClaude 判讀：{note}" if note else ""))
+
+
+def _guard_notify(title: str, text: str) -> None:
+    if guard.ai and hub.assistant.configured and _LOOP and not _LOOP.is_closed():
+        fut = asyncio.run_coroutine_threadsafe(_guard_judge(title, text), _LOOP)
+        _guard_tasks.add(fut)
+        fut.add_done_callback(_guard_tasks.discard)
+        return
+    hub.notifier.send(title, text)
+
+
+guard = guardmod.Guard(DATA_DIR, _guard_notify)  # 外面來的：紀錄、試太多次就暫時封鎖
 remote = remotemod.Remote(hub, auth, HTTPS_PORT, tlsmod.local_ips)  # 在外面用（不用 VPN）
 _sni = tlsmod.SniSwitch()
 
@@ -194,6 +220,8 @@ async def _tls_renew(srv: uvicorn.Server) -> None:
 
 @asynccontextmanager
 async def lifespan(app_: FastAPI):
+    global _LOOP  # noqa: PLW0603
+    _LOOP = asyncio.get_running_loop()
     await hub.start()
     https = await _https(app_) if HTTPS_PORT else None
     renew = asyncio.create_task(_tls_renew(https[0])) if https else None
@@ -326,7 +354,7 @@ async def require_pairing(request: Request, call_next):
         # 外面來的：只認通行證，而且那台要打開「在外面也能用」；Wi-Fi 自動認得的不算
         device = auth.check(token)
         if not remote.allow(device, request.client.host):
-            guard.fail(request.client.host, "denied" if device else "unknown", device["name"] if device else None)
+            guard.fail(request.client.host, "denied" if device else "unknown", device["name"] if device else None, path)
             return JSONResponse({"detail": "這台裝置不能在外面用", "unpaired": True, "outside": True}, status_code=401)
         # 還沒過關的裝置只能做「過關」要用的那幾件事：按指紋、要驗證碼、（被允許時）新增通行金鑰、用裝置金鑰簽名
         opening = path in PASSKEY_OPEN or path in PROOF_PATHS or (path in PASSKEY_BOOT and auth.booting(device))
@@ -353,7 +381,7 @@ async def require_pairing(request: Request, call_next):
         request.state.device = device
     response = await call_next(request)
     if outside and response.status_code == 404 and not getattr(request.state, "device", None) and path not in BROWSER_ASKS:
-        guard.fail(request.client.host, "probe")  # 沒登入的人在猜網址（掃描機器人）
+        guard.fail(request.client.host, "probe", path=path)  # 沒登入的人在猜網址（掃描機器人）
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")  # 別的網站不能把這個畫面包進去騙人點
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -1075,14 +1103,25 @@ def _guard_fail(request: Request, kind: str) -> None:
 @app.get("/api/guard")
 def guard_status() -> dict[str, Any]:
     """外面的連線紀錄：誰進來過、誰被擋、現在封鎖了哪些來源。"""
-    return guard.public()
+    return {**guard.public(), "ai_ready": hub.assistant.configured}
+
+
+@app.put("/api/guard")
+def guard_set(body: dict = Body(...)) -> dict[str, Any]:
+    """{"ai": bool}：封鎖、通行證可能外流時，要不要請 Claude 判讀（會把紀錄送到 Anthropic）。"""
+    if not isinstance(body.get("ai"), bool):
+        raise HTTPException(400, "設定的值不對")
+    if body["ai"] and not hub.assistant.configured:
+        raise HTTPException(400, "還沒設定 Claude 金鑰：到設定 → 外部服務與隱私")
+    guard.set_ai(body["ai"])
+    return guard_status()
 
 
 @app.delete("/api/guard/bans/{ip}")
 def guard_unban(ip: str) -> dict[str, Any]:
     if not guard.unban(ip):
         raise HTTPException(404, "這個來源沒有被封鎖")
-    return guard.public()
+    return guard_status()
 
 
 @app.get("/api/auth/active")
