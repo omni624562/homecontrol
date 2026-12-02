@@ -326,6 +326,9 @@ async def require_pairing(request: Request, call_next):
             return JSONResponse({"detail": "要先確認是原本那個瀏覽器", "unpaired": True, "outside": True, "proof": True}, status_code=401)
         if not opening and not passkeys.fresh(device):
             return JSONResponse({"detail": "在外面要先用通行金鑰確認是你", "unpaired": True, "outside": True, "passkey": True}, status_code=401)
+        # 有人在操作（按了東西，或畫面回報有在用）才往後延；畫面自己在背景更新的不算，放著不動就會到期
+        if not opening and (request.method != "GET" or path == "/api/auth/active") and path != "/api/auth/logout" and passkeys.touch(device):
+            auth.save()
         request.state.device = device
     elif guarded and path not in OPEN_PATHS and not _is_local(request):
         device = auth.check(token)
@@ -382,7 +385,7 @@ async def auth_status(request: Request) -> dict[str, Any]:
         need = ok and (unproved or not passkeys.fresh(device))  # 通行證對了，但還要過關
         ok = ok and not need
         return {"paired": ok, "outside": True, "device": {"id": device["id"], "name": device["name"]} if ok and device else None,
-                "can_send": False, "locked_for": 0, **({"dk": bool(device.get("dk"))} if ok and device else {}),
+                "can_send": False, "locked_for": 0, **({"dk": bool(device.get("dk")), "idle_s": passkeys.minutes * 60} if ok and device else {}),
                 **({"passkey": True, "enroll": auth.booting(device), "push": bool(device and device.get("push")), **({"proof": True} if unproved else {})} if need else {})}
     device = auth.check(_token(request)) or _trusted(request)
     return {
@@ -1045,6 +1048,12 @@ def passkeys_reverify() -> dict[str, Any]:
         d.pop("pk_at", None)
         d.pop("pk_key", None)
     auth.save()
+    return {"ok": True}
+
+
+@app.get("/api/auth/active")
+def auth_active() -> dict[str, Any]:
+    """畫面回報「有人在用」（滑、點、打字）：外面的閒置時間從這裡重新算（在驗證那一層記的，這裡不用做事）。"""
     return {"ok": True}
 
 

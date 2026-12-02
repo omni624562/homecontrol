@@ -148,6 +148,16 @@ def test_fresh_window(data_dir):
     assert p.fresh(dev) and p.left(dev) == 3600
     clock.t += 3601
     assert not p.fresh(dev)
+    # 閒置才到期：有在操作就往後延；過期之後再操作不會救回來
+    dev["pk_at"] = clock.t
+    clock.t += 10
+    assert not p.touch(dev)  # 太密不記
+    clock.t += 3000
+    assert p.touch(dev) and p.left(dev) == 3600
+    clock.t += 3000
+    assert p.fresh(dev)
+    clock.t += 601
+    assert not p.fresh(dev) and not p.touch(dev) and not p.fresh(dev)
 
 
 # ---- API ----
@@ -248,8 +258,20 @@ def test_api_outside_flow(mod):
     opts = out.post("/api/passkeys/auth/options").json()
     r = out.post("/api/passkeys/auth", json={"credential": k.get(opts)})
     assert r.status_code == 200
-    new = r.cookies.get("plughub_token")
     assert out.get("/api/auth/devices").status_code == 200
+
+    # 閒置才到期：畫面自己在背景更新（GET）不算操作，回報「有人在用」才往後延
+    d = next(x for x in mod.auth.devices if x.get("pk_at"))
+    d["pk_at"] -= 86400 - 120  # 剩 2 分鐘
+    assert out.get("/api/auth/devices").status_code == 200 and "pk_seen" not in d
+    assert out.get("/api/auth/active").status_code == 200 and d["pk_seen"] > d["pk_at"] + 86000
+    assert out.get("/api/auth").json()["idle_s"] == 86400
+    d["pk_seen"] = d["pk_at"] = d["pk_at"] - 200  # 放到過期：再回報也沒用，要重按
+    assert out.get("/api/auth/active").status_code == 401
+    opts = out.post("/api/passkeys/auth/options").json()
+    r = out.post("/api/passkeys/auth", json={"credential": k.get(opts)})
+    new = r.cookies.get("plughub_token")
+    assert r.status_code == 200 and out.get("/api/auth/devices").status_code == 200
 
     # 讓所有裝置重新驗證
     assert out.post("/api/passkeys/reverify").json()["ok"]

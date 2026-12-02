@@ -988,7 +988,7 @@ function DevicesCard() {
           </section>
         )}
         <p className="text-sm leading-relaxed text-muted-foreground">
-          在外面用還要通行金鑰（指紋），每台自己設定一次。總開關、多久要再按一次指紋，在下面的「在外面用」。家人的手機在<a className="underline underline-offset-2" href="#net">網路裝置 → 誰在家</a>登記。
+          在外面用還要通行金鑰（指紋），每台自己設定一次。總開關、閒置多久要再按指紋，在下面的「在外面用」。家人的手機在<a className="underline underline-offset-2" href="#net">網路裝置 → 誰在家</a>登記。
         </p>
       </div>
     </SCard>
@@ -1056,8 +1056,8 @@ function RemoteCard() {
         </div>
       </div>
       {p && (
-        <SRow label="多久要再按一次指紋" hint="在外面驗過之後，那台裝置多久內不用再按" wrap>
-          <Segmented label="多久要再按一次指紋" value={p.minutes} options={p.choices.map((m) => [m, m < 60 ? `${m} 分鐘` : m < 1440 ? `${m / 60} 小時` : `${m / 1440} 天`])}
+        <SRow label="閒置多久要再按指紋" hint="在外面沒有操作超過這個時間就要重按；有在用不會中途跳出來" wrap>
+          <Segmented label="閒置多久要再按指紋" value={p.minutes} options={p.choices.map((m) => [m, m < 60 ? `${m} 分鐘` : m < 1440 ? `${m / 60} 小時` : `${m / 1440} 天`])}
             onChange={(minutes) => run("hours", async () => { setP(await api<PasskeyInfo>("PUT", "/api/passkeys", { minutes })); toast.success("改好了"); })} />
         </SRow>
       )}
