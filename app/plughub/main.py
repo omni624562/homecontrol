@@ -38,6 +38,7 @@ PUT  /api/matter            Google Home 串接外掛回報配對狀態（只接�
 GET  /api/matter/qr.svg     配對用的 QR code
 GET  /api/auth              這台裝置配對了沒；POST /api/auth/pair {"code","name"} 配對（拿到 cookie）
 POST /api/auth/key {"pub"} 在家登記裝置金鑰；POST /api/auth/proof/challenge、/api/auth/proof {"sig"} 用它換短期通行證（外面來的連線要有）
+POST /api/guard/lookup/{ip} 查來源的公開登記資料（RDAP：國家、單位、檢舉信箱）
 GET  /api/guard             外面的連線紀錄、封鎖中的來源；DELETE /api/guard/bans/{ip} 解除封鎖
 POST /api/auth/logout       登出這台（下次從外面連要重按指紋；配對留著）
 POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code 已配對的裝置產生配對碼
@@ -136,7 +137,8 @@ async def _guard_judge(title: str, text: str) -> None:
     """先請 Claude 看一下紀錄，把它的判斷接在通知後面；問不到就照原樣送（通知不能因為它而不見）。"""
     note = ""
     try:
-        note, _usd = await asyncio.wait_for(guardmod.judge(hub.assistant, guard.log), 35)
+        await asyncio.sleep(3)  # 等一下「查來源」的結果，一起給它看
+        note, _usd = await asyncio.wait_for(guardmod.judge(hub.assistant, guard.log, guard.info), 35)
         guard.ai_last = {"t": round(time.time()), "text": note}
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Claude 判讀連線紀錄失敗：%s", err)
@@ -154,7 +156,37 @@ def _guard_notify(title: str, text: str) -> None:
     hub.notifier.send(title, text)
 
 
+async def _guard_lookup(ip: str) -> dict[str, Any]:
+    info = await asyncio.to_thread(guardmod.lookup, ip)
+    guard.set_info(ip, info)
+    return info
+
+
+def _guard_want(ip: str) -> None:
+    """有來源被封：在背景查它是哪裡來的（查不到就算了）。"""
+    if _LOOP and not _LOOP.is_closed():
+        fut = asyncio.run_coroutine_threadsafe(_guard_lookup(ip), _LOOP)
+        _guard_tasks.add(fut)
+        fut.add_done_callback(lambda f: (_guard_tasks.discard(f), f.exception()))
+
+
+_slow = 0  # 正在被拖慢的回應有幾個（有上限：不能讓拖慢這件事反過來拖垮自己）
+SLOW_MAX = 40
+
+
+async def _guard_slow(ip: str) -> None:
+    global _slow  # noqa: PLW0603
+    secs = guard.delay(ip)
+    if secs and _slow < SLOW_MAX:
+        _slow += 1
+        try:
+            await asyncio.sleep(secs)
+        finally:
+            _slow -= 1
+
+
 guard = guardmod.Guard(DATA_DIR, _guard_notify)  # 外面來的：紀錄、試太多次就暫時封鎖
+guard.want = _guard_want
 remote = remotemod.Remote(hub, auth, HTTPS_PORT, tlsmod.local_ips)  # 在外面用（不用 VPN）
 _sni = tlsmod.SniSwitch()
 
@@ -345,7 +377,8 @@ async def require_pairing(request: Request, call_next):
     outside = bool(request.client) and remotemod.is_outside(request.client.host)
     if outside:
         left = guard.blocked(request.client.host)
-        if left:  # 試太多次的來源：一段時間內什麼都不給（連登入畫面也不給）
+        if left:  # 試太多次的來源：一段時間內什麼都不給（連登入畫面也不給），而且慢慢回
+            await _guard_slow(request.client.host)
             return JSONResponse({"detail": "試太多次了，晚一點再來", "blocked": True}, status_code=429, headers={"Retry-After": str(left)})
     if outside and path in HOME_ONLY:
         return JSONResponse({"detail": "配對只能在家裡做：連上家裡的 Wi-Fi 再配對", "outside": True}, status_code=403)
@@ -355,6 +388,7 @@ async def require_pairing(request: Request, call_next):
         device = auth.check(token)
         if not remote.allow(device, request.client.host):
             guard.fail(request.client.host, "denied" if device else "unknown", device["name"] if device else None, path)
+            await _guard_slow(request.client.host)
             return JSONResponse({"detail": "這台裝置不能在外面用", "unpaired": True, "outside": True}, status_code=401)
         # 還沒過關的裝置只能做「過關」要用的那幾件事：按指紋、要驗證碼、（被允許時）新增通行金鑰、用裝置金鑰簽名
         opening = path in PASSKEY_OPEN or path in PROOF_PATHS or (path in PASSKEY_BOOT and auth.booting(device))
@@ -381,7 +415,9 @@ async def require_pairing(request: Request, call_next):
         request.state.device = device
     response = await call_next(request)
     if outside and response.status_code == 404 and not getattr(request.state, "device", None) and path not in BROWSER_ASKS:
-        guard.fail(request.client.host, "probe", path=path)  # 沒登入的人在猜網址（掃描機器人）
+        # 沒登入的人在猜網址（掃描機器人）；試到誘餌網址的第一次就封
+        guard.fail(request.client.host, "bait" if guardmod.is_bait(path) else "probe", path=path)
+        await _guard_slow(request.client.host)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")  # 別的網站不能把這個畫面包進去騙人點
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -1104,6 +1140,18 @@ def _guard_fail(request: Request, kind: str) -> None:
 def guard_status() -> dict[str, Any]:
     """外面的連線紀錄：誰進來過、誰被擋、現在封鎖了哪些來源。"""
     return {**guard.public(), "ai_ready": hub.assistant.configured}
+
+
+@app.post("/api/guard/lookup/{ip}")
+async def guard_lookup(ip: str) -> dict[str, Any]:
+    """查這個來源的公開登記資料（國家、單位、檢舉信箱）。會連到外面的 IP 登記機構，只送這個 IP。"""
+    if not any(e["ip"] == ip for e in guard.log) and ip not in guard.bans:
+        raise HTTPException(404, "紀錄裡沒有這個來源")
+    try:
+        await asyncio.wait_for(_guard_lookup(ip), 12)
+    except Exception as err:  # noqa: BLE001
+        raise HTTPException(502, "查不到這個來源的登記資料") from err
+    return guard_status()
 
 
 @app.put("/api/guard")
