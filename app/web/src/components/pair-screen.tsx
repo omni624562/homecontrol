@@ -1,3 +1,4 @@
+import { setOutside } from "@/lib/logout";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Fingerprint, KeyRound, Loader2, Lock, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,7 @@ export function PairGate({ children }: { children: ReactNode }) {
         }
         // 在家：這個瀏覽器還沒登記裝置金鑰的話，順手登記（之後在外面就多一層保護）
         if (s.paired && !s.outside && s.dk === false) bindAtHome();
+        setOutside(!!s.outside && s.paired);
         setStatus(s);
         setError(false);
       })

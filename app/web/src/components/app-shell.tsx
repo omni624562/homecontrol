@@ -1,5 +1,6 @@
+import { logout, useOutside } from "@/lib/logout";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { BarChart3, Cctv, Home, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
+import { BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { useLook } from "@/lib/look";
 import { useAsk } from "@/components/ask-sheet";
@@ -78,6 +79,7 @@ function Logo() {
 
 function MobileMenu({ tab, status }: { tab: string; status: ReactNode }) {
   const open = useMenu();
+  const away = useOutside();
   useEffect(() => {
     const close = () => setMenu(false);
     addEventListener("hashchange", close);
@@ -113,9 +115,23 @@ function MobileMenu({ tab, status }: { tab: string; status: ReactNode }) {
             </a>
           ))}
         </nav>
-        <div className="mt-auto border-t px-2 pt-3">{status}</div>
+        <div className="mt-auto space-y-2 border-t px-2 pt-3">
+          {away && <LogoutRow onDone={() => setMenu(false)} />}
+          {status}
+        </div>
       </DrawerContent>
     </Drawer>
+  );
+}
+
+// 登出這台（只有從外面連的時候才有；在家不用登入）
+function LogoutRow({ onDone, mini }: { onDone?: () => void; mini?: boolean }) {
+  return (
+    <button type="button" onClick={() => { onDone?.(); logout(); }} aria-label="登出" title={mini ? "登出" : undefined}
+      className={cn("flex w-full items-center gap-3 rounded-lg py-3 text-base font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:py-2 lg:text-sm", mini ? "justify-center" : "px-3 lg:px-1")}>
+      <LogOut className="size-5 shrink-0" />
+      {!mini && <span className="flex-1 text-left">登出<span className="ml-2 text-xs font-normal">下次進來要按指紋</span></span>}
+    </button>
   );
 }
 
@@ -126,6 +142,7 @@ function BottomTabs({ tab }: { tab: string }) {
   const bar = TABS.filter((t) => chosen.includes(t.key));
   const more = TABS.filter((t) => !chosen.includes(t.key));
   const inMore = more.some((t) => t.key === tab);
+  const away = useOutside();
   const item = "flex h-16 flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted-foreground transition-colors active:bg-muted";
   return (
     <>
@@ -159,6 +176,7 @@ function BottomTabs({ tab }: { tab: string }) {
               </a>
             ))}
           </nav>
+          {away && <div className="mx-3 mt-2 border-t pt-2"><LogoutRow onDone={() => setMenu(false)} /></div>}
         </DrawerContent>
       </Drawer>
     </>
@@ -170,6 +188,7 @@ export function AppShell({ tab: raw, children }: { tab: string; children: ReactN
   const { connected, state } = useHub();
   const mini = useRail();
   const nav = useNavStyle();
+  const away = useOutside();
   const connText = connected ? "已連線" : state ? "重新連線中…" : "連線中…";
   const statusEl = (small: boolean) => (
     <div className={cn("flex items-center gap-2 text-sm text-muted-foreground", small && "justify-center")} role="status" title={small ? connText : undefined}>
@@ -212,6 +231,7 @@ export function AppShell({ tab: raw, children }: { tab: string; children: ReactN
           ))}
         </nav>
         <div className={cn("mt-auto space-y-3 border-t pt-3", !mini && "px-2")}>
+          {away && <LogoutRow mini={mini} />}
           <button
             onClick={() => setRail(!mini)}
             aria-label={mini ? "展開選單" : "收合選單"}

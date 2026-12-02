@@ -1,12 +1,24 @@
+import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 
-// 登出這台：伺服器忘掉它按過指紋。在外面馬上回到按指紋的畫面；在家本來就不用登入，只影響下次從外面連
+// 現在是不是從外面連進來的（配對畫面問到狀態時記下來）：在家不用登入，所以只有在外面才有「登出」
+let outside = false;
+const listeners = new Set<() => void>();
+export function setOutside(v: boolean) {
+  if (v === outside) return;
+  outside = v;
+  listeners.forEach((f) => f());
+}
+export function useOutside(): boolean {
+  return useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f); }; }, () => outside, () => false);
+}
+
+// 登出這台：伺服器忘掉它按過指紋，畫面馬上換成「按指紋」那一頁
 export async function logout(): Promise<void> {
   try {
-    const r = await api<{ paired: boolean; outside: boolean }>("POST", "/api/auth/logout");
-    if (r.outside) window.dispatchEvent(new Event("plughub:unpaired"));
-    else toast.success("登出了", { description: "在家裡不用登入，所以畫面還在；這台下次從外面連要重按指紋。" });
+    await api("POST", "/api/auth/logout");
+    window.dispatchEvent(new Event("plughub:unpaired"));
   } catch (e) {
     toast.error("沒有成功", { description: (e as Error).message });
   }
