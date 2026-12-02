@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, Archive, MonitorSmartphone, BarChart3, ListChecks, LogOut, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Search, Wifi, WifiOff } from "lucide-react";
+import { AlertCircle, Archive, MonitorSmartphone, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Search, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -24,7 +24,6 @@ import { SCard, SRow } from "@/components/settings-rows";
 import { put } from "@/lib/settings-put";
 import { PatrolRows } from "@/components/patrol-rows";
 import { api } from "@/lib/api";
-import { logout } from "@/lib/logout";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
 import { askNotify, disablePush, enablePush, enablePushQuiet, isMobile, pushHere, pushSupported, type PushInfo } from "@/lib/push";
 import { SetupList, UsageList, useSetup } from "@/components/setup-bits";
@@ -877,12 +876,6 @@ function DevicesCard() {
                   </p>
                 </>
               )}
-              {cur.paired && cur.key && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-foreground/10 pt-2.5">
-                  <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("out", async () => { await logout(); await load(); })}><LogOut />登出這台</Button>
-                  <span className="min-w-0 flex-1 basis-48 text-sm leading-relaxed text-muted-foreground">用完公用或別人的電腦時按：下次從外面連要重按指紋。配對還留著；在家裡不用登入。</span>
-                </div>
-              )}
             </div>
           )}
         </section>
@@ -1384,7 +1377,6 @@ const OLD_CAT: Record<string, string> = { google: "services", ai: "services", li
 const MOVED: Record<string, string> = { "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
-  ["登出這台 logout 登入", "devices", "s-devices"],
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
   ["開太久通知", "notify", "s-remind"], ["使用時間異常 開太久", "notify", "s-remind"],
   ["每週摘要", "notify", "s-report"], ["每月報告", "notify", "s-report"],
@@ -1429,16 +1421,12 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
   const [tls, setTls] = useState<{ secure: boolean } | null>(null);
   const [rem, setRem] = useState<{ on: boolean } | null>(null);
   const [out, setOut] = useState<number | null>(null);
-  const [me, setMe] = useState(false); // 這台配對過、有通行金鑰：有東西可以登出
   useEffect(() => {
     api<typeof rec>("GET", "/api/recorder").then(setRec).catch(() => {});
     api<typeof cv>("GET", "/api/claude-vision").then(setCv).catch(() => {});
     api<typeof tls>("GET", "/api/tls").then(setTls).catch(() => {});
     api<typeof rem>("GET", "/api/remote").then(setRem).catch(() => {});
-    api<{ devices: { remote: boolean; current?: boolean; paired?: boolean; key?: unknown }[] }>("GET", "/api/devices").then((x) => {
-      setOut(x.devices.filter((d) => d.remote).length);
-      setMe(x.devices.some((d) => d.current && d.paired && !!d.key));
-    }).catch(() => {});
+    api<{ devices: { remote: boolean }[] }>("GET", "/api/devices").then((x) => setOut(x.devices.filter((d) => d.remote).length)).catch(() => {});
   }, []);
   const recOn = Object.values(rec?.cams || {}).filter((c) => c.recording).length;
   // 綠＝正常、橘＝該處理、灰＝自己關的、AI＝會送畫面出去
@@ -1498,12 +1486,6 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
             <span className="min-w-0 flex-1">回家自動開、晚安檢查、停電恢復、排程，都在主選單的「自動化」</span>
             <ChevronRight className="size-4 shrink-0" />
           </a>
-          {me && (
-            <button type="button" onClick={() => logout()} className="flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <LogOut className="size-5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1"><span className="block font-medium">登出這台</span><span className="block text-xs text-muted-foreground">下次從外面連要重按指紋</span></span>
-            </button>
-          )}
         </>
       )}
     </>
