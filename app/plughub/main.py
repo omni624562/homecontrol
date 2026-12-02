@@ -38,6 +38,7 @@ PUT  /api/matter            Google Home 串接外掛回報配對狀態（只接�
 GET  /api/matter/qr.svg     配對用的 QR code
 GET  /api/auth              這台裝置配對了沒；POST /api/auth/pair {"code","name"} 配對（拿到 cookie）
 POST /api/auth/key {"pub"} 在家登記裝置金鑰；POST /api/auth/proof/challenge、/api/auth/proof {"sig"} 用它換短期通行證（外面來的連線要有）
+GET  /api/guard             外面的連線紀錄、封鎖中的來源；DELETE /api/guard/bans/{ip} 解除封鎖
 POST /api/auth/logout       登出這台（下次從外面連要重按指紋；配對留著）
 POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code 已配對的裝置產生配對碼
 GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用、{"from"} 跟家裡 IP 那一筆合成同一台）
@@ -84,6 +85,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
+from . import guard as guardmod
 from . import auth as authmod
 from . import devices as devmod
 from .codes import OneTimeCodes
@@ -126,6 +128,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 HTTPS_PORT = int(os.environ.get("PLUGHUB_HTTPS_PORT", "8443"))  # 0 = 不開 HTTPS
+guard = guardmod.Guard(DATA_DIR, lambda title, text: hub.notifier.send(title, text))  # 外面來的：紀錄、試太多次就暫時封鎖
 remote = remotemod.Remote(hub, auth, HTTPS_PORT, tlsmod.local_ips)  # 在外面用（不用 VPN）
 _sni = tlsmod.SniSwitch()
 
@@ -239,6 +242,7 @@ PASSKEY_OPEN = {"/api/passkeys/auth/options", "/api/passkeys/auth", "/api/passke
 PROOF_PATHS = {"/api/auth/proof/challenge", "/api/auth/proof"}  # 用裝置金鑰換短期通行證
 # 剛用通行碼換到網址的裝置：10 分鐘內可以從外面登記第一把通行金鑰（其他什麼都還不能做）
 PASSKEY_BOOT = {"/api/passkeys", "/api/passkeys/register/options", "/api/passkeys/register"}
+BROWSER_ASKS = {"/favicon.ico", "/robots.txt", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"}  # 瀏覽器自己會來要的，沒有也不算猜網址
 HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff", "/matterbridge"}  # 從外面不能配對、不能要配對碼、不能開 Matterbridge 管理頁
 
 
@@ -311,6 +315,10 @@ async def require_pairing(request: Request, call_next):
             if urlsplit(origin).netloc != request.headers.get("host", ""):
                 return JSONResponse({"detail": "不接受其他網站的請求"}, status_code=403)
     outside = bool(request.client) and remotemod.is_outside(request.client.host)
+    if outside:
+        left = guard.blocked(request.client.host)
+        if left:  # 試太多次的來源：一段時間內什麼都不給（連登入畫面也不給）
+            return JSONResponse({"detail": "試太多次了，晚一點再來", "blocked": True}, status_code=429, headers={"Retry-After": str(left)})
     if outside and path in HOME_ONLY:
         return JSONResponse({"detail": "配對只能在家裡做：連上家裡的 Wi-Fi 再配對", "outside": True}, status_code=403)
     token = _token(request)
@@ -318,6 +326,7 @@ async def require_pairing(request: Request, call_next):
         # 外面來的：只認通行證，而且那台要打開「在外面也能用」；Wi-Fi 自動認得的不算
         device = auth.check(token)
         if not remote.allow(device, request.client.host):
+            guard.fail(request.client.host, "denied" if device else "unknown", device["name"] if device else None)
             return JSONResponse({"detail": "這台裝置不能在外面用", "unpaired": True, "outside": True}, status_code=401)
         # 還沒過關的裝置只能做「過關」要用的那幾件事：按指紋、要驗證碼、（被允許時）新增通行金鑰、用裝置金鑰簽名
         opening = path in PASSKEY_OPEN or path in PROOF_PATHS or (path in PASSKEY_BOOT and auth.booting(device))
@@ -343,6 +352,8 @@ async def require_pairing(request: Request, call_next):
             return JSONResponse({"detail": "這台裝置還沒配對", "unpaired": True}, status_code=401)
         request.state.device = device
     response = await call_next(request)
+    if outside and response.status_code == 404 and not getattr(request.state, "device", None) and path not in BROWSER_ASKS:
+        guard.fail(request.client.host, "probe")  # 沒登入的人在猜網址（掃描機器人）
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")  # 別的網站不能把這個畫面包進去騙人點
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -451,6 +462,7 @@ async def auth_invite(request: Request, body: dict = Body(...)) -> dict[str, Any
 async def auth_handoff_claim(request: Request, body: dict = Body(...)) -> Response:
     got = auth.handoff_claim(str(body.get("token") or ""), request.headers.get("user-agent", ""))
     if not got:
+        _guard_fail(request, "link")
         raise HTTPException(403, "這個連結過期或用過了，回原本那一頁再按一次")
     token, device = got
     if device.get("from"):
@@ -519,6 +531,7 @@ async def auth_proof(request: Request, body: dict = Body(...)) -> Response:
     device = getattr(request.state, "device", None)
     token = proofs.prove(device, body.get("sig")) if device else None
     if not token:
+        _guard_fail(request, "proof")
         raise HTTPException(403, "簽名不對：這個瀏覽器不是當初那一個")
     response = JSONResponse({"ok": True, "seconds": devkeymod.PROOF_TTL})
     response.set_cookie(devkeymod.COOKIE, token, max_age=devkeymod.PROOF_TTL, httponly=True, samesite="strict", path="/",
@@ -1035,6 +1048,7 @@ def passkeys_push_code_verify(request: Request, body: dict = Body(...)) -> dict[
     device = _push_device(request)
     got = _push_codes.try_(body.get("code"), device["id"])
     if got != "ok":
+        _guard_fail(request, "code")
         raise HTTPException(403, {"expired": "驗證碼過期了，再送一次", "void": "輸錯太多次，這組驗證碼作廢了，再送一次"}.get(got, "驗證碼不對"))
     auth.allow_boot(device["id"])
     hub.notifier.send("允許新增通行金鑰", f"「{device['name']}」用推播驗證碼確認是同一台裝置，10 分鐘內可以新增通行金鑰。不是你的話到設定 → 裝置與權限移除它")
@@ -1049,6 +1063,26 @@ def passkeys_reverify() -> dict[str, Any]:
         d.pop("pk_key", None)
     auth.save()
     return {"ok": True}
+
+
+def _guard_fail(request: Request, kind: str) -> None:
+    """外面來的驗證失敗：記一筆、算分數（家裡的不算）。"""
+    if request.client and remotemod.is_outside(request.client.host):
+        device = getattr(request.state, "device", None)
+        guard.fail(request.client.host, kind, device["name"] if device else None)
+
+
+@app.get("/api/guard")
+def guard_status() -> dict[str, Any]:
+    """外面的連線紀錄：誰進來過、誰被擋、現在封鎖了哪些來源。"""
+    return guard.public()
+
+
+@app.delete("/api/guard/bans/{ip}")
+def guard_unban(ip: str) -> dict[str, Any]:
+    if not guard.unban(ip):
+        raise HTTPException(404, "這個來源沒有被封鎖")
+    return guard.public()
 
 
 @app.get("/api/auth/active")
@@ -1086,6 +1120,7 @@ def passkeys_auth(request: Request, body: dict = Body(...)) -> Response:
     try:
         key = passkeys.verify(_pk_who(request), host, origin, body.get("credential") or {})
     except passkeymod.PasskeyError as err:
+        _guard_fail(request, "passkey")
         raise HTTPException(403, str(err)) from err
     device = getattr(request.state, "device", None)
     response = JSONResponse({"ok": True, "key": key["name"], "left": passkeys.minutes * 60})
@@ -1100,6 +1135,7 @@ def passkeys_auth(request: Request, body: dict = Body(...)) -> Response:
         else:
             auth.save()
         if request.client and remotemod.is_outside(request.client.host):
+            guard.event(request.client.host, "login", device["name"])
             hub.notifier.send("在外面用通行金鑰登入", f"「{device['name']}」在外面用「{key['name']}」確認了身分。不是你的話到設定 → 裝置與權限 按「讓所有裝置重新驗證」")
     return response
 
