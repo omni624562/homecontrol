@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from plughub.guard import BAN_STEPS, LIMIT, Guard
+from plughub.guard import BAN_STEPS, LIMIT, SLOW_BANNED, SLOW_SUSPECT, Guard, is_bait, parse_rdap
 
 OUT = ("203.0.113.9", 5555)
 HOME = ("10.0.2.50", 5555)
@@ -63,6 +63,36 @@ def test_paths_are_cleaned_and_capped(tmp_path):
     assert Guard(tmp_path, lambda *a: None).ai is True
 
 
+def test_bait_bans_at_once_and_slows(tmp_path):
+    for p in ("/wp-login.php", "/.env", "/.git/config", "/cgi-bin/luci", "/index.PHP", "/a/../etc/passwd", "/admin/"):
+        assert is_bait(p), p
+    for p in ("/", "/assets/index-abc.js", "/sw.js", "/api/plugs", "/manifest.webmanifest", "/static/icon-192.png", "/matterbridge", "/nope"):
+        assert not is_bait(p), p
+    g, _clock, sent = make(tmp_path)
+    wanted = []
+    g.want = wanted.append
+    assert g.delay("1.2.3.4") == 0
+    for _ in range(5):
+        g.fail("7.7.7.7", "probe")
+    assert g.delay("7.7.7.7") == SLOW_SUSPECT
+    g.fail("1.2.3.4", "bait", path="/.env")
+    assert g.blocked("1.2.3.4") and g.delay("1.2.3.4") == SLOW_BANNED and sent and wanted == ["1.2.3.4"]
+    g.set_info("1.2.3.4", {"country": "NL", "name": "SOME-NET"})
+    pub = g.public()
+    assert pub["bans"][0]["info"] == {"country": "NL", "name": "SOME-NET"} and pub["log"][0]["info"]["country"] == "NL"
+    assert g.known("1.2.3.4") and Guard(tmp_path, lambda *a: None).info["1.2.3.4"]["country"] == "NL"
+
+
+def test_parse_rdap():
+    d = {"name": "EXAMPLE-NET\n", "country": "NL", "entities": [
+        {"roles": ["registrant"], "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Example Hosting B.V. " + "x" * 90]]],
+         "entities": [{"roles": ["abuse"], "vcardArray": ["vcard", [["fn", {}, "text", "Abuse"], ["email", {}, "text", "abuse@example.net"]]]}]}]}
+    got = parse_rdap(d)
+    assert got["name"] == "EXAMPLE-NET" and got["country"] == "NL" and got["abuse"] == "abuse@example.net"
+    assert got["org"].startswith("Example Hosting") and len(got["org"]) == 60
+    assert parse_rdap({}) == {} and parse_rdap({"entities": "x", "name": None}) == {}
+
+
 def test_stolen_token_alert(tmp_path):
     g, _clock, sent = make(tmp_path)
     g.fail("1.2.3.4", "proof", "公司電腦")
@@ -82,10 +112,14 @@ def test_api_blocks_outside_only(app_module, monkeypatch):
     monkeypatch.setattr(app_module.remotemod, "is_outside", lambda h, *a: h == OUT[0])
     sent = []
     monkeypatch.setattr(app_module.hub.notifier, "send", lambda title, text, *a, **k: sent.append(title))
+    monkeypatch.setattr(app_module.guardmod, "SLOW_BANNED", 0.01)
+    monkeypatch.setattr(app_module.guardmod, "SLOW_SUSPECT", 0.01)
+    looked = []
+    monkeypatch.setattr(app_module.guardmod, "lookup", lambda ip, *a: looked.append(ip) or {"country": "ZZ"})
     out, home = mk(app_module, OUT), mk(app_module, HOME)
     assert out.get("/favicon.ico").status_code == 404  # 瀏覽器自己要的不算
     for i in range(LIMIT):
-        r = out.get("/wp-login.php") if i % 2 else out.get("/api/plugs")
+        r = out.get("/nothing-here") if i % 2 else out.get("/api/plugs")
         assert r.status_code in (401, 404)
     r = out.get("/")
     assert r.status_code == 429 and r.json()["blocked"] is True and r.headers["retry-after"]
@@ -98,7 +132,7 @@ def test_api_blocks_outside_only(app_module, monkeypatch):
     g = app_module.guard.public()
     assert g["bans"][0]["ip"] == OUT[0] and {e["kind"] for e in g["log"]} == {"ban", "probe", "unknown"}
     probe = next(e for e in g["log"] if e["kind"] == "probe")
-    assert probe["paths"] == ["/wp-login.php"] and g["today"] == LIMIT and g["ai"] is False
+    assert probe["paths"] == ["/nothing-here"] and g["today"] == LIMIT and g["ai"] is False
     # Claude 判讀：預設關；沒設金鑰打不開；打開但沒金鑰時通知照原樣送
     home = mk(app_module, ("127.0.0.1", 5555))  # 樹莓派本機：不用配對
     assert home.get("/api/guard").json()["ai_ready"] is False
@@ -110,3 +144,9 @@ def test_api_blocks_outside_only(app_module, monkeypatch):
     assert home.put("/api/guard", json={"ai": False}).json()["ai"] is False
     app_module.guard.unban(OUT[0])
     assert out.get("/api/auth").status_code == 200
+    # 誘餌網址：第一次就封；查來源（手動）
+    assert out.get("/wp-login.php").status_code == 404
+    assert out.get("/").status_code == 429
+    r = home.post(f"/api/guard/lookup/{OUT[0]}")
+    assert r.status_code == 200 and r.json()["bans"][0]["info"] == {"country": "ZZ"} and OUT[0] in looked
+    assert home.post("/api/guard/lookup/8.8.8.8").status_code == 404

@@ -6,10 +6,11 @@ import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-interface GuardEvent { t: number; ip: string; kind: string; n: number; device?: string; text: string; paths?: string[] }
+interface Who { name?: string; country?: string; org?: string; abuse?: string }
+interface GuardEvent { t: number; ip: string; kind: string; n: number; device?: string; text: string; paths?: string[]; info?: Who }
 interface GuardInfo {
   log: GuardEvent[];
-  bans: { ip: string; left: number; times: number }[];
+  bans: { ip: string; left: number; times: number; info?: Who }[];
   today: number;
   ai: boolean;
   ai_ready: boolean;
@@ -27,6 +28,7 @@ const GOOD = "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-em
 const WARN = "bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300";
 const BAD = "bg-red-50 text-red-800 dark:bg-red-500/15 dark:text-red-300";
 const STRONG = ["passkey", "proof", "code"];
+const whoText = (w: Who) => [w.country, w.org || w.name].filter(Boolean).join("・");
 
 // 外面的連線紀錄：誰進來過、誰被擋、封鎖中的來源；平常收成一列
 export function GuardRows() {
@@ -47,6 +49,12 @@ export function GuardRows() {
       setBusy(false);
     }
   };
+  // 來源是哪裡來的：查過的顯示國家、單位、檢舉信箱；沒查過的給一顆「查來源」
+  const who = (ip: string, info?: Who) => info ? (
+    <span className="block break-all text-xs text-muted-foreground">{whoText(info) || "登記資料沒有寫單位"}{info.abuse && <>・檢舉：<a className="underline underline-offset-2" href={`mailto:${info.abuse}`}>{info.abuse}</a></>}</span>
+  ) : (
+    <button type="button" disabled={busy} className="text-xs text-muted-foreground underline underline-offset-2" onClick={() => run(() => api<GuardInfo>("POST", `/api/guard/lookup/${encodeURIComponent(ip)}`), "查到了")}>查來源</button>
+  );
   const alarm = g.log.some((e) => !!e.device && STRONG.includes(e.kind) && e.n >= 3 && Date.now() / 1000 - e.t < 86400);
   const tag = (e: GuardEvent): [string, string] =>
     e.kind === "login" ? ["進來", GOOD] : e.kind === "ban" ? ["封鎖", BAD] : e.device && STRONG.includes(e.kind) && e.n >= 3 ? ["注意", BAD] : ["擋下", WARN];
@@ -68,7 +76,8 @@ export function GuardRows() {
               {g.bans.map((b) => (
                 <div key={b.ip} className="flex items-center gap-2 border-t px-3 py-2">
                   <span className="min-w-0 flex-1"><span className="block break-all font-medium">{b.ip}</span>
-                    <span className="block text-sm text-muted-foreground">還有 {left(b.left)}{b.times > 1 && `・一天內第 ${b.times} 次`}</span></span>
+                    <span className="block text-sm text-muted-foreground">還有 {left(b.left)}{b.times > 1 && `・一天內第 ${b.times} 次`}</span>
+                    {who(b.ip, b.info)}</span>
                   <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<GuardInfo>("DELETE", `/api/guard/bans/${encodeURIComponent(b.ip)}`), "解除了")}>解除</Button>
                 </div>
               ))}
@@ -86,6 +95,7 @@ export function GuardRows() {
                         <span className="block font-medium">{e.device ? `${e.device} ` : ""}{e.text}{e.n > 1 && ` ×${e.n}`}</span>
                         <span className="block break-all text-sm text-muted-foreground">{when(e.t)}・{e.ip}</span>
                         {e.paths && e.paths.length > 0 && <span className="block break-all text-xs text-muted-foreground">試了：{e.paths.join("、")}</span>}
+                        {e.kind !== "login" && who(e.ip, e.info)}
                       </span>
                       <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs", cls)}>{label}</span>
                     </div>
@@ -108,7 +118,7 @@ export function GuardRows() {
               </p>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">只留最近 200 筆。家裡和 VPN 的連線不會記在這裡，也不會被封鎖。</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">只留最近 200 筆。家裡和 VPN 的連線不會記在這裡，也不會被封鎖。被封的來源會自動查公開的 IP 登記資料（只送對方的 IP）；登記的通常是機房或電信商，不是人。</p>
         </div>
       )}
     </div>
