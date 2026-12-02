@@ -231,6 +231,18 @@ def test_api_outside_flow(mod):
     thief.cookies.set("plughub_token", token)
     assert thief.get("/api/auth/devices").status_code == 401
 
+    # 登出這台：外面要重按指紋，配對和通行金鑰都還在；按完又進得來
+    r = out.post("/api/auth/logout").json()
+    assert r == {"ok": True, "paired": True, "outside": True}
+    assert out.get("/api/auth/devices").status_code == 401
+    assert out.get("/api/auth").json().get("passkey") is True
+    assert out.post("/api/auth/logout").status_code == 401  # 已經登出的不能再叫
+    opts = out.post("/api/passkeys/auth/options").json()
+    r = out.post("/api/passkeys/auth", json={"credential": k.get(opts)})
+    assert r.status_code == 200
+    new = r.cookies.get("plughub_token")
+    assert out.get("/api/auth/devices").status_code == 200
+
     # 讓所有裝置重新驗證
     assert out.post("/api/passkeys/reverify").json()["ok"]
     assert out.get("/api/auth/devices").status_code == 401
