@@ -57,7 +57,7 @@ services:
   # Matterbridge 管理頁的門口：http://樹莓派的IP:8283
   # 只有從插座 App「設定 → Google Home → Matterbridge 管理頁」點進來的瀏覽器才進得去
   matterbridge-gate:
-    image: nginx:1.27-alpine
+    image: nginx:1.30-alpine
     container_name: matterbridge-gate
     network_mode: host
     volumes:
