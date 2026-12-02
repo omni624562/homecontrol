@@ -80,7 +80,11 @@ def test_outside_cannot_pair(app_module):
     r = c.post("/api/auth/pair", json={"code": code})
     assert r.status_code == 403 and r.json()["outside"] is True
     assert c.post("/api/auth/send-code").status_code == 403
-    assert c.get("/api/health").status_code == 200
+    r = c.get("/api/health")
+    assert r.status_code == 200 and "version" not in r.json()  # 外面沒驗證的只知道活著沒
+    assert r.headers["x-frame-options"] == "DENY" and r.headers["x-content-type-options"] == "nosniff"
+    assert "version" in mk(app_module, HOME).get("/api/health").json()
+    assert c.get("/openapi.json").status_code == 404 and c.get("/docs").status_code == 404  # API 清單不公開
 
 
 def test_trusted_mac_not_used_outside(app_module, monkeypatch):
