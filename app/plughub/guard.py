@@ -1,0 +1,154 @@
+"""外面來的連線守門：記下誰來過、誰被擋，試太多次的來源暫時不理它，並通知家裡。
+
+只管外面的 IP（家裡、VPN 的不會被算、不會被封）。規則：
+- 每種失敗有分數：亂猜網址、沒有通行證各 1 分；指紋、裝置金鑰、連結不對各 5 分，驗證碼不對 2 分
+- 同一個來源 10 分鐘內滿 20 分：封鎖 15 分鐘；一天內再犯 1 小時，再犯 1 天
+- 封鎖時通知一次（1 小時內最多一則，其餘併在下一則說）
+- 有通行證的裝置連續驗證失敗 3 次：另外通知（通行證可能外流）
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+_LOGGER = logging.getLogger(__name__)
+
+WINDOW = 600
+LIMIT = 20
+BAN_STEPS = (900, 3600, 86400)
+REPEAT_S = 86400  # 這段時間內再犯就加重
+WEIGHT = {"unknown": 1, "probe": 1, "denied": 1, "passkey": 5, "proof": 5, "code": 2, "link": 5}  # 驗證碼自己有「錯 5 次作廢」，這裡算輕一點
+STRONG = ("passkey", "proof", "code")  # 有通行證還驗證失敗：通行證可能被複製了
+STRONG_N = 3
+LOG_MAX = 200
+MERGE_S = 600  # 同一個來源同一種事，這段時間內併成一筆
+NOTIFY_GAP = 3600
+SAVE_GAP = 30
+MAX_IPS = 5000
+
+KIND_TEXT = {"unknown": "沒有通行證", "probe": "亂猜網址", "denied": "裝置沒被核准", "passkey": "指紋驗證失敗", "proof": "不是原本的瀏覽器",
+             "code": "驗證碼不對", "link": "連結無效", "ban": "封鎖", "login": "按指紋登入"}
+
+
+def _mins(s: float) -> str:
+    return f"{round(s / 3600)} 小時" if s >= 3600 else f"{max(1, round(s / 60))} 分鐘"
+
+
+class Guard:
+    def __init__(self, data_dir: Path, notify: Callable[[str, str], Any], clock=time.time) -> None:
+        self.path = Path(data_dir) / "guard.json"
+        self.notify, self.clock = notify, clock
+        self.log: list[dict[str, Any]] = []  # 舊 → 新：{t, ip, kind, n, device?}
+        self.bans: dict[str, dict[str, Any]] = {}  # ip → {until, at, times}
+        self._hits: dict[str, list[tuple[float, int]]] = {}
+        self._strong: dict[str, list[float]] = {}  # 裝置 → 最近幾次驗證失敗
+        self._strong_told: dict[str, float] = {}
+        self._told = 0.0
+        self._untold = 0  # 上次通知之後又封了幾個（還沒說）
+        self._saved = 0.0
+        try:
+            d = json.loads(self.path.read_text("utf-8"))
+            self.log = [e for e in d.get("log", []) if isinstance(e, dict) and e.get("ip")][-LOG_MAX:]
+            self.bans = {k: v for k, v in (d.get("bans") or {}).items() if isinstance(v, dict) and v.get("until")}
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+
+    def save(self, force: bool = False) -> None:
+        now = self.clock()
+        if not force and now - self._saved < SAVE_GAP:
+            return
+        self._saved = now
+        try:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"log": self.log, "bans": self.bans}, ensure_ascii=False), "utf-8")
+            os.chmod(tmp, 0o600)
+            tmp.replace(self.path)
+        except OSError as err:
+            _LOGGER.warning("連線紀錄存不了：%s", err)
+
+    # ---- 查 ----
+
+    def blocked(self, ip: str) -> int:
+        """這個來源還要被擋幾秒（0 = 沒有被擋）。"""
+        b = self.bans.get(ip)
+        return max(0, round(b["until"] - self.clock())) if b else 0
+
+    def public(self) -> dict[str, Any]:
+        now = self.clock()
+        return {"log": [{**e, "text": KIND_TEXT.get(e["kind"], e["kind"])} for e in reversed(self.log)],
+                "bans": sorted(({"ip": ip, "left": round(b["until"] - now), "times": b.get("times", 1)} for ip, b in self.bans.items() if b["until"] > now),
+                               key=lambda b: -b["left"]),
+                "limit": LIMIT, "window": WINDOW}
+
+    # ---- 記 ----
+
+    def _add(self, ip: str, kind: str, device: str | None = None) -> None:
+        now = round(self.clock())
+        for e in reversed(self.log[-30:]):
+            if e["ip"] == ip and e["kind"] == kind and e.get("device") == device and now - e["t"] < MERGE_S:
+                e["n"] += 1
+                e["t"] = now
+                self.log.remove(e)
+                self.log.append(e)
+                return
+        self.log.append({"t": now, "ip": ip, "kind": kind, "n": 1, **({"device": device} if device else {})})
+        del self.log[:-LOG_MAX]
+
+    def event(self, ip: str, kind: str, device: str | None = None) -> None:
+        """不算失敗的事（例如按指紋登入成功）：記一筆；順便原諒這個來源先前的失敗。"""
+        self._hits.pop(ip, None)
+        if device:
+            self._strong.pop(device, None)
+        self._add(ip, kind, device)
+        self.save()
+
+    def fail(self, ip: str, kind: str, device: str | None = None) -> None:
+        now = self.clock()
+        self._add(ip, kind, device)
+        if device and kind in STRONG:
+            times = [t for t in self._strong.get(device, []) if now - t < WINDOW] + [now]
+            self._strong[device] = times
+            if len(times) >= STRONG_N and now - self._strong_told.get(device, 0) >= NOTIFY_GAP:
+                self._strong_told[device] = now
+                self.notify("有人拿通行證在外面試", f"「{device}」從外面（{ip}）連續 {len(times)} 次驗證失敗（{KIND_TEXT[kind]}）。"
+                            "不是你的話，這台的通行證可能外流了：到設定 → 裝置與權限 移除它，或先關掉「在外面用」")
+        if len(self._hits) > MAX_IPS:  # 被大量不同來源灌：丟掉最舊的一半，不讓記憶體一直長
+            for k in list(self._hits)[: MAX_IPS // 2]:
+                del self._hits[k]
+        hits = [h for h in self._hits.get(ip, []) if now - h[0] < WINDOW] + [(now, WEIGHT.get(kind, 1))]
+        self._hits[ip] = hits
+        if sum(w for _, w in hits) >= LIMIT:
+            self._ban(ip, len(hits))
+        self.save()
+
+    def _ban(self, ip: str, tries: int) -> None:
+        now = self.clock()
+        old = self.bans.get(ip)
+        times = old.get("times", 1) + 1 if old and now - old.get("at", 0) < REPEAT_S else 1
+        secs = BAN_STEPS[min(times, len(BAN_STEPS)) - 1]
+        self.bans[ip] = {"until": round(now + secs), "at": round(now), "times": times}
+        for k in [k for k, b in self.bans.items() if now - b.get("at", 0) > REPEAT_S and b["until"] < now]:
+            del self.bans[k]
+        self._hits.pop(ip, None)
+        self._add(ip, "ban")
+        _LOGGER.warning("封鎖外面的來源 %s：%s", ip, _mins(secs))
+        if now - self._told >= NOTIFY_GAP:
+            more = f"上一則通知之後另外還封了 {self._untold} 個來源。" if self._untold else ""
+            self._told, self._untold = now, 0
+            self.notify("擋下外面的連線", f"{ip} 在 10 分鐘內試了 {tries} 次都沒過，已經封鎖 {_mins(secs)}。{more}"
+                        "沒有人進來，不用處理；紀錄在設定 → 裝置與權限。一直出現的話可以先關掉「在外面用」")
+        else:
+            self._untold += 1
+        self.save(force=True)
+
+    def unban(self, ip: str) -> bool:
+        if self.bans.pop(ip, None) is None:
+            return False
+        self._hits.pop(ip, None)
+        self.save(force=True)
+        return True
