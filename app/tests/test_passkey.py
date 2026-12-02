@@ -123,8 +123,16 @@ def test_hours_and_remove(data_dir):
     p, k = enrolled(data_dir)
     with pytest.raises(PasskeyError):
         p.set(5)
-    p.set(24)
-    assert Passkeys(data_dir).hours == 24
+    p.set(1440)
+    assert Passkeys(data_dir).minutes == 1440
+    p.set(10)
+    dev = {"pk_at": p.clock() - 9 * 60}
+    assert p.left(dev) == 60
+    dev["pk_at"] -= 61
+    assert p.left(dev) == 0 and not p.fresh(dev)
+    p.path.write_text('{"hours": 24, "keys": []}', "utf-8")  # 舊檔記的是小時
+    assert Passkeys(data_dir).minutes == 1440
+    p.set(1440)
     assert p.required()
     assert p.remove(b64(k.id)) and p.required()  # 沒有金鑰也一樣要驗：外面就是進不來
     assert not p.remove("nope")
@@ -134,7 +142,7 @@ def test_fresh_window(data_dir):
     clock = Clock()
     p, _k = enrolled(data_dir, clock)
     dev = {"id": "d1"}
-    p.set(1)
+    p.set(60)
     assert not p.fresh(dev) and p.left(dev) == 0  # 一律要驗，沒有開關
     dev["pk_at"] = clock.t
     assert p.fresh(dev) and p.left(dev) == 3600
@@ -185,7 +193,7 @@ def test_api_needs_the_domain(mod):
     assert r["here"] is False and r["host"] == RP and "on" not in r and r["supported"]
     r = c.post("/api/passkeys/register/options")
     assert r.status_code == 409 and RP in r.json()["detail"]
-    assert c.put("/api/passkeys", json={"hours": 5}).status_code == 400
+    assert c.put("/api/passkeys", json={"minutes": 5}).status_code == 400
 
 
 def test_api_outside_flow(mod):
@@ -198,7 +206,7 @@ def test_api_outside_flow(mod):
 
     out = mk(mod, OUT)
     out.cookies.set("plughub_token", token)
-    assert home.put("/api/passkeys", json={"hours": 24}).json()["hours"] == 24
+    assert home.put("/api/passkeys", json={"minutes": 1440}).json()["minutes"] == 1440
     assert out.get("/api/auth/devices").status_code == 200  # 登記時按過指紋，算驗過
     dev.pop("pk_at")  # 假裝過期了
 
@@ -207,7 +215,7 @@ def test_api_outside_flow(mod):
     assert r.status_code == 401 and r.json()["passkey"] is True
     assert out.get("/api/auth").json()["passkey"] is True and out.get("/api/auth").json()["paired"] is False
     assert home.get("/api/auth/devices").status_code == 200  # 在家不受影響
-    assert out.put("/api/passkeys", json={"hours": 720}).status_code == 401  # 沒驗過不能改設定
+    assert out.put("/api/passkeys", json={"minutes": 43200}).status_code == 401  # 沒驗過不能改設定
     assert out.post("/api/passkeys/register/options").status_code == 401  # 也不能自己登記一把
 
     # 按錯（別的金鑰）不行

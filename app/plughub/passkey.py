@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-HOURS = (1, 24, 168, 720)  # 驗一次管多久：1 小時、1 天、7 天、30 天
+MINUTES = (10, 60, 1440, 10080, 43200)  # 驗一次管多久：10 分鐘、1 小時、1 天、7 天、30 天
 CHALLENGE_TTL = 5 * 60
 MAX_KEYS = 12
 
@@ -41,13 +41,14 @@ class Passkeys:
     def __init__(self, data_dir: Path, clock=time.time) -> None:
         self.path = Path(data_dir) / "passkeys.json"
         self.clock = clock
-        self.hours = 720
+        self.minutes = 43200
         self.keys: list[dict[str, Any]] = []
         self._challenges: dict[tuple[str, str], tuple[bytes, float]] = {}  # (做什麼, 哪台裝置) → (挑戰, 到幾點)
         try:
             d = json.loads(self.path.read_text("utf-8"))
             self.keys = [k for k in d.get("keys", []) if k.get("id") and k.get("pub")]
-            self.hours = d.get("hours") if d.get("hours") in HOURS else 720
+            m = d.get("minutes") if "minutes" in d else (d.get("hours") or 0) * 60  # 舊檔記的是小時
+            self.minutes = m if m in MINUTES else 43200
         except (OSError, ValueError, TypeError, AttributeError):
             pass
         try:
@@ -58,20 +59,20 @@ class Passkeys:
 
     def save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"hours": self.hours, "keys": self.keys}, ensure_ascii=False, indent=1), "utf-8")
+        tmp.write_text(json.dumps({"minutes": self.minutes, "keys": self.keys}, ensure_ascii=False, indent=1), "utf-8")
         os.chmod(tmp, 0o600)
         tmp.replace(self.path)
 
     # ---- 設定 ----
 
     def public(self) -> dict[str, Any]:
-        return {"hours": self.hours, "choices": list(HOURS), "supported": self.ok,
+        return {"minutes": self.minutes, "choices": list(MINUTES), "supported": self.ok,
                 "keys": [{"id": k["id"], "name": k["name"], "created": k["created"], "last_used": k.get("last_used")} for k in self.keys]}
 
-    def set(self, hours: int) -> None:
-        if hours not in HOURS:
-            raise PasskeyError("多久再驗一次只能選 1 小時、1 天、7 天、30 天")
-        self.hours = hours
+    def set(self, minutes: int) -> None:
+        if minutes not in MINUTES:
+            raise PasskeyError("多久再驗一次只能選 10 分鐘、1 小時、1 天、7 天、30 天")
+        self.minutes = minutes
         self.save()
 
     def remove(self, key_id: str) -> bool:
@@ -92,7 +93,7 @@ class Passkeys:
         """這台裝置的驗證還剩幾秒（0 = 要重驗）。"""
         if not device or not device.get("pk_at"):
             return 0
-        return max(0, round(device["pk_at"] + self.hours * 3600 - self.clock()))
+        return max(0, round(device["pk_at"] + self.minutes * 60 - self.clock()))
 
     def fresh(self, device: dict[str, Any] | None) -> bool:
         return not self.required() or self.left(device) > 0
