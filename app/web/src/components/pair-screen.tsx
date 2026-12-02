@@ -19,6 +19,7 @@ interface AuthStatus {
   enroll?: boolean; // 剛換到網址：還沒有通行金鑰，可以在這裡新增第一把
   proof?: boolean; // 在外面：要先用這個瀏覽器的裝置金鑰簽名（通行證被複製到別台會卡在這裡）
   dk?: boolean; // 這台裝置登記過裝置金鑰了沒
+  idle_s?: number; // 在外面閒置幾秒要重按指紋
   push?: boolean; // 這台綁過推播：可以把驗證碼推播回來，自己重新新增通行金鑰
   can_send: boolean;
   locked_for: number;
@@ -53,7 +54,7 @@ export function PairGate({ children }: { children: ReactNode }) {
         }
         // 在家：這個瀏覽器還沒登記裝置金鑰的話，順手登記（之後在外面就多一層保護）
         if (s.paired && !s.outside && s.dk === false) bindAtHome();
-        setOutside(!!s.outside && s.paired);
+        setOutside(!!s.outside && s.paired, s.idle_s || 0);
         setStatus(s);
         setError(false);
       })

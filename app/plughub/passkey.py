@@ -21,7 +21,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-MINUTES = (10, 60, 1440, 10080, 43200)  # 驗一次管多久：10 分鐘、1 小時、1 天、7 天、30 天
+TOUCH_GAP = 30  # 有在用時，每隔這麼多秒才記一次（不用每個請求都寫檔）
+MINUTES = (10, 60, 1440, 10080, 43200)  # 閒置多久要重驗（從最後一次操作算起）：10 分鐘、1 小時、1 天、7 天、30 天
 CHALLENGE_TTL = 5 * 60
 MAX_KEYS = 12
 
@@ -93,7 +94,18 @@ class Passkeys:
         """這台裝置的驗證還剩幾秒（0 = 要重驗）。"""
         if not device or not device.get("pk_at"):
             return 0
-        return max(0, round(device["pk_at"] + self.minutes * 60 - self.clock()))
+        last = max(device["pk_at"], device.get("pk_seen") or 0)  # 從最後一次操作算起（閒置才會到期）
+        return max(0, round(last + self.minutes * 60 - self.clock()))
+
+    def touch(self, device: dict[str, Any] | None) -> bool:
+        """這台剛剛有人在操作：往後延。回傳要不要存檔（太密的不記）。"""
+        if not device or not device.get("pk_at") or self.left(device) <= 0:
+            return False
+        now = round(self.clock())
+        if now - max(device["pk_at"], device.get("pk_seen") or 0) < TOUCH_GAP:
+            return False
+        device["pk_seen"] = now
+        return True
 
     def fresh(self, device: dict[str, Any] | None) -> bool:
         return not self.required() or self.left(device) > 0
