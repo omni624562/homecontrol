@@ -23,8 +23,19 @@ KEY = os.environ.get("PLUGHUB_ROUTER_KEY", "/keys/router")
 LIVE_EVERY = 4  # 秒
 
 # 在路由器上跑的迴圈（BusyBox sh）
+# 這支腳本在路由器上一直跑。連線斷了它不一定會跟著停（dropbear 不保證），以前每次重啟家庭中控就多留一支，
+# 積了幾百支把路由器拖垮過。所以：開頭先收掉上一支（認第二行的 IFS_= 才殺，不會誤殺別的），每一輪再看連線的那一端還在不在。
 SCRIPT = r"""
 IFS_=""
+P=/tmp/.homehub.pid
+if [ -r $P ]; then
+  read o < $P
+  if [ -n "$o" ] && [ "$o" != "$$" ] && [ -r /proc/$o/cmdline ]; then
+    { read -r l1; read -r l2; } < /proc/$o/cmdline 2>/dev/null
+    case "$l2" in IFS_=*) kill $o 2>/dev/null; sleep 1; kill -9 $o 2>/dev/null;; esac
+  fi
+fi
+echo $$ > $P
 for b in 0 1 2 3; do
   for i in $(nvram get wl${b}_vifs) wl$b; do
     wl -i $i ssid >/dev/null 2>&1 || continue
@@ -35,7 +46,8 @@ for b in 0 1 2 3; do
 done
 n=0
 while true; do
-  echo "@T $(date +%s)"
+  [ -d /proc/$PPID ] || exit 0
+  echo "@T $(date +%s)" || exit 0
   for i in $IFS_; do
     for m in $(wl -i $i assoclist 2>/dev/null | awk '{print $2}'); do
       echo "R $i $m $(wl -i $i rssi $m 2>/dev/null)"
