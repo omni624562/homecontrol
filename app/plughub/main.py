@@ -38,6 +38,7 @@ PUT  /api/matter            Google Home 串接外掛回報配對狀態（只接�
 GET  /api/matter/qr.svg     配對用的 QR code
 GET  /api/auth              這台裝置配對了沒；POST /api/auth/pair {"code","name"} 配對（拿到 cookie）
 POST /api/auth/key {"pub"} 在家登記裝置金鑰；POST /api/auth/proof/challenge、/api/auth/proof {"sig"} 用它換短期通行證（外面來的連線要有）
+POST /api/auth/logout       登出這台（下次從外面連要重按指紋；配對留著）
 POST /api/auth/send-code    配對碼送到手機通知；POST /api/auth/code 已配對的裝置產生配對碼
 GET/PATCH/DELETE /api/auth/devices[/{id}]  已配對的裝置（PATCH {"name"} 改名、{"remote"} 在外面也能用、{"from"} 跟家裡 IP 那一筆合成同一台）
 GET /api/devices           裝置（同一台的各種身分合成一列）；PATCH /api/devices/{id} {"name","remote","view","auto","merge","split"}；
@@ -1042,6 +1043,19 @@ def passkeys_reverify() -> dict[str, Any]:
         d.pop("pk_key", None)
     auth.save()
     return {"ok": True}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request) -> dict[str, Any]:
+    """登出這台：忘掉它按過指紋，下次從外面連要重按。配對、通行金鑰都留著（整台拿掉是 DELETE /api/auth/devices/{id}）。"""
+    device = getattr(request.state, "device", None)
+    paired = bool(device) and "hash" in device
+    if paired:
+        device.pop("pk_at", None)
+        device.pop("pk_key", None)
+        device.pop("boot_until", None)
+        auth.save()
+    return {"ok": True, "paired": paired, "outside": bool(request.client) and remotemod.is_outside(request.client.host)}
 
 
 @app.post("/api/passkeys/auth/options")
