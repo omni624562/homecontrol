@@ -21,6 +21,7 @@ import { WeatherKeys, WeatherSheet } from "@/components/weather-sheet";
 import { LifeSheet } from "@/components/life-sheet";
 import { SettingNumber } from "@/components/settings-bits";
 import { SCard, SRow } from "@/components/settings-rows";
+import { CatTitle } from "@/lib/settings-cat";
 import { put } from "@/lib/settings-put";
 import { PatrolRows } from "@/components/patrol-rows";
 import { GuardStatsView } from "@/components/guard-stats";
@@ -1746,14 +1747,16 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title={title ? title : "設定"} sub={title ? undefined : "分類點進去看細項；也可以直接搜尋"}
+      {/* 電腦：左邊的分類清單已經標出在哪一頁，不再放一整條大標題 */}
+      <PageHeader className="lg:hidden" title={title ? title : "設定"} sub={title ? undefined : "分類點進去看細項；也可以直接搜尋"}
         lead={title ? <Button variant="ghost" className="-ml-2 h-9 lg:hidden" onClick={() => go("")}><ChevronLeft />設定</Button> : undefined} />
-      <div className="mx-auto grid max-w-[112rem] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:px-8">
+      <h1 className="sr-only max-lg:hidden">{title ? `設定：${title}` : "設定"}</h1>
+      <div className="mx-auto grid max-w-[112rem] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:px-8 lg:pt-6">
         <div className={cn("min-w-0 space-y-4", title && "max-lg:hidden")}>
           <SettingsHome view={view} go={go} state={state} />
         </div>
         <div className={cn("min-w-0 space-y-4", !title && "max-lg:hidden")}>
-          {content || <div className="max-lg:hidden">{cards.notify}</div>}
+          <CatTitle.Provider value={title}>{content || <div className="max-lg:hidden">{cards.notify}</div>}</CatTitle.Provider>
         </div>
       </div>
       <SenseSheet open={sheet === "sense"} onClose={() => setSheet(null)} />
