@@ -6,7 +6,7 @@ import { GuardRows } from "@/components/guard-rows";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-// 設定 → 系統 → 外面的連線：先一句話結論，再看誰在敲門（依單位）、在找什麼、家人登入、什麼時候來的
+// 設定 → 安全 → 外面的連線：先一句話結論，再看誰在敲門（依單位）、在找什麼、家人登入、什麼時候來的
 // 每一筆紀錄、封鎖中、Claude 判讀收在最下面（GuardRows）
 
 type Tag = "research" | "cloud" | "scan" | "maybe_mine" | "mine";

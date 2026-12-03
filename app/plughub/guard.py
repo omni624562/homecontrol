@@ -347,7 +347,7 @@ class Guard:
             more = f"上一則通知之後另外還封了 {self._untold} 個來源。" if self._untold else ""
             self._told, self._untold = now, 0
             self.notify("擋下外面的連線", f"{ip} 在 10 分鐘內試了 {tries} 次都沒過，已經封鎖 {_mins(secs)}。{more}"
-                        "沒有人進來，不用處理；紀錄在設定 → 系統 → 外面的連線。一直出現的話可以先關掉「在外面用」")
+                        "沒有人進來，不用處理；紀錄在設定 → 安全 → 外面的連線。一直出現的話可以先關掉「在外面用」")
         else:
             self._untold += 1
         self.save(force=True)

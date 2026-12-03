@@ -1073,7 +1073,7 @@ function RemoteCard() {
           <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("try", async () => { const x = await verifyPasskey(); await load(); toast.success(`「${x.key}」可以用`); })}>試按</Button>
         </SRow>
       )}
-      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在「系統 → 外面的連線」" href="#settings/s-guard" />
+      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在「安全 → 外面的連線」" href="#settings/s-guard" />
       <div className="px-4 py-3.5 sm:px-5">
         <button type="button" aria-expanded={linkOpen} onClick={() => setShowLink(!linkOpen)} className="flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="flex-1 font-medium">連線狀態、VPN</span>
@@ -1356,7 +1356,7 @@ function BarTabsPicker() {
 }
 
 // ---- 設定首頁：分類＋搜尋；#settings/<分類>、#settings/setup；#settings/s-xxx 會跳到那張卡片所在的分類，舊的分類網址也照樣能用 ----
-type CatKey = "devices" | "notify" | "cam" | "home" | "services" | "look" | "system";
+type CatKey = "devices" | "notify" | "cam" | "home" | "services" | "look" | "net" | "security" | "system";
 const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType }[] = [
   { key: "devices", title: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機", icon: MonitorSmartphone },
   { key: "notify", title: "通知", hint: "什麼事、送到哪：LINE、手機推播、每週摘要", icon: Bell },
@@ -1364,25 +1364,27 @@ const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType 
   { key: "home", title: "插座與用電", hint: "開太久、功率門檻、找新插座、Wi-Fi 感測", icon: Search },
   { key: "services", title: "外部服務與隱私", hint: "Claude、Google Home、天氣；哪些資料會離開家裡", icon: EyeOff },
   { key: "look", title: "畫面", hint: "風格、手機選單、待機畫面、小動畫", icon: Palette },
-  { key: "system", title: "系統", hint: "網路監測、外面的連線、AdGuard、HTTPS、Jetson、備份", icon: Archive },
+  { key: "net", title: "網路", hint: "網路監測、外網品質、AdGuard、插座連線、斷線紀錄", icon: Wifi },
+  { key: "security", title: "安全", hint: "外面的連線、HTTPS 憑證", icon: ShieldCheck },
+  { key: "system", title: "系統", hint: "備份、Jetson、功能使用統計", icon: Archive },
 ];
 // 一張卡片只屬於一個分類（一件事只有一個家；別的分類要提到它，只放連結）
 const CARD_CAT: Record<string, string> = {
-  "s-devices": "devices", "s-remote": "devices", "s-pair": "devices", "s-tls": "system",
+  "s-devices": "devices", "s-remote": "devices", "s-pair": "devices", "s-tls": "security",
   "s-notify": "notify", "s-remind": "notify", "s-report": "notify",
   "s-cam": "cam", "s-jetson": "system",
   "s-power": "home", "s-dev": "home",
   "s-privacy": "services", "s-ask": "services", "s-google": "services", "s-life": "services",
   "s-look": "look",
-  "s-sys": "system", "s-usage": "system", "s-net": "system", "s-netlog": "system", "s-plughealth": "system", "s-guard": "system", "s-setup": "setup",
+  "s-sys": "system", "s-usage": "system", "s-net": "net", "s-netlog": "net", "s-plughealth": "net", "s-guard": "security", "s-setup": "setup",
 };
 // 以前的分類網址（#settings/link 之類）：帶到現在的分類
-const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", security: "system", other: "look" };
+const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", other: "look" };
 // 搬到主選單「自動化」的：舊連結帶過去
 const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
-  ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析", "system", "s-guard"],
+  ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析", "security", "s-guard"],
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
   ["開太久通知", "notify", "s-remind"], ["使用時間異常 開太久", "notify", "s-remind"],
   ["每週摘要", "notify", "s-report"], ["每月報告", "notify", "s-report"],
@@ -1395,8 +1397,8 @@ const SEARCH: [string, string, string][] = [
   ["Google Home Matter", "services", "s-google"],
   ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置 指紋多久", "devices", "s-remote"],
   ["裝置 配對 加一台 QR code 權限 誰可以看攝影機 通行金鑰 指紋 FIDO passkey", "devices", "s-devices"],
-  ["配對碼 存取碼 自動認得", "devices", "s-pair"], ["HTTPS 憑證 安全連線", "system", "s-tls"],
-  ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "system", "s-net"], ["AdGuard 擋廣告 DNS", "system", "s-net"], ["斷線紀錄 外網斷線", "system", "s-netlog"], ["插座連線 常斷線 訊號", "system", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "system", "s-usage"],
+  ["配對碼 存取碼 自動認得", "devices", "s-pair"], ["HTTPS 憑證 安全連線", "security", "s-tls"],
+  ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "net", "s-net"], ["AdGuard 擋廣告 DNS", "net", "s-net"], ["斷線紀錄 外網斷線", "net", "s-netlog"], ["插座連線 常斷線 訊號", "net", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "system", "s-usage"],
   ["畫面風格 科技感", "look", "s-look"], ["手機選單 下方分頁", "look", "s-look"], ["待機畫面 平板", "look", "s-look"], ["趣味小動畫", "look", "s-look"],
   ["隱私 資料 Anthropic 離開家裡", "services", "s-privacy"], ["設定進度 還沒設定", "setup", ""],
 ];
@@ -1444,6 +1446,8 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
     home: [`${state.plugs.filter((p) => p.online).length}/${state.plugs.length} 個插座在線`, state.plugs.every((p) => p.online) ? "ok" : "warn"],
     services: cv ? (cv.on ? ["看畫面：開", "ai"] : ["看畫面：關", "off"]) : null,
     look: null,
+    net: state.router?.configured ? (state.router.ok ? ["路由器正常", "ok"] : ["路由器連不上", "warn"]) : null,
+    security: tls ? (tls.secure ? ["HTTPS 正常", "ok"] : ["還沒用 HTTPS", "warn"]) : null,
     system: bk?.ok === false ? ["備份失敗", "warn"] : bk?.configured ? ["每天備份", "ok"] : ["沒有備份", "warn"],
   };
   const hits = q.trim() ? SEARCH.filter(([k]) => q.trim().split(/\s+/).every((w) => k.toLowerCase().includes(w.toLowerCase()))) : [];
@@ -1711,20 +1715,30 @@ export function SettingsPage() {
     home: <>{powerCard}{devCard}</>,
     services: <><PrivacyView go={go} /><AskCard /><GoogleCard />{lifeCard}</>,
     look: lookCard,
-    system: (
+    net: (
+      <div id="s-net" className="scroll-mt-20">
+        <NetWatch side={<>
+          <SCard id="s-plughealth" icon={Stethoscope} title="插座連線"><PlugHealth /></SCard>
+          <SCard id="s-netlog" icon={Activity} title="斷線紀錄"><NetLog /></SCard>
+        </>} />
+      </div>
+    ),
+    security: (
       <>
-        <div id="s-net" className="scroll-mt-20">
-          <NetWatch side={<>
-            <SCard id="s-plughealth" icon={Stethoscope} title="插座連線"><PlugHealth /></SCard>
-            <SCard id="s-netlog" icon={Activity} title="斷線紀錄"><NetLog /></SCard>
-          </>} />
-        </div>
         <SCard id="s-guard" icon={ShieldCheck} title="外面的連線"><div className="p-4 sm:p-5"><GuardStatsView /></div></SCard>
         <div className="grid items-start gap-4 xl:grid-cols-2">
-          <div className="min-w-0 space-y-4"><TlsCard /><SystemCard s={state} /></div>
-          <div className="min-w-0 space-y-4"><JetsonCard /><SCard id="s-usage" icon={BarChart3} title="功能使用統計"><UsageList /></SCard></div>
+          <TlsCard />
+          <SCard icon={Link2} title="誰可以從外面進來">
+            <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
+          </SCard>
         </div>
       </>
+    ),
+    system: (
+      <div className="grid items-start gap-4 xl:grid-cols-2">
+        <div className="min-w-0 space-y-4"><SystemCard s={state} /></div>
+        <div className="min-w-0 space-y-4"><JetsonCard /><SCard id="s-usage" icon={BarChart3} title="功能使用統計"><UsageList /></SCard></div>
+      </div>
     ),
   };
   const content = view === "setup" ? <SetupCard /> : view in cards ? cards[view as CatKey] : null;
