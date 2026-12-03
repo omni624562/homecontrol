@@ -50,6 +50,7 @@ for k in upnp_enable wps_enable misc_http_x sshd_enable sshd_pass fw_enable_x vp
 echo "hapd_wps=$(grep -l '^wps_state=' /tmp/*hapd.conf 2>/dev/null | wc -l)"
 echo "vpnrun=$(ps | grep '[/]etc/openvpn/vpnserver' | grep -oE 'vpnserver[0-9]+' | sed 's/vpnserver//' | sort -u | tr '\n' ',')"
 echo "fwd=$(nvram get vts_enable_x) $(nvram get vts_rulelist)"
+echo "leases=$(awk '{printf "%s/%s,", $3, $2}' /var/lib/misc/dnsmasq.leases 2>/dev/null)"
 """
 SPEED_CMD = "cd /tmp && ookla -c http://www.speedtest.net/api/embed/vz0azjarf5enop8a/config -p no -f json 2>/dev/null"
 
@@ -141,7 +142,7 @@ def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host
             "vpn_conf": ("VPN 伺服器設定", ",".join(want), lambda v: f"伺服器 {v or '（沒有）'}"),
             "dhcp_dns": ("DHCP 發給裝置的 DNS", f"{router.get('dhcp_dns1_x', '')} {router.get('dhcp_dns2_x', '')}".strip(), lambda v: v or "（自動）"),
             "dns_director": ("DNS 導向", f"{router.get('dnsfilter_enable_x', '')}/{router.get('dnsfilter_mode', '')}",
-                             lambda v: "關" if v.startswith("0") else "開（全家模式 " + v.split("/")[-1] + "）"),
+                             lambda v: "關" if v.startswith("0") else "開，只導向指定的裝置" if v.endswith("/0") else f"開，全家都導向（模式 {v.split('/')[-1]}）"),
             "firmware": ("路由器韌體", fw, lambda v: v),
         }
         for k, (label, v, fmt) in snaps.items():
@@ -392,12 +393,21 @@ class NetWatch:
         return out
 
     def ip_names(self) -> dict[str, str]:
-        names = {"127.0.0.1": "樹莓派自己", "10.0.2.77": "樹莓派自己", "10.0.2.1": "路由器"}
+        names: dict[str, str] = {}
         r = self.hub.router
+        labels = self.hub.store.data.get("net_devices") or {}
+
+        def name(mac: str) -> str:
+            return (labels.get(mac) or {}).get("label") or r.name_of(mac)
+        # DHCP 租約：同一台裝置可能有好幾個 IP（例如電腦的虛擬網卡），路由器的裝置清單只記一個
+        for pair in csv_set((self.router_raw or {}).get("leases")):
+            ip, _, mac = pair.partition("/")
+            if ip and mac:
+                names[ip] = name(r.canon(mac))
         for mac, c in r.clients.items():
             if c.get("ip"):
-                label = (self.hub.store.data.get("net_devices") or {}).get(mac, {}).get("label")
-                names[c["ip"]] = label or r.name_of(mac)
+                names[c["ip"]] = name(mac)
+        names.update({"127.0.0.1": "樹莓派自己", "10.0.2.77": "樹莓派自己", "10.0.2.1": "路由器"})
         return names
 
     async def check(self) -> list[dict[str, Any]]:
