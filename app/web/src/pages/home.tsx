@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { track } from "@/lib/usage";
-import { SetupNudge } from "@/components/setup-bits";
+import { TodoCard } from "@/components/todo-card";
 import { SummaryCard } from "@/components/clip-player";
 import { DndContext, KeyboardSensor, PointerSensor, closestCorners, useDroppable, useSensor, useSensors, type DragEndEvent, type DragOverEvent, MeasuringStrategy } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -511,8 +511,8 @@ export function HomePage() {
       />
       <div className="mx-auto max-w-[112rem] px-4 pt-2 sm:px-6 lg:px-8">
         <MorningCard onLeave={() => setLeave(true)} onSheet={setSheet} />
+        <TodoCard />
         <SummaryCard />
-        <SetupNudge />
         {/* 不放進標題列時：在畫面外量情境按鈕要多寬，用來判斷放不放得下 */}
         {!compact && <div aria-hidden className="pointer-events-none invisible fixed top-0 -left-[9999px]">{sceneBar}</div>}
         {!compact && <div className="mb-5 grid grid-cols-4 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] sm:gap-3">

@@ -27,6 +27,7 @@ import { ArriveRules } from "@/components/arrive-rules";
 import { GoodnightCard } from "@/components/goodnight-card";
 import { SCard } from "@/components/settings-rows";
 import { put } from "@/lib/settings-put";
+import { LeaveSettings } from "@/components/leave-settings";
 
 // #schedule/<哪一塊>：list 排程、arrive 回家自動開、away 離家模式、night 晚安檢查；沒有＝總表
 function useAutoPart(): string {
@@ -533,6 +534,11 @@ export function SchedulePage() {
       <Sec>有人回家、出門</Sec>
       <Card className="gap-0 divide-y overflow-hidden py-0">
         <Item to="arrive" title="回家自動開" sub={!arrive ? "讀取中…" : arrive.length ? [arrOn ? `${arrOn} 條在跑` : "", arrive.length - arrOn ? `${arrive.length - arrOn} 條暫停` : ""].filter(Boolean).join("・") : "還沒有規則"} />
+        <Item to="leave" title="出門時" sub={(() => {
+          const pr = (state.settings.presence || {}) as { away_scene?: string | null; left_on?: string };
+          const sc = state.scenes.find((x) => x.id === pr.away_scene);
+          return [sc ? `執行「${sc.name}」` : "不執行情境", pr.left_on === "off" ? "還開著的自動關" : pr.left_on === "none" ? "還開著的不管" : "還開著的通知你"].join("・");
+        })()} />
         <Item to="away" title="離家模式" sub={a?.enabled ? `啟用中：每天 ${a.start}–${a.end}，${awayN} 個插座隨機開關` : a?.auto_on ? `大家出門 ${a.auto_h || 4} 小時後自動打開` : "關著・出門時讓燈隨機開關，像有人在家"}
           end={a?.enabled ? <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">啟用中</Badge> : undefined} />
       </Card>
@@ -552,8 +558,9 @@ export function SchedulePage() {
       </Card>
     </div>
   );
-  const VIEW_TITLE: Record<string, string> = { list: "排程", arrive: "回家自動開", away: "離家模式", night: "晚安檢查" };
+  const VIEW_TITLE: Record<string, string> = { list: "排程", leave: "出門時", arrive: "回家自動開", away: "離家模式", night: "晚安檢查" };
   const content = view === "arrive" ? <SCard id="s-arrive" icon={Home} title="回家自動開"><ArriveRules s={state} /></SCard>
+    : view === "leave" ? <LeaveSettings s={state} />
     : view === "night" ? <GoodnightCard s={state} />
       : view === "away" ? awayCard
         : view === "list" ? listView : null;

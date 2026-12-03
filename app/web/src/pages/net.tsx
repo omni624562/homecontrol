@@ -1,19 +1,13 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Outlet } from "@/components/icons";
-import { Activity, AlertCircle, BarChart3, Cable, ChevronRight, CircleHelp, Home, Info, Plus, ShieldCheck, Router, Stethoscope, User, Wand2, Wifi, WifiOff } from "lucide-react";
+import { AlertCircle, BarChart3, Cable, ChevronRight, CircleHelp, Home, Info, Plus, ShieldCheck, Router, Stethoscope, User, Wand2, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { PageHeader } from "@/components/app-shell";
 import { NetDevSheet, PersonSheet } from "@/components/net-sheets";
-import { NetLog } from "@/components/net-log";
-import { NetWatch } from "@/components/net-watch";
-import { NetOverview, type NetTab } from "@/components/net-overview";
-import { PlugHealth } from "@/components/plug-health";
 import { ChoiceChip } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
@@ -63,39 +57,13 @@ function NCard({ icon: I, title, end, children }: { icon: React.ElementType; tit
   );
 }
 
-function SRow({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-3 px-4 py-3.5 sm:px-5">
-      <div className="min-w-0 flex-1 basis-48">
-        <div className="font-medium leading-snug">{label}</div>
-        {hint && <div className="text-sm leading-relaxed text-muted-foreground">{hint}</div>}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 const Foot = ({ icon: I, children }: { icon?: React.ElementType; children: ReactNode }) => (
   <p className="flex gap-2 px-4 py-3 text-sm leading-relaxed text-muted-foreground sm:px-5">{I && <I className="mt-0.5 size-4 shrink-0" />}<span>{children}</span></p>
 );
 
-const putPres = async (body: object) => {
-  try {
-    await api("PUT", "/api/settings", { presence: body });
-    toast.success("已儲存");
-  } catch (e) {
-    toast.error("沒有成功", { description: (e as Error).message });
-  }
-};
 
 type Filter = "all" | "mobile" | "computer" | "media" | "unnamed";
-
-const TABS: [NetTab, string][] = [["overview", "總覽"], ["devices", "裝置"], ["quality", "品質"], ["log", "紀錄"], ["settings", "設定"]];
-// 網址 #net/quality → 品質分頁；只有 #net 就是總覽
-const readTab = (): NetTab => {
-  const t = location.hash.slice(1).split("/")[1] as NetTab;
-  return TABS.some(([k]) => k === t) ? t : "overview";
-};
 
 
 // 連線燈：連著的亮綠燈，沒連的空心
@@ -109,17 +77,7 @@ export function NetPage() {
   const [dev, setDev] = useState<string | null>(null);
   const [person, setPerson] = useState<string | null>(null);
   const tech = useLook() === "tech";
-  const [tab, setTabState] = useState<NetTab>(readTab);
-  useEffect(() => {
-    const f = () => setTabState(readTab());
-    window.addEventListener("hashchange", f);
-    return () => window.removeEventListener("hashchange", f);
-  }, []);
-  const setTab = (t: NetTab) => {
-    setTabState(t);
-    history.replaceState(null, "", t === "overview" ? "#net" : `#net/${t}`);
-    window.scrollTo({ top: 0 });
-  };
+  const [showHeavy, setShowHeavy] = useState(false);
   const load = useCallback(() => {
     api<NetData>("GET", "/api/net").then(setNet).catch(() => {});
   }, []);
@@ -157,7 +115,6 @@ export function NetPage() {
       </>
     );
 
-  const pres = (state.settings.presence || {}) as { away_scene?: string | null; left_on?: string; grace_min?: number; risky_off?: boolean };
   const client = (mac: string) => net.clients.find((c) => c.mac === mac);
 
   // 「ERIC watch」「ERIC Phone」看起來是同一個人：建議合併
@@ -271,8 +228,6 @@ export function NetPage() {
 
   const heavy = online.filter((c) => (c.today_bytes || 0) > 0).sort((a, b) => (b.today_bytes || 0) - (a.today_bytes || 0)).slice(0, 5);
   const maxB = heavy[0]?.today_bytes || 1;
-  const newAlert = state.settings.new_device_alert !== false;
-  const sceneOpts = [["none", "不做事"], ...state.scenes.map((s) => [s.id, `執行「${s.name}」`])];
 
   // 科技感：標題右邊一行摘要（在家、連線中、還沒取名字、今天用最多）
   const chips: ReactNode[] = [];
@@ -288,37 +243,6 @@ export function NetPage() {
     <>
       {head(chips)}
       <div className="mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
-        {/* 分頁＋誰在家（綠圈 = 在家） */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <div role="tablist" aria-label="網路裝置分頁" className="flex max-w-full gap-1 overflow-x-auto rounded-xl border bg-muted/60 p-1">
-            {TABS.map(([k, l]) => (
-              <button
-                key={k}
-                role="tab"
-                aria-selected={tab === k}
-                onClick={() => setTab(k)}
-                className={cn("min-h-10 shrink-0 rounded-lg px-4 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", tab === k && "bg-background text-foreground shadow-sm")}
-              >
-                {l}
-              </button>
-            ))}
-          </div>
-          {people.length > 0 && (
-            <div className="ml-auto flex items-center gap-1.5">
-              {people.map((x) => (
-                <button
-                  key={x.id}
-                  onClick={() => setPerson(x.id)}
-                  title={`${x.name}・${x.home == null ? "不知道" : x.home ? "在家" : "出門"}`}
-                  aria-label={`${x.name}，${x.home == null ? "不知道在不在家" : x.home ? "在家" : "出門"}`}
-                  className={cn("flex size-10 items-center justify-center rounded-full border-2 border-transparent bg-muted text-sm font-bold text-muted-foreground transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", x.home && "border-emerald-500 bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300")}
-                >
-                  {[...x.name][0] || "?"}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
         {!net.ok && (
           <div className="flex gap-2 rounded-xl border border-orange-300 bg-orange-50 px-4 py-3 text-sm leading-relaxed text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300">
             <AlertCircle className="mt-0.5 size-4 shrink-0" />連不上路由器{net.error ? `：${net.error}` : ""}。下面是最後讀到的資料。
@@ -337,10 +261,8 @@ export function NetPage() {
             </div>
           </div>
         ))}
-        {tab === "overview" && <NetOverview net={net} people={people} log={state.presence_log || []} go={setTab} openDev={setDev} />}
-        {tab === "devices" && (
-          <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
-            <div className="min-w-0 space-y-4">
+        <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
+          <div className="min-w-0 space-y-4">
             {/* 家裡的裝置 */}
           <NCard icon={Wifi} title="家裡的裝置" end={<Badge variant="secondary">{online.length} 台連線中</Badge>}>
             <div className="flex flex-wrap gap-2 px-4 pt-3 pb-2 sm:px-5">
@@ -348,6 +270,27 @@ export function NetPage() {
                 <ChoiceChip key={k} selected={filter === k} onClick={() => setFilter(k)}>{l}{k === "unnamed" && unnamed ? ` ${unnamed}` : ""}</ChoiceChip>
               ))}
             </div>
+            {heavy.length > 0 && filter === "all" && (
+              <div className="px-4 pb-2 sm:px-5">
+                <button onClick={() => setShowHeavy(!showHeavy)} aria-expanded={showHeavy} className="flex w-full items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <BarChart3 className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">今天用最多：{heavy.slice(0, 2).map((c) => `${netName(c)} ${fmtBytes(c.today_bytes || 0)}`).join("、")}</span>
+                  <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", showHeavy && "rotate-90")} />
+                </button>
+                {showHeavy && (
+                  <div className="space-y-1 pt-1">
+                    {heavy.map((c) => (
+                      <button key={c.mac} onClick={() => setDev(c.mac)} className="grid w-full grid-cols-[minmax(0,8rem)_1fr_auto] items-center gap-3 rounded-lg px-3 py-1.5 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none sm:grid-cols-[minmax(0,10rem)_1fr_auto]">
+                        <span className="truncate text-sm font-medium">{netName(c)}</span>
+                        <span className="h-2 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary/70" style={{ width: `${Math.max(3, ((c.today_bytes || 0) / maxB) * 100)}%` }} /></span>
+                        <span className="w-16 text-right text-sm tabular-nums text-muted-foreground">{fmtBytes(c.today_bytes || 0)}</span>
+                      </button>
+                    ))}
+                    <p className="px-3 text-xs text-muted-foreground">下載加上傳；只算連在主路由器 Wi-Fi 上的裝置</p>
+                  </div>
+                )}
+              </div>
+            )}
             {filter === "unnamed" && unnamed > 0 && (
               <p className="px-4 pb-2 text-sm leading-relaxed text-muted-foreground sm:px-5">點一下取個好認的名字。不知道是哪一台：右邊是它今天用的網路量；也可以把懷疑的裝置的 Wi-Fi 關掉，看哪一台消失。</p>
             )}
@@ -371,35 +314,8 @@ export function NetPage() {
             )}
             {plugCount > 0 && <div className="border-t"><Foot icon={Outlet}>另外還有 {plugCount} 台插座（在首頁管理）</Foot></div>}
           </NCard>
-            </div>
-            <div className="min-w-0 space-y-4">
-            {/* 今天用最多網路 */}
-            {heavy.length > 0 && (
-              <NCard icon={BarChart3} title="今天用最多網路">
-                <div className="space-y-1 px-2 py-2">
-                  {heavy.map((c) => (
-                    <button key={c.mac} onClick={() => setDev(c.mac)} className="grid w-full grid-cols-[minmax(0,8rem)_1fr_auto] items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none sm:grid-cols-[minmax(0,10rem)_1fr_auto]">
-                      <span className="truncate text-sm font-medium">{netName(c)}</span>
-                      <span className="h-2.5 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary/80" style={{ width: `${Math.max(3, ((c.today_bytes || 0) / maxB) * 100)}%` }} /></span>
-                      <span className="w-16 text-right text-sm tabular-nums text-muted-foreground">{fmtBytes(c.today_bytes || 0)}</span>
-                    </button>
-                  ))}
-                </div>
-                <Foot>下載加上傳；只算連在主路由器 Wi-Fi 上的裝置</Foot>
-              </NCard>
-            )}
-            </div>
           </div>
-        )}
-        {tab === "quality" && (
-          // 網路監測、外網品質、AdGuard；插座連線放左欄網路監測下面
-          <NetWatch side={<NCard icon={Stethoscope} title="插座連線">
-              <PlugHealth />
-            </NCard>} />
-        )}
-        {tab === "log" && (
-          <div className="grid items-start gap-4 lg:grid-cols-2">
-            <div className="min-w-0 space-y-4">
+          <div className="min-w-0 space-y-4">
             {/* 誰在家 */}
             <NCard icon={Home} title="誰在家" end={<Button variant="outline" size="sm" className="bg-background" onClick={() => setPerson("")}><Plus />新增家人</Button>}>
               {merge && (
@@ -450,80 +366,18 @@ export function NetPage() {
               <PresenceLog log={state.presence_log || []} now={net.now} />
               <div className="border-t"><Foot icon={ShieldCheck}>只看裝置有沒有連著家裡的 Wi-Fi，紀錄只留在樹莓派上；請先讓家人知道。</Foot></div>
             </NCard>
-            </div>
-            <div className="min-w-0 space-y-4">
-            <NCard icon={Activity} title="斷線紀錄">
-              <NetLog />
-            </NCard>
-            </div>
+            <a href="#settings/system" className="flex items-center gap-3 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Stethoscope className="size-5 shrink-0" />
+              <span className="min-w-0 flex-1">網路監測、外網品質、AdGuard、插座連線、斷線紀錄在「設定 → 系統」；出門時要做什麼在「自動化 → 出門時」</span>
+              <ChevronRight className="size-4 shrink-0" />
+            </a>
           </div>
-        )}
-        {tab === "settings" && (
-          <div className="mx-auto max-w-3xl space-y-4">
-            {/* 出門與回家 */}
-            {people.length > 0 && (
-              <NCard icon={Wand2} title="出門與回家">
-                <div className="divide-y">
-                  <SRow label="大家都出門時" hint={`最後一個人離開 ${pres.grace_min || 10} 分鐘後`}>
-                    <PSelect value={pres.away_scene || "none"} opts={sceneOpts} onChange={(v) => putPres({ away_scene: v === "none" ? null : v })} label="大家都出門時" />
-                  </SRow>
-                  <a href="#schedule/arrive" className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/60 sm:px-5">
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium leading-snug">有人回家時</div>
-                      <div className="text-sm leading-relaxed text-muted-foreground">誰回家要開什麼，在「自動化 → 回家自動開」</div>
-                    </div>
-                    <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
-                  </a>
-                  <SRow label="沒人在家還有電器開著" hint="設成「常開」的、「出門」情境裡設成不動的不算；同一次出門只講一次">
-                    <PSelect value={pres.left_on || "notify"} opts={[["notify", "通知我"], ["off", "自動關掉"], ["none", "不用管"]]} onChange={(v) => putPres({ left_on: v })} label="怎麼處理" />
-                  </SRow>
-                  <SRow
-                    label="高風險電器"
-                    hint={(() => {
-                      const r = state.plugs.filter((p) => p.risky).map((p) => p.name);
-                      return `${r.length ? r.join("、") : "還沒有，在裝置詳細 → 進階打開"}・大家一出門就處理，不等 10 分鐘`;
-                    })()}
-                  >
-                    <PSelect value={pres.risky_off === false ? "notify" : "off"} opts={[["off", "馬上關掉"], ["notify", "只緊急通知"]]} onChange={(v) => putPres({ risky_off: v === "off" })} label="高風險電器" />
-                  </SRow>
-                  <SRow label="離開多久才算出門" hint="手機睡著時偶爾會斷線一下，太短會誤判">
-                    <PSelect value={String(pres.grace_min || 10)} opts={[5, 10, 15, 20, 30].map((m) => [String(m), `${m} 分鐘`])} onChange={(v) => putPres({ grace_min: +v })} label="分鐘" />
-                  </SRow>
-                </div>
-              </NCard>
-            )}
-            <Card className="gap-0 py-0">
-              <SRow label="新裝置通知" hint="沒看過的裝置連上家裡的網路就通知你">
-                <Switch
-                  checked={newAlert}
-                  aria-label="新裝置通知"
-                  onCheckedChange={async (v) => {
-                    try {
-                      await api("PUT", "/api/settings", { new_device_alert: v });
-                      toast.success(v ? "新裝置通知已打開" : "新裝置通知已關閉");
-                    } catch (e) {
-                      toast.error("沒有成功", { description: (e as Error).message });
-                    }
-                  }}
-                />
-              </SRow>
-            </Card>
-          </div>
-        )}
+        </div>
         <p className="text-sm leading-relaxed text-muted-foreground">從路由器讀（只讀，不改路由器的設定）。點裝置可以取名字、指定是誰的、放到訊號地圖。</p>
       </div>
 
       {dev && <NetDevSheet mac={dev} net={net} onClose={() => setDev(null)} onSaved={(n) => (n?.clients ? setNet(n) : load())} />}
       <PersonSheet open={person} net={net} onClose={() => setPerson(null)} onSaved={load} />
     </>
-  );
-}
-
-function PSelect({ value, opts, onChange, label }: { value: string; opts: string[][]; onChange: (v: string) => void; label: string }) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="w-48 bg-background" aria-label={label}><SelectValue /></SelectTrigger>
-      <SelectContent>{opts.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
-    </Select>
   );
 }
