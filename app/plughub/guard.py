@@ -46,6 +46,22 @@ SLOW_FROM = 5  # 累積到幾分開始拖
 INFO_MAX = 200
 INFO_TTL = 30 * 86400
 RDAP = "https://rdap.org/ip/"  # 公開的 IP 登記資料查詢（會轉到負責那一段 IP 的機構）
+DAILY_KEEP = 90  # 每天一筆統計，留幾天
+DAILY_IPS = 500  # 一天最多記幾個來源（被大量不同來源灌時不讓檔案一直長）
+MINE_TTL = 30 * 86400  # 「是家人」記多久
+
+# 被試的網址在找什麼
+CAT_TEXT = {"device": "路由器、VPN 設備的漏洞", "ai": "AI 工具的連接口", "web": "網站程式、設定檔", "auth": "家裡的登入流程", "look": "隨便看看有沒有網站"}
+_CAT_DEVICE = ("/cgi-bin", "/goform", "/boaform", "/hnap", "/remote/login", "/setup.cgi", "/login.cgi", "sbin/", "/owa", "/ecp", "/autodiscover",
+               "/sslvpn", "/vpn", "/dana-", "/global-protect", "/+cscoe+", "/system.html", "/webfig", "/onvif", "/device.rsp", "/hudson", "/manager/html")
+_CAT_AI = ("/mcp", "/api/mcp", "/sse", "/v1/models", "/v1/chat", "/api/tags", "/api/generate", "/ollama", "/openai", "/llm", "/.well-known/mcp")
+_CAT_WEB = ("/wp-", "/wordpress", "/.env", "/.git", "/.aws", "/.ssh", "/phpmyadmin", "/pma", "/vendor/", "/xmlrpc", "/admin", "/config", "/backup", "/actuator",
+            "/solr", "/console", "/telescope", "/_profiler", "/server-status", "/.ds_store", "/debug")
+# 來源是誰：公開的資安研究掃描、雲端主機（名稱小寫比對）
+RESEARCH = ("shadowserver", "censys", "shodan", "stretchoid", "onyphe", "binaryedge", "internet measurement", "internet-measurement", "recyber", "leakix",
+            "criminal ip", "expanse", "driftnet", "bitsight", "rapid7", "alpha strike", "cyble", "internettl", "netscout", "academy for internet research")
+CLOUD = ("microsoft", "google", "amazon", "aws", "digitalocean", "linode", "akamai", "ovh", "hetzner", "alibaba", "tencent", "oracle", "vultr", "contabo",
+         "choopa", "m247", "datacamp", "scaleway", "cloudflare", "huawei cloud", "ucloud", "constant company")
 
 KIND_TEXT = {"bait": "踩到誘餌網址", "unknown": "沒有通行證", "probe": "亂猜網址", "denied": "裝置沒被核准", "passkey": "指紋驗證失敗", "proof": "不是原本的瀏覽器",
              "code": "驗證碼不對", "link": "連結無效", "ban": "封鎖", "login": "按指紋登入"}
@@ -100,6 +116,36 @@ def lookup(ip: str, timeout: float = 8.0) -> dict[str, Any]:
         return parse_rdap(json.loads(r.read(400_000)))
 
 
+def path_cat(path: str | None, kind: str = "") -> str:
+    """這次在找什麼：路由器/VPN 漏洞、AI 工具、網站程式、家裡的登入流程，其他算隨便看看。"""
+    if kind in STRONG or kind == "link":
+        return "auth"
+    p = (path or "").lower()
+    if p.startswith("/api/auth") or p.startswith("/api/passkeys"):
+        return "auth"
+    if any(x in p for x in _CAT_DEVICE) or "logincheck" in p:
+        return "device"
+    if any(p.startswith(x) or p.rstrip("/") == x for x in _CAT_AI):
+        return "ai"
+    if any(p.startswith(x) for x in _CAT_WEB) or p.split("?")[0].endswith(BAIT_END):
+        return "web"
+    return "look"
+
+
+def source_tag(info: dict[str, Any] | None) -> str:
+    """登記資料看起來是誰：research 公開研究掃描、cloud 雲端主機、scan 其他。"""
+    text = " ".join(str((info or {}).get(k) or "") for k in ("org", "name")).lower()
+    if any(x in text for x in RESEARCH):
+        return "research"
+    if any(x in text for x in CLOUD):
+        return "cloud"
+    return "scan"
+
+
+def _day(t: float) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(t))
+
+
 def _clean_path(path: str) -> str:
     """被試的網址：只留看得懂的 ASCII、截短（這是外面的人送來的字，不能原樣信任）。"""
     return "".join(ch if 33 <= ord(ch) < 127 else "?" for ch in path)[:60]
@@ -147,6 +193,8 @@ class Guard:
         self.want: Callable[[str], Any] | None = None  # 有來源被封時叫它去查來源（主程式接上；沒接就不查）
         self.ai = False  # 封鎖、通行證可能外流時，要不要請 Claude 判讀（會把紀錄送到 Anthropic；預設關）
         self.ai_last: dict[str, Any] | None = None  # 上次判讀：{t, text} 或 {t, error}
+        self.daily: dict[str, dict[str, Any]] = {}  # 日期 → 那天的統計（留 90 天，看趨勢用）
+        self.mine: dict[str, float] = {}  # 屋主按過「是家人」的來源 → 什麼時候按的
         try:
             d = json.loads(self.path.read_text("utf-8"))
             self.log = [e for e in d.get("log", []) if isinstance(e, dict) and e.get("ip")][-LOG_MAX:]
@@ -154,8 +202,14 @@ class Guard:
             self.ai = d.get("ai") is True
             self.info = {k: v for k, v in (d.get("info") or {}).items() if isinstance(v, dict)}
             self.ai_last = d.get("ai_last") if isinstance(d.get("ai_last"), dict) else None
+            self.daily = {k: v for k, v in (d.get("daily") or {}).items() if isinstance(v, dict)}
+            self.mine = {k: float(v) for k, v in (d.get("mine") or {}).items() if isinstance(v, (int, float))}
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+        if not self.daily and self.log:  # 第一次有每日統計：先用手上的紀錄補
+            for e in self.log:
+                for _ in range(int(e.get("n") or 1)):
+                    self._count(e["t"], e["ip"], e["kind"], e.get("device"), (e.get("paths") or [None])[0])
 
     def save(self, force: bool = False) -> None:
         now = self.clock()
@@ -164,7 +218,7 @@ class Guard:
         self._saved = now
         try:
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"log": self.log, "bans": self.bans, "ai": self.ai, "ai_last": self.ai_last, "info": self.info}, ensure_ascii=False), "utf-8")
+            tmp.write_text(json.dumps({"log": self.log, "bans": self.bans, "ai": self.ai, "ai_last": self.ai_last, "info": self.info, "daily": self.daily, "mine": self.mine}, ensure_ascii=False), "utf-8")
             os.chmod(tmp, 0o600)
             tmp.replace(self.path)
         except OSError as err:
@@ -204,9 +258,39 @@ class Guard:
 
     # ---- 記 ----
 
+    def _count(self, t: float, ip: str, kind: str, device: str | None, path: str | None) -> None:
+        """每天一筆統計：家人登入、被擋（依來源、在找什麼）、封鎖、每小時分布。"""
+        key = _day(t)
+        d = self.daily.setdefault(key, {"login": {}, "last": {}, "blocked": {}, "bans": 0, "strong": 0, "hl": [0] * 24, "hb": [0] * 24})
+        hour = time.localtime(t).tm_hour
+        if kind == "login":
+            name = device or "?"
+            d["login"][name] = d["login"].get(name, 0) + 1
+            d["last"][name] = round(t)
+            d["hl"][hour] += 1
+        elif kind == "ban":
+            d["bans"] += 1
+        else:
+            if device and kind in STRONG:
+                d["strong"] += 1
+            b = d["blocked"].get(ip)
+            if b is None:
+                if len(d["blocked"]) >= DAILY_IPS:
+                    return
+                b = d["blocked"][ip] = {"n": 0, "c": {}}
+            cat = path_cat(path, kind)
+            b["n"] += 1
+            b["c"][cat] = b["c"].get(cat, 0) + 1
+            if path and path not in b.setdefault("p", []) and len(b["p"]) < 3:
+                b["p"].append(path)
+            d["hb"][hour] += 1
+        for k in sorted(self.daily)[:-DAILY_KEEP]:
+            del self.daily[k]
+
     def _add(self, ip: str, kind: str, device: str | None = None, path: str | None = None) -> None:
         now = round(self.clock())
         path = _clean_path(path) if path else None
+        self._count(now, ip, kind, device, path)
         for e in reversed(self.log[-30:]):
             if e["ip"] == ip and e["kind"] == kind and e.get("device") == device and now - e["t"] < MERGE_S:
                 e["n"] += 1
@@ -263,10 +347,131 @@ class Guard:
             more = f"上一則通知之後另外還封了 {self._untold} 個來源。" if self._untold else ""
             self._told, self._untold = now, 0
             self.notify("擋下外面的連線", f"{ip} 在 10 分鐘內試了 {tries} 次都沒過，已經封鎖 {_mins(secs)}。{more}"
-                        "沒有人進來，不用處理；紀錄在設定 → 裝置與權限。一直出現的話可以先關掉「在外面用」")
+                        "沒有人進來，不用處理；紀錄在設定 → 系統 → 外面的連線。一直出現的話可以先關掉「在外面用」")
         else:
             self._untold += 1
         self.save(force=True)
+
+    def set_mine(self, ip: str, on: bool) -> None:
+        """屋主說這個來源是家人（例如手機的登入過期）：分析裡另外算，不當成攻擊。不會因此免封鎖。"""
+        if on:
+            self.mine[ip] = self.clock()
+        else:
+            self.mine.pop(ip, None)
+        self.save(force=True)
+
+    def stats(self, days: int = 1) -> dict[str, Any]:
+        """分析：今天（或最近 7、30 天）誰來敲門、在找什麼、家人登入、一句話結論、要不要進首頁鈴鐺。"""
+        now = self.clock()
+        days = max(1, min(int(days), DAILY_KEEP))
+        for ip in [k for k, t in self.mine.items() if now - t > MINE_TTL]:
+            del self.mine[ip]
+        keys = [_day(now - i * 86400) for i in range(days - 1, -1, -1)]
+        logins: dict[str, dict[str, Any]] = {}
+        ips: dict[str, dict[str, Any]] = {}
+        cats: dict[str, int] = {}
+        bans = strong = 0
+        hl, hb = [0] * 24, [0] * 24
+        series = []
+        for k in keys:
+            d = self.daily.get(k) or {}
+            ln = sum((d.get("login") or {}).values())
+            bn = 0
+            for name, n in (d.get("login") or {}).items():
+                x = logins.setdefault(name, {"name": name, "n": 0, "last": 0})
+                x["n"] += n
+                x["last"] = max(x["last"], (d.get("last") or {}).get(name, 0))
+            for ip, b in (d.get("blocked") or {}).items():
+                x = ips.setdefault(ip, {"n": 0, "c": {}, "p": []})
+                x["n"] += b.get("n", 0)
+                if ip not in self.mine:
+                    bn += b.get("n", 0)
+                for c, n in (b.get("c") or {}).items():
+                    x["c"][c] = x["c"].get(c, 0) + n
+                for p in b.get("p") or []:
+                    if p not in x["p"] and len(x["p"]) < 5:
+                        x["p"].append(p)
+            bans += d.get("bans", 0)
+            strong += d.get("strong", 0)
+            if days == 1:
+                hl, hb = list(d.get("hl") or hl), list(d.get("hb") or hb)
+            series.append({"day": k, "login": ln, "blocked": bn})
+        # 同一個單位的 IP 合在一起；家人、可能是家人的另外標
+        groups: dict[str, dict[str, Any]] = {}
+        for ip, x in ips.items():
+            info = self.info.get(ip) or {}
+            only_auth = set(x["c"]) == {"auth"}
+            if ip in self.mine:
+                tag, key = "mine", "mine:" + ip
+            elif only_auth and (info.get("country") in (None, "TW")):
+                tag, key = "maybe_mine", "maybe:" + ip  # 只在走家裡的登入流程、又是台灣（或還沒查到）的來源：多半是家人的手機登入過期
+            else:
+                tag = source_tag(info)
+                key = (info.get("org") or info.get("name") or "").strip() or "ip:" + ip
+            g = groups.setdefault(key, {"key": key, "org": info.get("org") or info.get("name"), "country": info.get("country"), "abuse": info.get("abuse"),
+                                        "tag": tag, "n": 0, "ips": [], "c": {}, "paths": [], "banned": 0})
+            g["n"] += x["n"]
+            g["ips"].append(ip)
+            g["banned"] += int(ip in self.bans)
+            for c, n in x["c"].items():
+                g["c"][c] = g["c"].get(c, 0) + n
+            for p in x["p"]:
+                if p not in g["paths"] and len(g["paths"]) < 4:
+                    g["paths"].append(p)
+            if ip not in self.mine:
+                for c, n in x["c"].items():
+                    cats[c] = cats.get(c, 0) + n
+        order = {"maybe_mine": 0, "scan": 1, "cloud": 2, "research": 3, "mine": 4}
+        sources = sorted(groups.values(), key=lambda g: (order.get(g["tag"], 9), -g["n"]))
+        blocked = sum(g["n"] for g in sources if g["tag"] != "mine")
+        login_n = sum(x["n"] for x in logins.values())
+        # 一句話結論
+        span = "今天" if days == 1 else f"這 {days} 天"
+        maybe = [g for g in sources if g["tag"] == "maybe_mine"]
+        if strong:
+            verdict, tone = f"{span}有已經核准的裝置驗證失敗 {strong} 次：可能有人拿到了通行證，看下面是哪一台。", "bad"
+        elif not blocked:
+            verdict, tone = f"{span}沒有人來敲門。" + (f"家人從外面登入 {login_n} 次。" if login_n else ""), "ok"
+        else:
+            auth = cats.get("auth", 0)
+            verdict = f"沒有人闖進來。{span}擋下 {blocked} 次，" + ("幾乎都是網路上的自動掃描，不是衝著你家來的。" if auth * 5 <= blocked else f"其中 {auth} 次在試家裡的登入流程。")
+            if login_n:
+                verdict += f"家人從外面登入 {login_n} 次都正常。"
+            if maybe:
+                verdict += f"有 {len(maybe)} 個來源只在走登入流程，可能是家人的手機登入過期了。"
+            tone = "ok"
+        # 要不要進首頁鈴鐺：通行證可能外流；同一個單位一天被封 3 次以上（研究掃描、家人除外）
+        alerts = []
+        today = self.daily.get(_day(now)) or {}
+        if today.get("strong", 0) >= STRONG_N:
+            alerts.append({"key": "guard-strong", "tone": "bad", "title": "有人拿通行證在外面試", "why": f"今天已經核准的裝置驗證失敗 {today['strong']} 次，通行證可能外流"})
+        for g in sources:
+            if g["tag"] in ("scan", "cloud"):
+                nb = sum(1 for ip in g["ips"] for e in self.log if e["ip"] == ip and e["kind"] == "ban" and now - e["t"] < 86400)
+                if nb >= 3:
+                    alerts.append({"key": f"guard-org-{g['key'][:40]}", "tone": "warn", "title": f"{g['org'] or g['ips'][0]} 一直來試", "why": f"一天內被封鎖 {nb} 次"})
+        active = [{"ip": ip, "left": round(b["until"] - now), "org": (self.info.get(ip) or {}).get("org")} for ip, b in self.bans.items() if b["until"] > now]
+        return {"days": days, "verdict": verdict, "tone": tone, "strong": strong, "login": login_n, "blocked": blocked, "bans": bans,
+                "ips": sum(len(g["ips"]) for g in sources if g["tag"] != "mine"), "orgs": sum(1 for g in sources if g["tag"] != "mine"),
+                "logins": sorted(logins.values(), key=lambda x: -x["n"]), "sources": sources[:30],
+                "cats": [{"key": c, "text": CAT_TEXT[c], "n": n} for c, n in sorted(cats.items(), key=lambda kv: -kv[1])],
+                "hours": {"login": hl, "blocked": hb} if days == 1 else None, "series": series if days > 1 else None,
+                "active": active, "alerts": alerts, "kept": len(self.daily)}
+
+    def unlooked(self, days: int = 1, limit: int = 5) -> list[str]:
+        """這段期間被擋、還沒查過來源的 IP（分析時順便查，才能依單位分組）。"""
+        now = self.clock()
+        seen = [ip for i in range(max(1, days)) for ip in ((self.daily.get(_day(now - i * 86400)) or {}).get("blocked") or {})]
+        out: list[str] = []
+        for ip in dict.fromkeys(seen):
+            try:
+                if not self.known(ip) and ipaddress.ip_address(ip).is_global:
+                    out.append(ip)
+            except ValueError:
+                continue
+            if len(out) >= limit:
+                break
+        return out
 
     def set_ai(self, on: bool) -> None:
         self.ai = bool(on)

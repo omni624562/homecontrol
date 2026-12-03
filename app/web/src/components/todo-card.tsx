@@ -4,13 +4,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/responsive-sheet";
 import type { WatchData } from "@/components/net-watch";
+import type { GuardStats } from "@/components/guard-stats";
 import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
 import { isRawName, netName, type NetData } from "@/lib/net";
 import { cn } from "@/lib/utils";
 
 // 首頁右上角的鈴鐺「要你做的事」：全站需要你動手的事放在一起
-// 網路監測、插座常斷線、新裝置還沒取名字、LINE 送不出去、備份失敗、路由器連不上
+// 網路監測、插座常斷線、新裝置還沒取名字、LINE 送不出去、備份失敗、路由器連不上、外面的連線（通行證可能外流、同一個單位一直來）
 // 紅色（真的出事）另外在首頁放一行橫幅；其他只在鈴鐺裡
 // 「先不用提醒」：30 天內不算進數字；變嚴重（例如憑證剩不到 7 天）或數字變大（斷更多次）就再出現
 
@@ -31,11 +32,13 @@ export function useTodos() {
   const [plugs, setPlugs] = useState<PlugHealth[]>([]);
   const [net, setNet] = useState<NetData | null>(null);
   const [snooze, setSnooze] = useState<Record<string, Snooze>>({});
+  const [guard, setGuard] = useState<GuardStats["alerts"]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const configured = !!state?.router?.configured;
   const load = useCallback(() => {
     api<WatchData>("GET", "/api/netwatch").then(setW).catch(() => {});
     api<{ plugs: PlugHealth[] }>("GET", "/api/net/plug-health").then((d) => setPlugs(d.plugs || [])).catch(() => {});
+    api<GuardStats>("GET", "/api/guard/stats?days=1").then((d) => setGuard(d.alerts || [])).catch(() => {});
     api<{ items: Record<string, Snooze> }>("GET", "/api/todo/snooze").then((d) => setSnooze(d.items || {})).catch(() => {});
     if (configured) api<NetData>("GET", "/api/net").then(setNet).catch(() => {});
   }, [configured]);
@@ -79,6 +82,8 @@ export function useTodos() {
       const tone: Tone = c.status === "bad" || c.status === "drift" ? "bad" : c.status === "info" ? "info" : "warn";
       all.push({ key: `nw-${c.id}`, tone, title: c.label, why: c.detail, act, snoozable: !own && tone !== "bad" });
     }
+    for (const a of guard)
+      all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href="#settings/s-guard">看分析</Go> });
     for (const p of plugs.filter((x) => x.level === "bad"))
       all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#settings/s-plughealth">看建議</Go> });
     const fresh = (net?.clients || []).filter((c) => c.online && !c.plug && !c.label && isRawName(c.name) && c.first && net!.now - c.first < 86400);

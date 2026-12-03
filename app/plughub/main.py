@@ -1146,10 +1146,29 @@ def guard_status() -> dict[str, Any]:
     return {**guard.public(), "ai_ready": hub.assistant.configured}
 
 
+@app.get("/api/guard/stats")
+def guard_stats(days: int = 1) -> dict[str, Any]:
+    """外面的連線分析：今天（days=1）或最近 7、30 天，誰來敲門（依單位分組）、在找什麼、家人登入、一句話結論、要不要進首頁鈴鐺。
+    還沒查過來源的被擋 IP 順便在背景查（每次最多 5 個，只送對方的 IP）。"""
+    for ip in guard.unlooked(days):
+        _guard_want(ip)
+    return guard.stats(days)
+
+
+@app.post("/api/guard/mine")
+def guard_mine(body: dict = Body(...)) -> dict[str, Any]:
+    """{"ip", "on"}：這個來源是家人（分析裡不算成攻擊；不會因此免封鎖）。"""
+    ip = str(body.get("ip") or "")
+    if not any(e["ip"] == ip for e in guard.log) and not any(ip in (d.get("blocked") or {}) for d in guard.daily.values()):
+        raise HTTPException(404, "紀錄裡沒有這個來源")
+    guard.set_mine(ip, body.get("on") is not False)
+    return guard.stats(int(body.get("days") or 1))
+
+
 @app.post("/api/guard/lookup/{ip}")
 async def guard_lookup(ip: str) -> dict[str, Any]:
     """查這個來源的公開登記資料（國家、單位、檢舉信箱）。會連到外面的 IP 登記機構，只送這個 IP。"""
-    if not any(e["ip"] == ip for e in guard.log) and ip not in guard.bans:
+    if not any(e["ip"] == ip for e in guard.log) and ip not in guard.bans and not any(ip in (d.get("blocked") or {}) for d in guard.daily.values()):
         raise HTTPException(404, "紀錄裡沒有這個來源")
     try:
         await asyncio.wait_for(_guard_lookup(ip), 12)

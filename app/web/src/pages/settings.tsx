@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, AlertCircle, Archive, Stethoscope, MonitorSmartphone, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Search, Wifi, WifiOff } from "lucide-react";
+import { Activity, ShieldCheck, AlertCircle, Archive, Stethoscope, MonitorSmartphone, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Search, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -23,7 +23,7 @@ import { SettingNumber } from "@/components/settings-bits";
 import { SCard, SRow } from "@/components/settings-rows";
 import { put } from "@/lib/settings-put";
 import { PatrolRows } from "@/components/patrol-rows";
-import { GuardRows } from "@/components/guard-rows";
+import { GuardStatsView } from "@/components/guard-stats";
 import { api } from "@/lib/api";
 import { NetWatch } from "@/components/net-watch";
 import { NetLog } from "@/components/net-log";
@@ -1073,7 +1073,7 @@ function RemoteCard() {
           <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("try", async () => { const x = await verifyPasskey(); await load(); toast.success(`「${x.key}」可以用`); })}>試按</Button>
         </SRow>
       )}
-      <GuardRows />
+      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在「系統 → 外面的連線」" href="#settings/s-guard" />
       <div className="px-4 py-3.5 sm:px-5">
         <button type="button" aria-expanded={linkOpen} onClick={() => setShowLink(!linkOpen)} className="flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="flex-1 font-medium">連線狀態、VPN</span>
@@ -1364,7 +1364,7 @@ const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType 
   { key: "home", title: "插座與用電", hint: "開太久、功率門檻、找新插座、Wi-Fi 感測", icon: Search },
   { key: "services", title: "外部服務與隱私", hint: "Claude、Google Home、天氣；哪些資料會離開家裡", icon: EyeOff },
   { key: "look", title: "畫面", hint: "風格、手機選單、待機畫面、小動畫", icon: Palette },
-  { key: "system", title: "系統", hint: "網路監測、外網、AdGuard、HTTPS、Jetson、備份", icon: Archive },
+  { key: "system", title: "系統", hint: "網路監測、外面的連線、AdGuard、HTTPS、Jetson、備份", icon: Archive },
 ];
 // 一張卡片只屬於一個分類（一件事只有一個家；別的分類要提到它，只放連結）
 const CARD_CAT: Record<string, string> = {
@@ -1374,7 +1374,7 @@ const CARD_CAT: Record<string, string> = {
   "s-power": "home", "s-dev": "home",
   "s-privacy": "services", "s-ask": "services", "s-google": "services", "s-life": "services",
   "s-look": "look",
-  "s-sys": "system", "s-usage": "system", "s-net": "system", "s-netlog": "system", "s-plughealth": "system", "s-setup": "setup",
+  "s-sys": "system", "s-usage": "system", "s-net": "system", "s-netlog": "system", "s-plughealth": "system", "s-guard": "system", "s-setup": "setup",
 };
 // 以前的分類網址（#settings/link 之類）：帶到現在的分類
 const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", security: "system", other: "look" };
@@ -1382,7 +1382,7 @@ const OLD_CAT: Record<string, string> = { google: "services", ai: "services", li
 const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
-  ["外面的連線紀錄 攻擊 封鎖 被擋", "devices", "s-remote"],
+  ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析", "system", "s-guard"],
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
   ["開太久通知", "notify", "s-remind"], ["使用時間異常 開太久", "notify", "s-remind"],
   ["每週摘要", "notify", "s-report"], ["每月報告", "notify", "s-report"],
@@ -1524,7 +1524,7 @@ function PrivacyView({ go }: { go: (to: string) => void }) {
       <div className="divide-y">
         <Row t="ai" title="問家裡（Claude）" hint={ask?.configured ? "你問的話、需要的家裡資料（裝置名稱、開關狀態、誰在家）送到 Anthropic" : "沒設定金鑰：不會送"} right={link("s-ask", "設定")} />
         <Row t="ai" title="Claude 看攝影機畫面" hint={cv?.on ? `開著：事件那幾張（縮小）送到 Anthropic・可以送的攝影機 ${cv.cams.length} 台` : "關著：不會送任何畫面"} right={link("s-ask", cv?.on ? "去關掉" : "設定")} />
-        <Row t="ai" title="Claude 判讀可疑連線" hint={gd?.ai ? "開著：有可疑連線時，紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic" : "關著：不會送"} right={link("s-remote", gd?.ai ? "去關掉" : "設定")} />
+        <Row t="ai" title="Claude 判讀可疑連線" hint={gd?.ai ? "開著：有可疑連線時，紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic" : "關著：不會送"} right={link("s-guard", gd?.ai ? "去關掉" : "設定")} />
         <Row t="out" title="Google Home" hint={state?.matter?.commissioned ? "插座名稱和開關狀態（Matter，家裡網路）；Google 帳號那邊看得到" : "沒連結"} right={link("s-google", "設定")} />
         <Row t="out" title="LINE 通知" hint={state?.notify?.line ? "通知的文字（不含照片）經過 LINE 送到手機" : "沒設定：不會送"} right={link("notify", "到通知")} />
         <Row t="out" title="手機推播" hint="通知的文字經過 Google／Apple 的推播伺服器轉送；加密過，它們看不到內容" right={link("notify", "到通知")} />
@@ -1719,6 +1719,7 @@ export function SettingsPage() {
             <SCard id="s-netlog" icon={Activity} title="斷線紀錄"><NetLog /></SCard>
           </>} />
         </div>
+        <SCard id="s-guard" icon={ShieldCheck} title="外面的連線"><div className="p-4 sm:p-5"><GuardStatsView /></div></SCard>
         <div className="grid items-start gap-4 xl:grid-cols-2">
           <div className="min-w-0 space-y-4"><TlsCard /><SystemCard s={state} /></div>
           <div className="min-w-0 space-y-4"><JetsonCard /><SCard id="s-usage" icon={BarChart3} title="功能使用統計"><UsageList /></SCard></div>
