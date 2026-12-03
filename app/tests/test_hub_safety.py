@@ -250,3 +250,58 @@ def test_discover_survives_bad_sysinfo(app_module, monkeypatch):
     asyncio.run(hub.discover())
     pid = hub_mod._plug_id("AA:BB:CC:DD:EE:FF")
     assert pid in hub.plugs and hub.plugs[pid].online is False
+
+
+def test_discover_replaces_dead_connection(app_module, monkeypatch):
+    """已經有這台但插座全都連不上（舊連線用了不對的協定）：這次找到、讀得到的就換上去；還連得上的不換。"""
+    import asyncio
+    import sys
+
+    hub = app_module.hub
+    hub_mod = sys.modules["plughub.hub"]
+    mac, host = "11:22:33:44:55:66", "10.0.0.20"
+
+    class Dev:
+        alias, model, children = "延長線", "HS103", []
+
+        def __init__(self, ok):
+            self.ok, self.host, self.mac, self.is_on = ok, host, mac, False
+
+        async def update(self):
+            if not self.ok:
+                raise RuntimeError("403")
+
+        async def disconnect(self):
+            return None
+
+    monkeypatch.setattr(hub_mod, "_is_plug", lambda d: True)
+
+    async def first(*a, **k):
+        return {host: Dev(True)}
+
+    monkeypatch.setattr(hub_mod.Discover, "discover", first)
+    asyncio.run(hub.discover())
+    entry = hub.devices[mac]
+    pid = entry.plugs[0]
+    hub.plugs[pid].online = False
+    entry.device = Dev(False)  # 模擬：連線卡在不對的那種
+
+    new = Dev(True)
+
+    async def second(*a, **k):
+        return {host: new}
+
+    monkeypatch.setattr(hub_mod.Discover, "discover", second)
+    asyncio.run(hub.discover())
+    assert hub.devices[mac].device is new
+
+    # 插座連得上時，不換
+    hub.plugs[pid].online = True
+    newer = Dev(True)
+
+    async def third(*a, **k):
+        return {host: newer}
+
+    monkeypatch.setattr(hub_mod.Discover, "discover", third)
+    asyncio.run(hub.discover())
+    assert hub.devices[mac].device is new

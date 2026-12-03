@@ -563,7 +563,19 @@ class Hub(PresenceMixin, OwedMixin):
             key = device.mac
             entry = self.devices.get(key)
             if entry and entry.device.host == host:
-                await _quiet_disconnect(device)
+                if any(self.plugs[p].online for p in entry.plugs if p in self.plugs):
+                    await _quiet_disconnect(device)
+                    continue
+                # 已經有這台、但它的插座全都連不上：可能是舊的連線方式不對（例如延長線同時回了新舊兩種協定，
+                # 這次挑到連不上的那種），一直用舊的就永遠連不上。這次找到的讀得到就換成它。
+                try:
+                    await asyncio.wait_for(device.update(), DEVICE_TIMEOUT)
+                except Exception:  # noqa: BLE001
+                    await _quiet_disconnect(device)
+                    continue
+                await _quiet_disconnect(entry.device)
+                entry.device = device
+                _LOGGER.info("插座 %s（%s）換成新的連線", device.alias, host)
                 continue
             try:
                 await asyncio.wait_for(device.update(), DEVICE_TIMEOUT)
