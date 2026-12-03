@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { PageHeader } from "@/components/app-shell";
 import { NetDevSheet, PersonSheet } from "@/components/net-sheets";
 import { NetLog } from "@/components/net-log";
+import { NetWatch } from "@/components/net-watch";
 import { PlugHealth } from "@/components/plug-health";
 import { ChoiceChip } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
@@ -413,6 +414,9 @@ export function NetPage() {
             </Card>
           </div>
 
+          <div className="min-w-0 space-y-4">
+          {/* 網路監測：健康、設定被改、外網品質、AdGuard */}
+          <NetWatch />
           {/* 家裡的裝置 */}
           <NCard icon={Wifi} title="家裡的裝置" end={<Badge variant="secondary">{online.length} 台連線中</Badge>}>
             <div className="flex flex-wrap gap-2 px-4 pt-3 pb-2 sm:px-5">
@@ -443,6 +447,7 @@ export function NetPage() {
             )}
             {plugCount > 0 && <div className="border-t"><Foot icon={Outlet}>另外還有 {plugCount} 台插座（在首頁管理）</Foot></div>}
           </NCard>
+          </div>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">從路由器讀（只讀，不改路由器的設定）。點裝置可以取名字、指定是誰的、放到訊號地圖。</p>
       </div>

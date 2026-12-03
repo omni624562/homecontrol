@@ -1,0 +1,10 @@
+[Unit]
+Description=Write Pi/Jetson health status for the home hub's network monitor
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# root：要讀 sshd 的實際設定、防火牆規則、AdGuard 的查詢紀錄（只讀）
+ExecStart=/usr/bin/python3 /home/nan/homecontrol/app/hosttools/hoststatus.py
+Nice=10

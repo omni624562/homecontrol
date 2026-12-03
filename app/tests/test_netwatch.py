@@ -1,0 +1,159 @@
+"""網路監測：判斷、測速解析、AdGuard 暴增、通知（只在連續兩次不對時通知一次、恢復再通知）。"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import date
+from types import SimpleNamespace
+
+from plughub import netwatch as nw
+
+NOW = 1_800_000_000.0
+
+ROUTER_OK = {
+    "upnp_enable": "0", "wps_enable": "0", "hapd_wps": "0", "misc_http_x": "0", "sshd_enable": "2", "sshd_pass": "0",
+    "fw_enable_x": "1", "vpn_serverx_start": "2,", "vpnrun": "2,", "dhcp_dns1_x": "10.0.2.77", "dhcp_dns2_x": "8.8.8.8",
+    "dnsfilter_enable_x": "1", "dnsfilter_mode": "0", "buildno": "102.9", "extendno": "0",
+    "fwd": "1 <Pi>9443>10.0.2.77>8443>TCP>",
+}
+HOST_OK = {
+    "at": NOW,
+    "pi": {"ssh_password": "no", "ssh_root": "no", "homefw": "active", "homefw_drop": True, "homefw_hash": "abc",
+           "adguard": "active", "wireguard": "disabled", "failed": [], "disk": 60, "temp": 50, "reboot": False},
+    "jetson": {"ok": True, "ssh_password": "no", "ssh_root": "no", "failed": ["n8n.service"], "disk": 30, "temp": 55, "reboot": False},
+}
+
+
+def run(router=ROUTER_OK, node=None, host=HOST_OK, baseline=None, **kw):
+    args = dict(router=router, node=node, host=host, now=NOW, wan_down=False, adguard_dns=True, certs={},
+                speed=None, baseline=baseline if baseline is not None else {}, ag_flags=[])
+    args.update(kw)
+    return {c["id"]: c for c in nw.evaluate(**args)}
+
+
+def test_all_ok_first_time():
+    cs = run()
+    bad = [c for c in cs.values() if c["status"] != "ok"]
+    assert bad == []
+    assert cs["fwd"]["detail"] == "外面 9443 → 10.0.2.77:8443"
+
+
+def test_security_settings_flip_to_bad():
+    r = {**ROUTER_OK, "upnp_enable": "1", "hapd_wps": "2", "vpnrun": ""}
+    cs = run(router=r)
+    assert cs["upnp"]["status"] == "bad"
+    assert cs["wps"]["status"] == "bad"
+    assert cs["vpn"]["status"] == "bad" and "2" in cs["vpn"]["detail"]
+
+
+def test_node_wps_counts():
+    cs = run(node={"wps_enable": "0", "hapd_wps": "1", "buildno": "1", "extendno": "0"})
+    assert cs["wps"]["status"] == "bad" and "節點" in cs["wps"]["detail"]
+
+
+def test_drift_against_baseline():
+    base = {"fwd": "1 <Pi>9443>10.0.2.77>8443>TCP>"}
+    r = {**ROUTER_OK, "fwd": "1 <Pi>9443>10.0.2.77>8443>TCP><cam>554>10.0.2.50>554>TCP>"}
+    cs = run(router=r, baseline=base)
+    assert cs["fwd"]["status"] == "drift"
+    assert "554" in cs["fwd"]["detail"]
+
+
+def test_firmware_change_is_info():
+    cs = run(baseline={"firmware": "102.8.0"})
+    assert cs["firmware"]["status"] == "info"
+
+
+def test_host_stale_and_new_failed_units():
+    cs = run(host={**HOST_OK, "at": NOW - 3600})
+    assert cs["hoststatus"]["status"] == "bad"
+    h = json.loads(json.dumps(HOST_OK))
+    h["jetson"]["failed"] = ["n8n.service", "recorder.service"]
+    cs = run(host=h, baseline={"jetson_failed": ["n8n.service"]})
+    assert cs["jetson_failed"]["status"] == "bad" and "recorder" in cs["jetson_failed"]["detail"]
+    assert "n8n" not in cs["jetson_failed"]["detail"].split("新失敗")[-1]
+
+
+def test_pi_password_login_and_firewall_down():
+    h = json.loads(json.dumps(HOST_OK))
+    h["pi"]["ssh_password"] = "yes"
+    h["pi"]["homefw"] = "inactive"
+    cs = run(host=h)
+    assert cs["pi_ssh"]["status"] == "bad"
+    assert cs["pi_fw"]["status"] == "bad"
+
+
+def test_disk_temp_levels_and_cert():
+    h = json.loads(json.dumps(HOST_OK))
+    h["pi"]["disk"] = 90
+    h["pi"]["temp"] = 90
+    cs = run(host=h, certs={"家裡": NOW + 3 * 86400})
+    assert cs["pi_disk"]["status"] == "warn"
+    assert cs["pi_temp"]["status"] == "bad"
+    assert cs["cert_家裡"]["status"] == "bad"
+
+
+def test_parse_speed():
+    txt = '{"type":"log"}\n' + json.dumps({"type": "result", "ping": {"latency": 1.33}, "download": {"bandwidth": 117307705},
+                                           "upload": {"bandwidth": 79104381}, "packetLoss": 0,
+                                           "server": {"name": "Chief Telecom", "location": "New Taipei"}})
+    r = nw.parse_speed(txt)
+    assert r == {"down": 938, "up": 633, "ping": 1.3, "loss": 0, "server": "Chief Telecom New Taipei"}
+    assert nw.parse_speed("garbage") is None
+
+
+def test_ag_flags():
+    today = date(2026, 12, 10)
+    days = {f"2026-12-0{i}": {"10.0.2.5": [800, 10], "10.0.2.6": [3000, 0]} for i in range(2, 10)}
+    days["2026-12-09"] = {"10.0.2.5": [5000, 10], "10.0.2.6": [3100, 0]}
+    f = nw.ag_flags(days, {"10.0.2.5": "客廳插座"}, today)
+    assert [x["ip"] for x in f] == ["10.0.2.5"]
+    assert f[0]["name"] == "客廳插座" and f[0]["usual"] == 800
+    assert nw.ag_flags({"2026-12-09": days["2026-12-09"]}, {}, today) == []  # 歷史不夠
+
+
+def test_bucket():
+    b = nw.bucket([(1.0, [5.0, None, 9.0]), (3.0, [7.0, 8.0, 6.0])], 100)
+    assert b == {"t": 100, "gw": 2.0, "wan": 5.5, "loss": round(1 / 6, 3)}
+
+
+def test_dns_packet_shape():
+    p = nw.dns_query_packet("example.com")
+    assert p[:2] == b"\x50\x48" and b"\x07example\x03com\x00" in p
+
+
+def _watch(tmp_path):
+    sent = []
+    hub = SimpleNamespace(notifier=SimpleNamespace(send=lambda t, m, p="default": sent.append(t)))
+    return nw.NetWatch(hub, tmp_path), sent
+
+
+def test_notify_after_two_and_recover(tmp_path):
+    w, sent = _watch(tmp_path)
+    bad = [nw._c("upnp", "wan", "UPnP", "bad", "被打開了")]
+    w._notify(bad)
+    assert sent == []
+    w._notify(bad)
+    assert sent == ["網路監測：UPnP"]
+    w._notify(bad)
+    assert len(sent) == 1  # 只通知一次
+    w._notify([nw._c("upnp", "wan", "UPnP", "ok", "關著")])
+    assert sent[-1] == "恢復正常：UPnP"
+
+
+def test_warn_never_notifies_and_info_adopts(tmp_path):
+    w, sent = _watch(tmp_path)
+    for _ in range(3):
+        w._notify([nw._c("pi_disk", "pi", "硬碟", "warn", "用了 90%")])
+    assert sent == []
+    w._notify([nw._c("firmware", "wan", "路由器韌體", "info", "原本 1，現在 2", "drift", "2")])
+    assert sent == ["路由器韌體更新了"] and w.s["baseline"]["firmware"] == "2"
+
+
+def test_accept_sets_baseline(tmp_path):
+    w, _ = _watch(tmp_path)
+    w.checks = [nw._c("fwd", "wan", "連接埠轉送", "drift", "x", "drift", "1 <new>")]
+    w.s["notified"]["fwd"] = time.time()
+    w.accept("fwd")
+    assert w.s["baseline"]["fwd"] == "1 <new>" and "fwd" not in w.s["notified"]
+    assert json.loads((tmp_path / "netwatch.json").read_text())["baseline"]["fwd"] == "1 <new>"

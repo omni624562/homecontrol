@@ -19,15 +19,15 @@ if TYPE_CHECKING:
     from .hub import Hub
 
 _LOGGER = logging.getLogger(__name__)
-ITEMS = {"plugs": "插座開著沒關", "cameras": "攝影機今天的事件", "people": "誰在家", "devices": "裝置、網路斷線", "weather": "明天天氣"}
-DEFAULT = {"on": False, "time": "22:30", "items": ["plugs", "cameras", "people", "devices"], "extra": "", "notify": "issue"}
+ITEMS = {"plugs": "插座開著沒關", "cameras": "攝影機今天的事件", "people": "誰在家", "devices": "裝置、網路斷線", "network": "網路監測（設定、主機、外網品質）", "weather": "明天天氣"}
+DEFAULT = {"on": False, "time": "22:30", "items": ["plugs", "cameras", "people", "devices", "network"], "extra": "", "notify": "issue"}
 EXTRA_MAX = 300
 
 SYSTEM = """你是「家庭中控」的巡家助理，每天晚上幫一個台灣家庭看一次家裡今天的狀況。用台灣的繁體中文，口語、簡短。
 你只能回報，不能開關任何東西。看完一定要呼叫 report 一次。
 
 判斷「有沒有事」（issue）：
-- 有事：插座開得比平常久很多、睡前還開著不該開的（電熱、廚房、熨斗這類）、有插座或網路斷線、門口有不認得的人、家裡都沒人但有東西開著、使用者「另外交代」的條件成立
+- 有事：插座開得比平常久很多、睡前還開著不該開的（電熱、廚房、熨斗這類）、有插座或網路斷線、網路監測有問題（network_watch.problems：設定被改、服務沒在跑、硬碟快滿…）、門口有不認得的人、家裡都沒人但有東西開著、使用者「另外交代」的條件成立
 - 沒事：一切跟平常差不多。不要為了說而說，沒事就 issue=false
 text：2～4 句。有事先講最重要的，附數字（開了幾小時、平常幾小時）；沒事就一句「今天一切正常」加一個最值得一提的小事。
 turn_off_plug_ids：你覺得現在可以關掉的插座 ID（使用者會看到「要我關掉嗎」按鈕自己決定）；不確定就不要放；「一直開著」(keep_on) 的不要放。"""
@@ -121,6 +121,8 @@ class Patrol:
             out["network_outages_24h"] = [{"kind": e.get("kind"), "start": datetime.fromtimestamp(e["start"]).strftime("%H:%M"),
                                            "minutes": round(((e.get("end") or time.time()) - e["start"]) / 60)}
                                           for e in hub.store.data.get("net_events") or [] if (e.get("start") or 0) >= day]
+        if "network" in c["items"]:
+            out["network_watch"] = hub.netwatch.summary()
         if "weather" in c["items"]:
             w = (hub.snapshot().get("calendar") or {}).get("weather") or {}
             tomorrow = (date.today() + timedelta(days=1)).isoformat()
