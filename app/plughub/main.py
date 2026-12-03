@@ -54,6 +54,8 @@ GET/POST/DELETE /api/push  這台裝置的網頁推播訂閱（POST {"subscripti
 POST …/auth/options、…/auth {"credential"} 驗證
 GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證（不用配對）
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
+GET  /api/netwatch          網路監測（健康、設定被改、外網品質、AdGuard）；POST /api/netwatch/check 重新檢查、
+                            POST /api/netwatch/accept {"id"} 這是我改的、POST /api/netwatch/speedtest 現在測速
 POST /api/backup            立刻備份 data/
 
 除了 /api/auth*、/api/health、/api/tls/ca.crt，所有 /api/ 都要先配對（樹莓派本機除外）。
@@ -3090,6 +3092,42 @@ async def patrol_run() -> dict[str, Any]:
         raise HTTPException(409, "正在巡")
     await hub.patrol.run()
     return hub.patrol.status()
+
+
+@app.get("/api/netwatch")
+async def netwatch_get() -> dict[str, Any]:
+    """網路監測：每項檢查的結果、外網連線時間（7 天，每 5 分鐘一筆）、測速紀錄、AdGuard 每台裝置今天的查詢量。"""
+    return hub.netwatch.status()
+
+
+@app.post("/api/netwatch/check")
+async def netwatch_check() -> dict[str, Any]:
+    """現在重新檢查一次（會重讀路由器的設定）。"""
+    hub.netwatch._router_at = 0.0
+    await hub.netwatch.check()
+    return hub.netwatch.status()
+
+
+@app.post("/api/netwatch/accept")
+async def netwatch_accept(body: dict = Body(...)) -> dict[str, Any]:
+    """{"id": 檢查項目} 「這是我改的」：用現在的設定當新的基準。"""
+    try:
+        hub.netwatch.accept(str(body.get("id") or ""))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    return hub.netwatch.status()
+
+
+@app.post("/api/netwatch/speedtest")
+async def netwatch_speedtest() -> dict[str, Any]:
+    """現在在路由器上測一次速度（大約 30 秒，會用掉約 2 GB 流量）。"""
+    if hub.netwatch.speed_busy:
+        raise HTTPException(409, "正在測速")
+    try:
+        await hub.netwatch.speedtest()
+    except RuntimeError as err:
+        raise HTTPException(502, str(err)) from err
+    return hub.netwatch.status()
 
 
 @app.get("/api/ideas")

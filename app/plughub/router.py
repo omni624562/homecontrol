@@ -345,6 +345,25 @@ class Router:
         parts = out.decode(errors="replace").split(sep + "\n")
         return [x.strip() for x in parts[:len(paths)]] + [""] * (len(paths) - len(parts[:len(paths)]))
 
+    async def run_cmd(self, cmd: str, host: str | None = None, timeout: float = 30) -> str:
+        """用同一把金鑰在路由器（或 AiMesh 節點）上跑一段只讀的指令，回傳輸出（網路監測讀設定、測速用）。"""
+        c = self._cfg()
+        proc = await asyncio.create_subprocess_exec(
+            "ssh", "-T", "-i", KEY, "-p", str(int(c.get("port") or 22)),
+            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self._known_hosts}",
+            f"{c['user']}@{host or c['host']}", cmd,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise RuntimeError("路由器沒有回應")
+        if proc.returncode == 255:
+            raise RuntimeError(err.decode(errors="replace").strip().splitlines()[-1:][0] if err.strip() else "連不上路由器")
+        return out.decode(errors="replace")
+
     def _read_nodes(self, raw: str) -> None:
         nodes = []
         host = self._cfg().get("host")

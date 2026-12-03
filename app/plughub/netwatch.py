@@ -1,0 +1,524 @@
+"""網路監測：家裡網路和主機的健康、設定有沒有被改回去、外網品質、AdGuard 每台裝置的查詢量。
+
+三層：
+1. 健康：外網、VPN、AdGuard、防火牆、SSH、磁碟和溫度、憑證、有沒有失敗的服務（樹莓派和 Jetson）
+2. 設定被改回去：安全設定有固定的「應該長這樣」（UPnP 關、WPS 關、只能用金鑰登入…）；
+   其他設定（連接埠轉送、VPN 伺服器、DHCP 給的 DNS、防火牆規則…）第一次看到時記下來當基準，之後不一樣就提醒，
+   使用者按「這是我改的」就換成新的基準
+3. 品質：每分鐘量一次外網和路由器的連線時間、每週在路由器上測一次速度、AdGuard 每台裝置每天查了幾次
+
+全部只讀：不改路由器、不改主機設定。資料只留在樹莓派上（/data/netwatch.json）。
+樹莓派和 Jetson 的資料來自主機上的 hosttools/hoststatus.py（root 跑，每 5 分鐘寫 /data/hoststatus.json）。
+
+判斷用的函式都是純函式（好測試）；NetWatch 只負責排程、存檔、通知。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import socket
+import statistics
+import struct
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .hub import Hub
+
+_LOGGER = logging.getLogger(__name__)
+
+GATEWAY = ("10.0.2.1", 53)
+WAN_TARGETS = (("168.95.1.1", 53), ("1.1.1.1", 443), ("8.8.8.8", 443))
+ADGUARD = ("10.0.2.77", 53)
+CHECK_EVERY = 300  # 秒：健康和設定檢查
+ROUTER_EVERY = 600  # 秒：讀路由器設定
+LAT_BUCKET = 300  # 秒：連線時間每 5 分鐘存一筆
+LAT_KEEP = 30 * 86400
+SPEED_WEEKDAY = 2  # 每週三
+SPEED_HOUR = 4  # 凌晨 4 點多測速（大家都在睡，不影響使用）
+SPEED_KEEP = 52
+AG_KEEP_DAYS = 21
+HOST_STALE = 20 * 60  # 主機檢查超過這麼久沒更新就算沒在跑
+NOTIFY_AFTER = 2  # 連續幾次都不對才通知（避免一閃而過的誤報）
+
+# 在路由器上讀的設定（BusyBox sh，只讀）
+ROUTER_CMD = r"""
+for k in upnp_enable wps_enable misc_http_x sshd_enable sshd_pass fw_enable_x vpn_serverx_start dhcp_dns1_x dhcp_dns2_x dnsfilter_enable_x dnsfilter_mode buildno extendno productid; do echo "$k=$(nvram get $k)"; done
+echo "hapd_wps=$(grep -l '^wps_state=' /tmp/*hapd.conf 2>/dev/null | wc -l)"
+echo "vpnrun=$(ps | grep '[/]etc/openvpn/vpnserver' | grep -oE 'vpnserver[0-9]+' | sed 's/vpnserver//' | sort -u | tr '\n' ',')"
+echo "fwd=$(nvram get vts_enable_x) $(nvram get vts_rulelist)"
+"""
+SPEED_CMD = "cd /tmp && ookla -c http://www.speedtest.net/api/embed/vz0azjarf5enop8a/config -p no -f json 2>/dev/null"
+
+GROUPS = {"wan": "外網與路由器", "pi": "樹莓派", "jetson": "Jetson", "quality": "網路品質"}
+
+
+# ---------- 讀資料 ----------
+
+def parse_kv(txt: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in txt.splitlines():
+        k, sep, v = line.partition("=")
+        if sep and k.strip():
+            out[k.strip()] = v.strip()
+    return out
+
+
+def parse_speed(txt: str) -> dict[str, Any] | None:
+    """ookla -f json 的輸出 → {down, up（Mbps）, ping（ms）, loss, server}；沒有結果就 None。"""
+    for line in reversed(txt.splitlines()):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("type") != "result":
+            continue
+        try:
+            return {
+                "down": round(d["download"]["bandwidth"] * 8 / 1e6),
+                "up": round(d["upload"]["bandwidth"] * 8 / 1e6),
+                "ping": round(float(d["ping"]["latency"]), 1),
+                "loss": d.get("packetLoss"),
+                "server": f"{d['server'].get('name', '')} {d['server'].get('location', '')}".strip(),
+            }
+        except (KeyError, TypeError, ValueError):
+            return None
+    return None
+
+
+def csv_set(v: str | None) -> list[str]:
+    return sorted(x for x in (v or "").replace(" ", ",").split(",") if x)
+
+
+# ---------- 判斷 ----------
+
+def _c(cid: str, group: str, label: str, status: str, detail: str, kind: str = "health", value: Any = None) -> dict[str, Any]:
+    """一項檢查。status：ok／warn（注意）／bad（有問題）／drift（跟基準不一樣）／unknown（讀不到）。"""
+    return {"id": cid, "group": group, "label": label, "status": status, "detail": detail, "kind": kind, "value": value}
+
+
+def _level(v: float | None, warn: float, bad: float) -> str:
+    if v is None:
+        return "unknown"
+    return "bad" if v >= bad else "warn" if v >= warn else "ok"
+
+
+def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host: dict[str, Any] | None, now: float,
+             wan_down: bool, adguard_dns: bool | None, certs: dict[str, float], speed: dict[str, Any] | None,
+             baseline: dict[str, Any], ag_flags: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把讀到的資料變成一項一項的檢查結果。baseline：設定的基準（第一次看到的值；沒有的會在 NetWatch 補上）。"""
+    out: list[dict[str, Any]] = []
+    add = out.append
+
+    # ---- 外網與路由器 ----
+    add(_c("wan", "wan", "外網", "bad" if wan_down else "ok", "連不到外面" if wan_down else "正常"))
+    if router is None:
+        add(_c("router", "wan", "讀路由器設定", "unknown", "連不上路由器，下次再試"))
+    else:
+        want = csv_set(router.get("vpn_serverx_start"))
+        run = csv_set(router.get("vpnrun"))
+        miss = [x for x in want if x not in run]
+        add(_c("vpn", "wan", "VPN（在外面連回家）", "bad" if miss else "ok" if want else "warn",
+               f"VPN 伺服器 {'、'.join(miss)} 沒在跑（看門狗會自動重啟）" if miss else "正常" if want else "沒有開 VPN 伺服器"))
+        add(_c("upnp", "wan", "UPnP（裝置自己開門）", "ok" if router.get("upnp_enable") == "0" else "bad",
+               "關著" if router.get("upnp_enable") == "0" else "被打開了：家裡的裝置可以自己在路由器上開連接埠"))
+        wps = [n for n, r in (("主路由器", router), ("節點", node)) if r and (r.get("wps_enable") not in ("0", None) or (r.get("hapd_wps") or "0") != "0")]
+        add(_c("wps", "wan", "WPS（按鈕配對）", "bad" if wps else "ok",
+               f"{'、'.join(wps)}的 WPS 被打開了" if wps else "兩台都關著" if node else "關著"))
+        add(_c("wan_admin", "wan", "路由器管理頁", "ok" if router.get("misc_http_x") in ("0", "") else "bad",
+               "只有家裡連得到" if router.get("misc_http_x") in ("0", "") else "外面也連得到路由器管理頁"))
+        ssh_bad = router.get("sshd_enable") == "1" or router.get("sshd_pass") not in ("0", "")
+        add(_c("router_ssh", "wan", "路由器 SSH", "bad" if ssh_bad else "ok",
+               "外面也能連，或允許用密碼登入" if ssh_bad else "只有家裡、只能用金鑰"))
+        add(_c("router_fw", "wan", "路由器防火牆", "ok" if router.get("fw_enable_x") == "1" else "bad",
+               "開著" if router.get("fw_enable_x") == "1" else "被關掉了"))
+        fw = f"{router.get('buildno', '')}.{router.get('extendno', '')}".strip(".")
+        snaps = {
+            "fwd": ("連接埠轉送", router.get("fwd", ""), lambda v: describe_forwards(v)),
+            "vpn_conf": ("VPN 伺服器設定", ",".join(want), lambda v: f"伺服器 {v or '（沒有）'}"),
+            "dhcp_dns": ("DHCP 發給裝置的 DNS", f"{router.get('dhcp_dns1_x', '')} {router.get('dhcp_dns2_x', '')}".strip(), lambda v: v or "（自動）"),
+            "dns_director": ("DNS 導向", f"{router.get('dnsfilter_enable_x', '')}/{router.get('dnsfilter_mode', '')}",
+                             lambda v: "關" if v.startswith("0") else "開（全家模式 " + v.split("/")[-1] + "）"),
+            "firmware": ("路由器韌體", fw, lambda v: v),
+        }
+        for k, (label, v, fmt) in snaps.items():
+            out.append(_drift(k, "wan", label, v, baseline, fmt, info=k == "firmware"))
+        if node is not None:
+            nfw = f"{node.get('buildno', '')}.{node.get('extendno', '')}".strip(".")
+            out.append(_drift("node_firmware", "wan", "節點韌體", nfw, baseline, lambda v: v, info=True))
+
+    # ---- 主機 ----
+    stale = host is None or now - float(host.get("at") or 0) > HOST_STALE
+    if stale:
+        add(_c("hoststatus", "pi", "主機檢查", "bad", "樹莓派上的 hoststatus 沒在更新（sudo systemctl status hoststatus.timer）"))
+    else:
+        pi = host.get("pi") or {}
+        add(_c("pi_ssh", "pi", "SSH 登入", "ok" if pi.get("ssh_password") == "no" and pi.get("ssh_root") == "no" else "bad",
+               "只能用金鑰、root 不能登入" if pi.get("ssh_password") == "no" and pi.get("ssh_root") == "no"
+               else f"密碼登入 {pi.get('ssh_password')}、root 登入 {pi.get('ssh_root')}"))
+        fw_ok = pi.get("homefw") == "active" and pi.get("homefw_drop")
+        add(_c("pi_fw", "pi", "防火牆", "ok" if fw_ok else "bad", "開著" if fw_ok else f"沒在擋（{pi.get('homefw')}）"))
+        out.append(_drift("pi_fw_rules", "pi", "防火牆規則", pi.get("homefw_hash") or "", baseline, lambda v: f"版本 {v[:6]}" if v else "讀不到"))
+        ag_ok = pi.get("adguard") == "active" and adguard_dns is not False
+        add(_c("adguard", "pi", "AdGuard（擋廣告、DNS）", "ok" if ag_ok else "bad",
+               "正常" if ag_ok else "服務沒在跑" if pi.get("adguard") != "active" else "查不到網址"))
+        add(_c("pi_wg", "pi", "樹莓派 WireGuard", "ok" if pi.get("wireguard") in ("disabled", "masked", "not-found", "") else "warn",
+               "關著（用路由器的 VPN）" if pi.get("wireguard") in ("disabled", "masked", "not-found", "") else "被打開了"))
+        out.extend(_host_common("pi", pi, baseline))
+        j = host.get("jetson") or {}
+        if not j.get("ok"):
+            add(_c("jetson", "jetson", "連線", "bad", f"連不上 Jetson：{j.get('error') or ''}".rstrip("：")))
+        else:
+            add(_c("jetson_ssh", "jetson", "SSH 登入", "ok" if j.get("ssh_password") == "no" and j.get("ssh_root") == "no" else "bad",
+                   "只能用金鑰、root 不能登入" if j.get("ssh_password") == "no" and j.get("ssh_root") == "no"
+                   else f"密碼登入 {j.get('ssh_password')}、root 登入 {j.get('ssh_root')}"))
+            out.extend(_host_common("jetson", j, baseline))
+
+    # ---- 憑證 ----
+    for name, exp in certs.items():
+        days = (exp - now) / 86400
+        add(_c(f"cert_{name}", "pi", f"憑證（{name}）", "bad" if days < 7 else "warn" if days < 30 else "ok",
+               f"{'已經過期' if days < 0 else f'還有 {int(days)} 天到期'}（{datetime.fromtimestamp(exp):%Y-%m-%d}）"))
+
+    # ---- 品質 ----
+    if speed:
+        d = speed.get("down") or 0
+        add(_c("speed", "quality", "上次測速", "warn" if d < 300 else "ok",
+               f"下載 {d}、上傳 {speed.get('up')} Mbps（{datetime.fromtimestamp(speed['t']):%m/%d}）" + ("，比平常慢很多" if d < 300 else "")))
+    for f in ag_flags:
+        add(_c(f"ag_{f['ip']}", "quality", f"DNS 查詢暴增：{f['name']}", "warn",
+               f"{f['day']} 查了 {f['q']} 次，平常一天大約 {f['usual']} 次", kind="adguard"))
+    return out
+
+
+def describe_forwards(v: str) -> str:
+    on, _, rules = v.partition(" ")
+    if on != "1" or not rules.strip("<"):
+        return "沒有"
+    parts = []
+    for r in rules.split("<"):
+        f = r.split(">")
+        if len(f) >= 4 and f[1]:
+            parts.append(f"外面 {f[1]} → {f[2]}:{f[3] or f[1]}")
+    return "、".join(parts) or "沒有"
+
+
+def _drift(cid: str, group: str, label: str, value: str, baseline: dict[str, Any], fmt, info: bool = False) -> dict[str, Any]:
+    base = baseline.get(cid)
+    if base is None or base == value:
+        return _c(cid, group, label, "ok", fmt(value), "drift", value)
+    return _c(cid, group, label, "info" if info else "drift", f"原本 {fmt(base)}，現在 {fmt(value)}", "drift", value)
+
+
+def _host_common(who: str, h: dict[str, Any], baseline: dict[str, Any]) -> list[dict[str, Any]]:
+    out = []
+    failed = sorted(h.get("failed") or [])
+    # 第一次看到時，現在失敗的都當作已知（之後才有「新失敗」）
+    known = set(baseline[f"{who}_failed"]) if f"{who}_failed" in baseline else set(failed)
+    new = [u for u in failed if u not in known]
+    out.append(_c(f"{who}_failed", who, "失敗的服務", "bad" if new else "ok",
+                  f"新失敗：{'、'.join(new)}" if new else ("沒有" if not failed else f"沒有新的（已知：{'、'.join(failed)}）"),
+                  "failed", failed))
+    disk = h.get("disk")
+    out.append(_c(f"{who}_disk", who, "硬碟", _level(disk, 85, 95), f"用了 {disk:.0f}%" if disk is not None else "讀不到"))
+    temp = h.get("temp")
+    out.append(_c(f"{who}_temp", who, "溫度", _level(temp, 75, 85), f"{temp}°C" if temp is not None else "讀不到"))
+    if h.get("reboot"):
+        out.append(_c(f"{who}_reboot", who, "重新開機", "warn", "裝了更新，要重新開機才會生效"))
+    return out
+
+
+def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today: date) -> list[dict[str, Any]]:
+    """昨天（完整的一天）查詢量是前 7 天中位數 4 倍以上、而且超過 2000 次的裝置。歷史不到 3 天的不判斷。"""
+    y = (today - timedelta(days=1)).isoformat()
+    prev = [(today - timedelta(days=i)).isoformat() for i in range(2, 9)]
+    have = [d for d in prev if d in days]
+    if len(have) < 3 or y not in days:
+        return []
+    out = []
+    for ip, (q, _b) in days[y].items():
+        usual = statistics.median([(days[d].get(ip) or [0, 0])[0] for d in have])
+        if q >= 2000 and q > 4 * max(usual, 100):
+            out.append({"ip": ip, "name": names.get(ip) or ip, "day": y, "q": q, "usual": int(usual)})
+    return sorted(out, key=lambda x: -x["q"])[:5]
+
+
+def dns_query_packet(name: str = "example.com") -> bytes:
+    hdr = struct.pack(">HHHHHH", 0x5048, 0x0100, 1, 0, 0, 0)
+    q = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
+    return hdr + q + struct.pack(">HH", 1, 1)
+
+
+async def dns_ok(server: tuple[str, int] = ADGUARD, timeout: float = 3) -> bool:
+    """AdGuard 查得到網址嗎（送一個 example.com 的 A 查詢，有回答、沒錯誤就算可以）。"""
+    loop = asyncio.get_running_loop()
+
+    def q() -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout)
+            s.sendto(dns_query_packet(), server)
+            data, _ = s.recvfrom(512)
+            return len(data) >= 12 and data[:2] == b"\x50\x48" and (data[3] & 0x0F) == 0
+    try:
+        return await loop.run_in_executor(None, q)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def tcp_ms(host: str, port: int, timeout: float = 3) -> float | None:
+    t = time.perf_counter()
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+    except Exception:  # noqa: BLE001
+        return None
+    ms = (time.perf_counter() - t) * 1000
+    w.close()
+    try:
+        await w.wait_closed()
+    except Exception:  # noqa: BLE001
+        pass
+    return ms
+
+
+def bucket(samples: list[tuple[float | None, list[float | None]]], t: int) -> dict[str, Any]:
+    """一段時間的量測 → {t, gw: 路由器 ms（中位數）, wan: 外網 ms（中位數，每次取最快的那個）, loss: 外網連不上的比例}"""
+    gw = [g for g, _ in samples if g is not None]
+    wan = [min(x for x in w if x is not None) for _, w in samples if any(x is not None for x in w)]
+    tries = sum(len(w) for _, w in samples)
+    fails = sum(1 for _, w in samples for x in w if x is None)
+    return {"t": t, "gw": round(statistics.median(gw), 1) if gw else None,
+            "wan": round(statistics.median(wan), 1) if wan else None,
+            "loss": round(fails / tries, 3) if tries else None}
+
+
+# ---------- 狀態、排程、通知 ----------
+
+class NetWatch:
+    def __init__(self, hub: "Hub", data_dir: Path) -> None:
+        self.hub = hub
+        self.path = data_dir / "netwatch.json"
+        self.host_path = data_dir / "hoststatus.json"
+        self.tls_dir = data_dir / "tls"
+        self.s: dict[str, Any] = {"baseline": {}, "lat": [], "speed": [], "ag_days": {}, "notified": {}, "streak": {}}
+        try:
+            self.s.update(json.loads(self.path.read_text("utf-8")))
+        except FileNotFoundError:
+            pass
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("讀 netwatch.json 失敗，重新開始")
+        self.checks: list[dict[str, Any]] = self.s.get("checks") or []
+        self.checked_at: float = self.s.get("checked_at") or 0.0
+        self.router_raw: dict[str, str] | None = self.s.get("router_raw")
+        self.node_raw: dict[str, str] | None = self.s.get("node_raw")
+        self._router_at = 0.0
+        self._samples: list[tuple[float | None, list[float | None]]] = []
+        self._bucket_start = int(time.time() // LAT_BUCKET * LAT_BUCKET)
+        self.speed_busy = False
+        self._check_lock = asyncio.Lock()
+
+    def save(self) -> None:
+        self.s["checks"], self.s["checked_at"] = self.checks, self.checked_at
+        self.s["router_raw"], self.s["node_raw"] = self.router_raw, self.node_raw
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.s, ensure_ascii=False), "utf-8")
+        tmp.replace(self.path)
+
+    # ---- 每分鐘：連線時間 ----
+    async def tick(self) -> None:
+        gw, *wan = await asyncio.gather(tcp_ms(*GATEWAY), *(tcp_ms(h, p) for h, p in WAN_TARGETS))
+        self._samples.append((gw, list(wan)))
+        now = time.time()
+        if now - self._bucket_start >= LAT_BUCKET:
+            if self._samples:
+                self.s["lat"].append(bucket(self._samples, self._bucket_start))
+                cut = now - LAT_KEEP
+                self.s["lat"] = [x for x in self.s["lat"] if x["t"] >= cut]
+            self._samples = []
+            self._bucket_start = int(now // LAT_BUCKET * LAT_BUCKET)
+        if now - self.checked_at >= CHECK_EVERY:
+            await self.check()
+        if self._speed_due(datetime.now()):
+            self.hub._spawn(self.speedtest())
+
+    def _speed_due(self, now: datetime) -> bool:
+        if self.speed_busy or now.weekday() != SPEED_WEEKDAY or now.hour != SPEED_HOUR:
+            return False
+        last = (self.s["speed"] or [{}])[-1].get("t") or 0
+        return time.time() - last > 20 * 3600
+
+    # ---- 每 5 分鐘：檢查 ----
+    async def _router_read(self) -> None:
+        r = self.hub.router
+        if not r.configured:
+            self.router_raw = None
+            return
+        try:
+            self.router_raw = parse_kv(await r.run_cmd(ROUTER_CMD))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.info("讀路由器設定失敗：%s", err)
+            self.router_raw = None
+            return
+        node_ip = next((n.get("ip") for n in r.nodes if not n.get("main") and n.get("ip")), None)
+        if node_ip:
+            try:
+                self.node_raw = parse_kv(await r.run_cmd(ROUTER_CMD, host=node_ip))
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.info("讀節點設定失敗：%s", err)
+                self.node_raw = None
+        self._router_at = time.time()
+
+    def _host(self) -> dict[str, Any] | None:
+        try:
+            return json.loads(self.host_path.read_text("utf-8"))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _certs(self) -> dict[str, float]:
+        out = {}
+        try:
+            from cryptography import x509
+        except ImportError:
+            return out
+        for f, name in (("server.crt", "家裡"), ("public.crt", "外面")):
+            p = self.tls_dir / f
+            try:
+                c = x509.load_pem_x509_certificate(p.read_bytes())
+                out[name] = c.not_valid_after_utc.timestamp()
+            except Exception:  # noqa: BLE001
+                continue
+        return out
+
+    def ip_names(self) -> dict[str, str]:
+        names = {"127.0.0.1": "樹莓派自己", "10.0.2.77": "樹莓派自己", "10.0.2.1": "路由器"}
+        r = self.hub.router
+        for mac, c in r.clients.items():
+            if c.get("ip"):
+                label = (self.hub.store.data.get("net_devices") or {}).get(mac, {}).get("label")
+                names[c["ip"]] = label or r.name_of(mac)
+        return names
+
+    async def check(self) -> list[dict[str, Any]]:
+        async with self._check_lock:
+            now = time.time()
+            if now - self._router_at >= ROUTER_EVERY or self.router_raw is None:
+                await self._router_read()
+            host = self._host()
+            if host and isinstance(host.get("adguard"), dict) and host["adguard"].get("days"):
+                for d, v in host["adguard"]["days"].items():
+                    self.s["ag_days"][d] = v
+                keep = sorted(self.s["ag_days"])[-AG_KEEP_DAYS:]
+                self.s["ag_days"] = {d: self.s["ag_days"][d] for d in keep}
+            ag = await dns_ok()
+            flags = ag_flags(self.s["ag_days"], self.ip_names(), date.today())
+            base = self.s["baseline"]
+            checks = evaluate(router=self.router_raw, node=self.node_raw, host=host, now=now,
+                              wan_down=bool(self.hub._wan.get("down")), adguard_dns=ag, certs=self._certs(),
+                              speed=(self.s["speed"] or [None])[-1], baseline=base, ag_flags=flags)
+            # 第一次看到的設定記成基準
+            for c in checks:
+                if c["kind"] == "drift" and c["id"] not in base and c["value"] not in (None, ""):
+                    base[c["id"]] = c["value"]
+                if c["kind"] == "failed" and c["id"] not in base:
+                    base[c["id"]] = c["value"]
+            self.checks, self.checked_at = checks, now
+            self._notify(checks)
+            self.save()
+            return checks
+
+    def accept(self, cid: str) -> None:
+        """「這是我改的」：用現在的值當新的基準（失敗的服務：現在失敗的都當作已知）。"""
+        c = next((x for x in self.checks if x["id"] == cid), None)
+        if not c or c["kind"] not in ("drift", "failed"):
+            raise ValueError("這一項不能接受")
+        self.s["baseline"][cid] = c["value"]
+        c["status"] = "ok"
+        self.s["notified"].pop(cid, None)
+        self.s["streak"].pop(cid, None)
+        self.save()
+
+    def _notify(self, checks: list[dict[str, Any]]) -> None:
+        """有問題（bad、drift）連續 2 次才通知一次，恢復時再通知一次。
+        韌體更新（info）通知一次就把新版本當基準。注意（warn）只顯示、不通知（巡家會提到）。"""
+        notified, streak, base = self.s["notified"], self.s["streak"], self.s["baseline"]
+        seen = set()
+        for c in checks:
+            cid, st = c["id"], c["status"]
+            seen.add(cid)
+            g = GROUPS.get(c["group"], "")
+            if st == "info":
+                self.hub.notifier.send(f"{c['label']}更新了", f"{c['detail']}。其他設定都重新檢查過了，有被改掉的會另外通知。")
+                base[cid] = c["value"]
+                continue
+            if st in ("bad", "drift"):
+                streak[cid] = streak.get(cid, 0) + 1
+                if cid not in notified and streak[cid] >= NOTIFY_AFTER:
+                    notified[cid] = time.time()
+                    if st == "drift":
+                        self.hub.notifier.send(f"設定被改了：{c['label']}", f"{g}：{c['detail']}。如果是你改的，到 App 的網路頁按「這是我改的」。", "high")
+                    else:
+                        self.hub.notifier.send(f"網路監測：{c['label']}", f"{g}：{c['detail']}", "high")
+                continue
+            streak.pop(cid, None)
+            if st == "ok" and notified.pop(cid, None):
+                self.hub.notifier.send(f"恢復正常：{c['label']}", f"{g}：{c['detail']}")
+        # 已經不在清單上的項目（例如 DNS 查詢暴增的那天過了）：不用通知恢復，直接忘掉
+        for cid in [x for x in notified if x not in seen]:
+            notified.pop(cid)
+            streak.pop(cid, None)
+
+    # ---- 每週：測速 ----
+    async def speedtest(self) -> dict[str, Any]:
+        if self.speed_busy:
+            raise RuntimeError("正在測速")
+        self.speed_busy = True
+        try:
+            out = await self.hub.router.run_cmd(SPEED_CMD, timeout=150)
+            res = parse_speed(out)
+            if not res:
+                raise RuntimeError("路由器測速沒有結果")
+            res["t"] = time.time()
+            self.s["speed"] = (self.s["speed"] + [res])[-SPEED_KEEP:]
+            self.save()
+            return res
+        finally:
+            self.speed_busy = False
+
+    # ---- 給畫面、給巡家 ----
+    def status(self) -> dict[str, Any]:
+        names = self.ip_names()
+        today = date.today().isoformat()
+        days = self.s["ag_days"]
+        ag_today = sorted(((ip, q, b) for ip, (q, b) in (days.get(today) or {}).items()), key=lambda x: -x[1])
+        host = self._host() or {}
+        return {
+            "checked_at": self.checked_at,
+            "checks": self.checks,
+            "groups": GROUPS,
+            "lat": self.s["lat"][-(7 * 86400 // LAT_BUCKET):],
+            "speed": self.s["speed"][-12:],
+            "speed_busy": self.speed_busy,
+            "adguard": {
+                "today": [{"ip": ip, "name": names.get(ip) or ("VPN 連進來的裝置" if ip.startswith("10.16.") else ip), "q": q, "blocked": b} for ip, q, b in ag_today[:20]],
+                "daily": [{"day": d, "q": sum(v[0] for v in days[d].values()), "blocked": sum(v[1] for v in days[d].values())} for d in sorted(days)[-14:]],
+                "top_blocked": (host.get("adguard") or {}).get("top_blocked_today") or [],
+                "since": (host.get("adguard") or {}).get("since"),
+            },
+        }
+
+    def summary(self) -> dict[str, Any]:
+        """給 Claude 巡家看的：有問題的項目、今天外網的連線時間和斷線、上次測速。"""
+        bad = [{"what": f"{GROUPS.get(c['group'], '')}・{c['label']}", "status": c["status"], "detail": c["detail"]}
+               for c in self.checks if c["status"] not in ("ok", "unknown")]
+        day = time.time() - 86400
+        lat = [x for x in self.s["lat"] if x["t"] >= day]
+        wan = [x["wan"] for x in lat if x.get("wan") is not None]
+        loss = [x["loss"] for x in lat if x.get("loss") is not None]
+        return {
+            "problems": bad or "沒有",
+            "wan_ms_24h": {"median": round(statistics.median(wan), 1), "max": max(wan)} if wan else None,
+            "wan_loss_24h_pct": round(100 * sum(loss) / len(loss), 2) if loss else None,
+            "last_speedtest": (self.s["speed"] or [None])[-1],
+        }
