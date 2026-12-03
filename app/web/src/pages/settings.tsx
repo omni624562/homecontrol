@@ -989,7 +989,7 @@ function DevicesCard() {
           </section>
         )}
         <p className="text-sm leading-relaxed text-muted-foreground">
-          在外面用還要通行金鑰（指紋），每台自己設定一次。總開關、閒置多久要再按指紋，在下面的「在外面用」。家人的手機在<a className="underline underline-offset-2" href="#net">網路裝置 → 誰在家</a>登記。
+          在外面用還要通行金鑰（指紋），每台自己設定一次。總開關、閒置多久要再按指紋，在下面的「在外面用」。家人的手機在<a className="underline underline-offset-2" href="#net/log">網路裝置 → 紀錄 → 誰在家</a>登記。
         </p>
       </div>
     </SCard>

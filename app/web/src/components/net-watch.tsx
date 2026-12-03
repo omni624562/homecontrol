@@ -10,11 +10,11 @@ import { cn } from "@/lib/utils";
 
 // 網路監測：健康、設定被改回去、外網品質、AdGuard（後端 plughub/netwatch.py）
 
-type Status = "ok" | "warn" | "bad" | "drift" | "info" | "unknown";
-interface Check { id: string; group: string; label: string; status: Status; detail: string; kind: string }
-interface Lat { t: number; gw: number | null; wan: number | null; loss: number | null }
-interface Speed { t: number; down: number; up: number; ping: number; server: string }
-interface WatchData {
+export type Status = "ok" | "warn" | "bad" | "drift" | "info" | "unknown";
+export interface Check { id: string; group: string; label: string; status: Status; detail: string; kind: string }
+export interface Lat { t: number; gw: number | null; wan: number | null; loss: number | null }
+export interface Speed { t: number; down: number; up: number; ping: number; server: string }
+export interface WatchData {
   checked_at: number;
   checks: Check[];
   groups: Record<string, string>;
