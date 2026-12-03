@@ -1,6 +1,6 @@
 import { setOutside } from "@/lib/logout";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Fingerprint, KeyRound, Loader2, Lock, Send } from "lucide-react";
+import { Fingerprint, Home, KeyRound, Loader2, Lock, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -79,7 +79,7 @@ export function PairGate({ children }: { children: ReactNode }) {
     );
   if (!status) return null;
   if (status.paired) return <>{children}</>;
-  if (status.outside && status.passkey) return <PasskeyScreen enroll={!!status.enroll} push={!!status.push} onDone={() => location.reload()} onRefresh={load} />;
+  if (status.outside && status.passkey) return <PasskeyScreen enroll={!!status.enroll} push={!!status.push} idle={status.idle_s || 0} onDone={() => location.reload()} onRefresh={load} />;
   if (status.outside) return <OutsideScreen />;
   return <PairScreen canSend={status.can_send} onDone={() => location.reload()} />;
 }
@@ -99,7 +99,7 @@ function OutsideScreen() {
 }
 
 // 從外面連進來：通行證對了，還要按一次指紋（通行金鑰）確認是本人
-function PasskeyScreen({ enroll, push, onDone, onRefresh }: { enroll: boolean; push: boolean; onDone: () => void; onRefresh: () => void }) {
+function PasskeyScreen({ enroll, push, idle, onDone, onRefresh }: { enroll: boolean; push: boolean; idle: number; onDone: () => void; onRefresh: () => void }) {
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
@@ -160,42 +160,82 @@ function PasskeyScreen({ enroll, push, onDone, onRefresh }: { enroll: boolean; p
       setBusy(false);
     }
   };
+  const how = unlockHow();
+  const mobile = isMobile();
   return (
-    <Center>
-      <Card className="w-full max-w-sm items-center gap-3 px-6 py-7 text-center">
-        <div className="flex size-14 items-center justify-center rounded-2xl bg-primary/10"><Fingerprint className="size-7 text-primary" /></div>
-        <h1 className="text-xl font-bold">{enroll ? "幫這台裝置新增通行金鑰" : "在外面連線，要先確認是你"}</h1>
-        <p className="leading-relaxed text-muted-foreground">
-          {enroll ? "從外面連進來一律要通行金鑰。這台還沒有，10 分鐘內在這裡新增一把（指紋、臉、螢幕鎖或 Windows Hello），之後在外面就用它進來。" + (isMobile() ? "會順便問要不要允許通知，請選允許：哪天金鑰失效，可以把驗證碼推播到這支手機，自己重新新增。" : "") : "用這台裝置的指紋、臉或螢幕鎖確認一次，之後一段時間內不用再按。"}
-        </p>
-        {msg && <p role="alert" className="text-sm text-destructive">{msg}</p>}
-        <Button className="h-11 w-full" disabled={busy || !can} onClick={go}>
-          {busy ? <Loader2 className="animate-spin" /> : <Fingerprint />}{enroll ? "新增通行金鑰" : "用通行金鑰解鎖"}
-        </Button>
-        {!can && <p className="text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>}
-        {!enroll && push && !fallback && (
-          <button type="button" className="text-sm text-muted-foreground underline underline-offset-2" onClick={() => setFallback(true)}>通行金鑰不能用了？</button>
-        )}
-        {!enroll && push && fallback && (
-          <div className="w-full space-y-2 border-t pt-3 text-left">
-            <p className="text-sm leading-relaxed text-muted-foreground">平常不用這個。通行金鑰壞了、被移除時才用：把驗證碼推播到這台，確認是同一台裝置後就能重新新增。</p>
-            {sent && (
-              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); check(code); }}>
-                <Input id="pk-code" inputMode="numeric" autoComplete="one-time-code" maxLength={9} placeholder="8 位數驗證碼" value={code}
-                  onChange={(e) => setCode(e.target.value)} className="h-11 flex-1 text-center text-lg tracking-widest tabular-nums" />
-                <Button type="submit" className="h-11" disabled={code.replace(/\D/g, "").length !== 8}>確認</Button>
-              </form>
+    <main className="flex min-h-dvh flex-col bg-background px-7 pt-12 pb-9 md:px-10 md:pt-8 md:pb-8">
+      <div className="flex items-center gap-2.5">
+        <div className="flex size-9 items-center justify-center rounded-[10px] bg-muted"><Home className="size-5 text-primary" /></div>
+        <span className="text-[17px] font-bold">家庭中控</span>
+      </div>
+      <div className="flex flex-1 flex-col md:items-center md:justify-center md:gap-5">
+        <div className="flex flex-1 flex-col md:w-[440px] md:flex-none md:rounded-[20px] md:bg-card md:px-10 md:pt-10 md:pb-8 md:shadow-2xl">
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center md:flex-none">
+            <div className="flex size-24 items-center justify-center rounded-full bg-primary/10 md:size-20"><Fingerprint className="size-12 text-primary md:size-10" strokeWidth={1.6} /></div>
+            {enroll ? (
+              <h1 className="text-2xl font-extrabold leading-snug">幫這台裝置新增通行金鑰</h1>
+            ) : (
+              <h1 className="text-[26px] font-extrabold leading-snug md:text-2xl">在外面連線<span className="max-md:hidden">，</span><br className="md:hidden" />先確認是你</h1>
             )}
-            <Button variant="outline" className="h-11 w-full" onClick={sendCode}><Send />{sent ? "再送一次" : "把驗證碼推播到這台"}</Button>
-            {note && <p role="status" className={note.bad ? "text-sm text-destructive" : "text-sm text-emerald-700 dark:text-emerald-400"}>{note.text}</p>}
+            <p className="leading-relaxed text-muted-foreground">
+              {enroll
+                ? "從外面連進來一律要通行金鑰。這台還沒有，10 分鐘內在這裡新增一把（指紋、臉、螢幕鎖或 Windows Hello），之後在外面就用它進來。" + (mobile ? "會順便問要不要允許通知，請選允許：哪天金鑰失效，可以把驗證碼推播到這支手機，自己重新新增。" : "")
+                : <>{how.desc}<br />{idle ? `${idleText(idle)}內不用再按` : "之後一段時間內不用再按"}</>}
+            </p>
           </div>
+          <div className="flex flex-col items-center gap-3 pt-6">
+            {msg && <p role="alert" className="text-center text-sm text-destructive">{msg}</p>}
+            <Button className="h-14 w-full rounded-2xl text-lg font-bold md:h-[52px] md:text-[17px]" disabled={busy || !can} onClick={go}>
+              {busy && <Loader2 className="animate-spin" />}{enroll ? "新增通行金鑰" : `用 ${how.word} 解鎖`.replace("用 指紋", "用指紋")}
+            </Button>
+            {!can && <p className="text-center text-sm text-destructive">這個瀏覽器不支援通行金鑰，換用 Chrome 或 Safari 開。</p>}
+            {!enroll && push && !fallback && (
+              <button type="button" className="p-2 text-[15px] text-foreground/80 underline underline-offset-4 hover:text-foreground" onClick={() => setFallback(true)}>
+                {mobile ? `${how.word}不能用了？` : "沒辦法解鎖？"}
+              </button>
+            )}
+            {!enroll && push && fallback && (
+              <div className="w-full space-y-2 border-t pt-3 text-left">
+                <p className="text-sm leading-relaxed text-muted-foreground">平常不用這個。通行金鑰壞了、被移除時才用：把驗證碼推播到這台，確認是同一台裝置後就能重新新增。</p>
+                {sent && (
+                  <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); check(code); }}>
+                    <Input id="pk-code" inputMode="numeric" autoComplete="one-time-code" maxLength={9} placeholder="8 位數驗證碼" value={code}
+                      onChange={(e) => setCode(e.target.value)} className="h-11 flex-1 text-center text-lg tracking-widest tabular-nums" />
+                    <Button type="submit" className="h-11" disabled={code.replace(/\D/g, "").length !== 8}>確認</Button>
+                  </form>
+                )}
+                <Button variant="outline" className="h-11 w-full" onClick={sendCode}><Send />{sent ? "再送一次" : "把驗證碼推播到這台"}</Button>
+                {note && <p role="status" className={note.bad ? "text-sm text-destructive" : "text-sm text-emerald-700 dark:text-emerald-400"}>{note.text}</p>}
+              </div>
+            )}
+          </div>
+        </div>
+        {!enroll && (!push || fallback) && (
+          <p className="mt-4 max-w-md text-center text-sm leading-relaxed text-muted-foreground md:mt-0">這台裝置沒有通行金鑰、也收不到推播？在另一台已經能用的裝置（家裡的、連著 VPN 的，或已經解鎖的）打開「設定 → 裝置與權限」，在這台旁邊按「讓它新增」，這個畫面就會自動變成新增。確認之前看不到家裡的任何資料。</p>
         )}
-      </Card>
-      {!enroll && (!push || fallback) && (
-        <p className="max-w-sm text-center text-sm text-muted-foreground">這台裝置沒有通行金鑰、也收不到推播？在另一台已經能用的裝置（家裡的、連著 VPN 的，或已經解鎖的）打開「設定 → 裝置與權限」，在這台旁邊按「讓它新增」，這個畫面就會自動變成新增。確認之前看不到家裡的任何資料。</p>
-      )}
-    </Center>
+        {!enroll && push && !fallback && (
+          <p className="max-w-md text-center text-sm text-muted-foreground max-md:hidden">在家裡的網路不用確認；從外面連進來才需要，避免別人拿到網址就能開你家的電器。</p>
+        )}
+      </div>
+    </main>
   );
+}
+
+// 解鎖按鈕用這台裝置自己的說法：iPhone 是 Face ID、Mac 是 Touch ID、Windows 是 Windows Hello
+function unlockHow(): { word: string; desc: string } {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { word: "Face ID", desc: "用 Face ID、Touch ID 或密碼確認一次" };
+  if (/Android/i.test(ua)) return { word: "指紋", desc: "用指紋、臉或螢幕鎖確認一次" };
+  if (/Windows/i.test(ua)) return { word: "Windows Hello", desc: "用這台電腦的 Windows Hello、指紋或 PIN 確認一次" };
+  if (/Macintosh/i.test(ua)) return { word: "Touch ID", desc: "用這台電腦的 Touch ID 或密碼確認一次" };
+  return { word: "指紋", desc: "用這台裝置的指紋、臉或螢幕鎖確認一次" };
+}
+
+function idleText(sec: number): string {
+  const m = Math.round(sec / 60);
+  if (m >= 1440 && m % 1440 === 0) return `${m / 1440} 天`;
+  if (m >= 60 && m % 60 === 0) return `${m / 60} 小時`;
+  return `${m} 分鐘`;
 }
 
 function Center({ children }: { children: ReactNode }) {
