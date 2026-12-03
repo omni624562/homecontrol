@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { track } from "@/lib/usage";
-import { TodoCard } from "@/components/todo-card";
+import { TodoBanner, TodoBell, useTodos } from "@/components/todo-card";
 import { SummaryCard } from "@/components/clip-player";
 import { DndContext, KeyboardSensor, PointerSensor, closestCorners, useDroppable, useSensor, useSensors, type DragEndEvent, type DragOverEvent, MeasuringStrategy } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -136,6 +136,8 @@ export function HomePage() {
   const [confirm, setConfirm] = useState<Plug | null>(null);
   const [allOff, setAllOff] = useState(false);
   const [sheet, setSheet] = useState<"weather" | LifeTopic | null>(null);
+  const todos = useTodos();
+  const [todoOpen, setTodoOpen] = useState(false);
   const [leave, setLeave] = useState(false);
   const [night, setNight] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
@@ -477,6 +479,7 @@ export function HomePage() {
         chips={compact ? <>{sceneBar}{sep}{headChips}</> : headChips}
         chipsClassName={compact ? "xl:justify-start" : look === "tech" ? "xl:justify-start xl:[&>:first-child]:ml-auto" : undefined}
         actions={<>
+          <TodoBell t={todos} open={todoOpen} onOpenChange={setTodoOpen} />
           {isEvening && (
             <Button variant="outline" className="h-9 rounded-full bg-background" onClick={() => setNight(true)} title="晚安：睡前還開著的電器、明天的天氣">
               <Moon /><span className="max-sm:sr-only">晚安</span>
@@ -492,7 +495,7 @@ export function HomePage() {
       />
       <div className="mx-auto max-w-[112rem] px-4 pt-2 sm:px-6 lg:px-8">
         <MorningCard onLeave={() => setLeave(true)} onSheet={setSheet} />
-        <TodoCard />
+        <TodoBanner t={todos} onOpen={() => setTodoOpen(true)} />
         <SummaryCard />
         {/* 不放進標題列時：在畫面外量情境按鈕要多寬，用來判斷放不放得下 */}
         {!compact && <div aria-hidden className="pointer-events-none invisible fixed top-0 -left-[9999px]">{sceneBar}</div>}
