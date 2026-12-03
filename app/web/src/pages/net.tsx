@@ -392,13 +392,10 @@ export function NetPage() {
           </div>
         )}
         {tab === "quality" && (
-          <div className="space-y-4">
-            {/* 網路監測：健康、設定被改、外網品質、AdGuard */}
-            <NetWatch />
-            <NCard icon={Stethoscope} title="插座連線">
+          // 網路監測、外網品質、AdGuard；插座連線放左欄網路監測下面
+          <NetWatch side={<NCard icon={Stethoscope} title="插座連線">
               <PlugHealth />
-            </NCard>
-          </div>
+            </NCard>} />
         )}
         {tab === "log" && (
           <div className="grid items-start gap-4 lg:grid-cols-2">
