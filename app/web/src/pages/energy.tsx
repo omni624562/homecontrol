@@ -47,6 +47,17 @@ function CardTitle({ title, end }: { title: string; end?: ReactNode }) {
   );
 }
 
+// 收起來的卡片：一行，點了展開
+function Fold({ title, sub, onClick }: { title: string; sub: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-expanded={false} className="flex w-full items-center gap-3 rounded-xl border bg-card px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5">
+      <span className="font-bold">{title}</span>
+      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{sub}</span>
+      <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+    </button>
+  );
+}
+
 function Kpi({ label, value, sub, tone, extra, cell }: { label: string; value: ReactNode; sub: ReactNode; tone?: "up" | "down"; extra?: ReactNode; cell?: boolean }) {
   const body = (
     <>
@@ -133,6 +144,8 @@ export function EnergyPage() {
   const [range, setRange] = useState<"days" | "months">("days");
   const [dev, setDev] = useState<string | null>(null);
   const [heatTip, setHeatTip] = useState<string | null>(null);
+  const [openHeat, setOpenHeat] = useState(false);
+  const [openRoom, setOpenRoom] = useState(false);
   const [pickDay, setPickDay] = useState<number | null>(null);
   const tech = useLook() === "tech";
   // 手機上熱力圖放不下：先捲到最右邊（最近的日子）
@@ -141,7 +154,7 @@ export function EnergyPage() {
   useEffect(() => {
     const el = heatRef.current;
     if (el) el.scrollLeft = el.scrollWidth;
-  }, [hasE]);
+  }, [hasE, openHeat]);
 
   // 使用時間比上個月同期少：噴一次彩帶（同一天只噴一次）
   const fun = useFun();
@@ -254,11 +267,15 @@ export function EnergyPage() {
             </Card>
 
             {/* 每天開機時數：裝置 × 30 天 */}
+            {!openHeat ? (
+              <Fold onClick={() => setOpenHeat(true)} title="每天開機時數" sub={`${known.length} 個裝置 × ${e.days.length} 天，看哪天開了多久`} />
+            ) : (
             <Card className="flex-1 gap-0 overflow-hidden py-0">
               <CardTitle
                 title="每天開機時數"
                 end={
                   <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" aria-hidden>
+                    <button type="button" onClick={() => setOpenHeat(false)} className="mr-2 rounded-md px-2 py-1 text-sm hover:bg-background">收起來</button>
                     0
                     {[0.15, 0.4, 0.7, 1].map((a) => <i key={a} className="size-3.5 rounded-[3px] bg-primary" style={{ opacity: a }} />)}
                     24 小時
@@ -282,11 +299,15 @@ export function EnergyPage() {
                 </div>
               </div>
             </Card>
+            )}
           </div>
           <div className="flex min-w-0 flex-col gap-4">
-            {/* 依區域：一區一行 */}
+            {/* 依區域：一區一行；平常收成一行 */}
+            {!openRoom ? (
+              <Fold onClick={() => setOpenRoom(true)} title="本月依區域" sub={[...rooms].sort((a, b) => b.h - a.h).slice(0, 3).map((r) => `${r.name} ${fmt((r.h / rtotal) * 100)}%`).join("・")} />
+            ) : (
             <Card className="gap-0 overflow-hidden py-0">
-              <CardTitle title="本月依區域" end={<span className="text-sm text-muted-foreground tabular-nums">共 {fmt(rtotal, 0)} 小時</span>} />
+              <CardTitle title="本月依區域" end={<><span className="text-sm text-muted-foreground tabular-nums">共 {fmt(rtotal, 0)} 小時</span><button type="button" onClick={() => setOpenRoom(false)} className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-background">收起來</button></>} />
               <div className="grid grid-cols-[auto_minmax(2rem,1fr)_auto] items-center gap-x-3 gap-y-2.5 px-4 py-3.5 sm:px-5">
                 {rooms.map((r) => (
                   <Fragment key={r.name}>
@@ -297,6 +318,7 @@ export function EnergyPage() {
                 ))}
               </div>
             </Card>
+            )}
 
             {/* 重點與提醒 */}
             <Card className="flex-1 gap-0 overflow-hidden py-0">

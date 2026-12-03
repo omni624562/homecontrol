@@ -55,7 +55,7 @@ POST …/auth/options、…/auth {"credential"} 驗證
 GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證（不用配對）
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
 GET  /api/netwatch          網路監測（健康、設定被改、外網品質、AdGuard）；POST /api/netwatch/check 重新檢查、
-                            POST /api/netwatch/accept {"id"} 這是我改的、POST /api/netwatch/speedtest 現在測速
+                            POST /api/netwatch/accept {"id"} 這是我改的、GET/POST /api/todo/snooze 首頁鈴鐺先不用提醒、POST /api/netwatch/speedtest 現在測速
 POST /api/backup            立刻備份 data/
 
 除了 /api/auth*、/api/health、/api/tls/ca.crt，所有 /api/ 都要先配對（樹莓派本機除外）。
@@ -95,6 +95,7 @@ from .codes import OneTimeCodes
 from . import devkey as devkeymod
 from . import passkey as passkeymod
 from . import push as pushmod
+from .todosnooze import TodoSnooze
 from . import camera as camera_mod
 from . import vision as vision_mod
 from . import segment as segment_mod
@@ -126,6 +127,7 @@ hub.assistant = assistant
 auth = authmod.Auth(DATA_DIR)
 passkeys = passkeymod.Passkeys(DATA_DIR)  # 從外面連一律要按指紋
 proofs = devkeymod.Proofs()  # 裝置金鑰：外面來的連線要有用它簽出來的短期通行證
+todo_snooze = TodoSnooze(DATA_DIR)  # 首頁鈴鐺「先不用提醒」
 push = pushmod.Push(DATA_DIR)  # 網頁推播：把驗證碼送回同一台裝置
 _LOGGER = logging.getLogger(__name__)
 
@@ -3116,6 +3118,24 @@ async def netwatch_accept(body: dict = Body(...)) -> dict[str, Any]:
     except ValueError as err:
         raise HTTPException(400, str(err)) from err
     return hub.netwatch.status()
+
+
+@app.get("/api/todo/snooze")
+async def todo_snooze_get() -> dict[str, Any]:
+    """首頁鈴鐺裡被按「先不用提醒」的項目：{key: {tone, n, until}}。"""
+    return {"items": todo_snooze.list()}
+
+
+@app.post("/api/todo/snooze")
+async def todo_snooze_set(body: dict = Body(...)) -> dict[str, Any]:
+    """{"key", "tone", "n", "days"} 先不用提醒；{"key", "clear": true} 取消。變嚴重或數字變大會再出現。"""
+    key = str(body.get("key") or "")
+    try:
+        if body.get("clear"):
+            return {"items": todo_snooze.clear(key)}
+        return {"items": todo_snooze.snooze(key, str(body.get("tone") or ""), float(body.get("n") or 0), float(body.get("days") or 30))}
+    except (TypeError, ValueError) as err:
+        raise HTTPException(400, str(err)) from err
 
 
 @app.post("/api/netwatch/speedtest")
