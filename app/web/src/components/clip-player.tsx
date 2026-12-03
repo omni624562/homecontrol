@@ -1,7 +1,7 @@
 // 錄影：播放視窗（紀錄、摘要、找錄影都用這個）、首頁「昨天門口」卡片、攝影機頁「回放」（找錄影＋時間軸）
 // 影片都在 Jetson（錄影機）上，經過樹莓派檢查權限才拿得到；只有「可以看攝影機」的裝置看得到
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Film, Images, Loader2, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Film, Images, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -129,6 +129,7 @@ const short = (label: string, cam: string) => label.replace(new RegExp(`^${cam}`
 export function SummaryCard() {
   const [s, setS] = useState<Summary | null>(null);
   const [play, setPlay] = useState<ClipTarget | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   useEffect(() => {
     let n = 0;
     let t: ReturnType<typeof setTimeout>;
@@ -141,39 +142,49 @@ export function SummaryCard() {
   }, []);
   const cams = (s?.cams || []).filter((c) => c.role === "entry" && Object.keys(c.counts).length);
   if (!cams.length) return null;
+  // 平常收成一行；有陌生人、跌倒、半夜有人這類要注意的才自動打開
+  const urgent = (c: CamSummary) => c.highlights.some((h) => h.kind === "stranger" || h.kind === "fall" || h.kind === "night");
+  const isOpen = (c: CamSummary) => open[c.id] ?? urgent(c);
   return (
     <>
       {cams.map((c) => (
-        <Card key={c.id} className="mb-4 gap-3 p-4">
-          <div className="flex items-baseline justify-between gap-2">
+        <Card key={c.id} className={cn("mb-4 gap-0 overflow-hidden py-0", urgent(c) && "border-red-300 dark:border-red-500/40")}>
+          <button type="button" onClick={() => setOpen((o) => ({ ...o, [c.id]: !isOpen(c) }))} aria-expanded={isOpen(c)}
+            className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <span className="font-semibold">昨天{c.name}</span>
-            <span className="text-xs text-muted-foreground">{c.indexed ? "全天錄影分析" : "依偵測紀錄（錄影還沒分析）"}</span>
-          </div>
-          <div className="grid grid-cols-4 gap-2">
-            {tiles(c).map(([k, v]) => (
-              <div key={k} className="rounded-lg border bg-muted/40 px-1 py-1.5 text-center">
-                <div className="text-lg font-bold tabular-nums">{v}</div>
-                <div className="truncate text-[11px] text-muted-foreground">{short(k, c.name)}</div>
+            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{tiles(c).map(([k, v]) => `${short(k, c.name)} ${v}`).join("・")}</span>
+            <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", isOpen(c) && "rotate-180")} />
+          </button>
+          {isOpen(c) && (
+            <div className="space-y-3 border-t px-4 py-3">
+              <div className="text-xs text-muted-foreground">{c.indexed ? "全天錄影分析" : "依偵測紀錄（錄影還沒分析）"}</div>
+              <div className="grid grid-cols-4 gap-2">
+                {tiles(c).map(([k, v]) => (
+                  <div key={k} className="rounded-lg border bg-muted/40 px-1 py-1.5 text-center">
+                    <div className="text-lg font-bold tabular-nums">{v}</div>
+                    <div className="truncate text-[11px] text-muted-foreground">{short(k, c.name)}</div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          {s?.story && c === cams[0] && <p className="border-l-2 border-orange-500 pl-2.5 text-sm leading-relaxed">{s.story}</p>}
-          {c.highlights.length ? (
-            <ul className="divide-y">
-              {c.highlights.map((h) => (
-                <li key={`${h.kind}${h.t}`}>
-                  <button type="button" onClick={() => setPlay({ cam: c.id, t: h.t, title: `${c.name}：${short(h.text, c.name)}`, photos: h.id && h.thumb ? { id: h.id, frames: 3 } : undefined })}
-                    className="flex w-full items-center gap-3 py-2 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <span className="w-11 shrink-0 text-sm tabular-nums text-muted-foreground">{hm(h.t)}</span>
-                    <span className={cn("size-2.5 shrink-0 rounded-full", TONE[h.kind])} aria-hidden />
-                    <span className="min-w-0 flex-1 text-sm">{short(h.text, c.name)}</span>
-                    <img src={`/api/cameras/${c.id}/frame.jpg?t=${Math.round(h.t)}&w=320`} alt="" loading="lazy" className="h-9 w-16 shrink-0 rounded object-cover bg-muted" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-sm text-muted-foreground">昨天{c.name}沒什麼特別的事。</p>}
-          {c.more > 0 && <p className="text-xs text-muted-foreground">還有 {c.more} 件，到攝影機頁的「回放」看。</p>}
+              {s?.story && c === cams[0] && <p className="border-l-2 border-orange-500 pl-2.5 text-sm leading-relaxed">{s.story}</p>}
+              {c.highlights.length ? (
+                <ul className="divide-y">
+                  {c.highlights.map((h) => (
+                    <li key={`${h.kind}${h.t}`}>
+                      <button type="button" onClick={() => setPlay({ cam: c.id, t: h.t, title: `${c.name}：${short(h.text, c.name)}`, photos: h.id && h.thumb ? { id: h.id, frames: 3 } : undefined })}
+                        className="flex w-full items-center gap-3 py-2 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <span className="w-11 shrink-0 text-sm tabular-nums text-muted-foreground">{hm(h.t)}</span>
+                        <span className={cn("size-2.5 shrink-0 rounded-full", TONE[h.kind])} aria-hidden />
+                        <span className="min-w-0 flex-1 text-sm">{short(h.text, c.name)}</span>
+                        <img src={`/api/cameras/${c.id}/frame.jpg?t=${Math.round(h.t)}&w=320`} alt="" loading="lazy" className="h-9 w-16 shrink-0 rounded object-cover bg-muted" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-muted-foreground">昨天{c.name}沒什麼特別的事。</p>}
+              {c.more > 0 && <p className="text-xs text-muted-foreground">還有 {c.more} 件，到攝影機頁的「回放」看。</p>}
+            </div>
+          )}
         </Card>
       ))}
       <ClipPlayer target={play} onClose={() => setPlay(null)} />
