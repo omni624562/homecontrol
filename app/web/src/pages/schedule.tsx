@@ -157,6 +157,7 @@ export function SchedulePage() {
   const [kasa, setKasa] = useState<KasaOpen>(null);
   const [away, setAway] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [showIdeas, setShowIdeas] = useState(false);
   const tech = useLook() === "tech";
   // 按下開關先顯示新的狀態，等伺服器更新
   const [flip, setFlip] = useState<Record<string, boolean>>({});
@@ -250,7 +251,7 @@ export function SchedulePage() {
   if (c.rain && state.schedules.some((x) => x.skip_rain)) calParts.push(`下雨：${c.rain}`);
 
   const ideasCard = ideas?.configured && ideas.items.length > 0 && <IdeasCard info={ideas} setInfo={setIdeas} />;
-  const habitCard = ideasCard || (habits.length > 0 && (
+  const fullIdeas = ideasCard || (habits.length > 0 && (
     <Card className="gap-0 overflow-hidden py-0">
       <CardHead icon={History} title="建議的排程" end={<Badge variant="secondary">{habits.length}</Badge>} />
       <div className="divide-y px-4 sm:px-5">
@@ -281,6 +282,15 @@ export function SchedulePage() {
       </div>
       <Foot>從你手動開關的紀錄找出來的（App、Google Home、插座上的按鈕都算）。按「不用」之後就不會再建議這一條。</Foot>
     </Card>
+  ));
+  // 建議的排程：平常收成一行，點了才展開
+  const ideaN = ideasCard ? ideas!.items.length : habits.length;
+  const habitCard = fullIdeas && (showIdeas ? fullIdeas : (
+    <button type="button" onClick={() => setShowIdeas(true)} className="flex w-full items-center gap-3 rounded-xl border bg-card px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <History className="size-5 shrink-0 text-primary" />
+      <span className="flex-1 font-medium">有 {ideaN} 個建議的排程</span>
+      <span className="text-sm text-muted-foreground">看看</span><ChevronRight className="size-4 text-muted-foreground" />
+    </button>
   ));
 
   const awayCard = (

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Maximize2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Archive, BedDouble, Box, Columns, CookingPot, Droplets, Fan, LampCeiling, LampDesk, LampFloor, Lightbulb, Monitor, Package, RectangleHorizontal, Refrigerator, Sofa, SquareDashed, Table, Tablet, Tv, Utensils, WashingMachine, type LucideIcon, Wifi, WifiOff, X } from "lucide-react";
+import { ChevronDown, AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Maximize2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Archive, BedDouble, Box, Columns, CookingPot, Droplets, Fan, LampCeiling, LampDesk, LampFloor, Lightbulb, Monitor, Package, RectangleHorizontal, Refrigerator, Sofa, SquareDashed, Table, Tablet, Tv, Utensils, WashingMachine, type LucideIcon, Wifi, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -141,6 +141,7 @@ export function MapPage() {
   const [sense, setSense] = useState<MapSense | null>(null);
   const [edit, setEdit] = useState(false);
   const [layer, setLayer] = useState<MapLayer>("signal");
+  const [showLayers, setShowLayers] = useState(false); // 圖層選單平常收起來
   // 平面／立體：記在這台裝置上
   const [view3d, setView3d] = useState(() => { try { return localStorage.getItem("map.3d") === "1"; } catch { return false; } });
   const [layer3d, setLayer3d] = useState<"none" | "signal" | "coverage">("none"); // 立體地圖上疊什麼
@@ -973,8 +974,12 @@ export function MapPage() {
           ) : (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <Segmented label="平面或立體" value={view3d ? "3d" : "2d"} onChange={pickView} options={[["2d", "平面"], ["3d", "立體"]]} />
-              {view3d && <div className="max-w-full overflow-x-auto"><Segmented label="立體地圖上疊什麼" value={layer3d} onChange={setLayer3d} options={[["none", "不疊"], ["signal", "訊號強度"], ["coverage", "預估覆蓋"]]} /></div>}
-              <div className={cn("max-w-full overflow-x-auto", view3d && "hidden")}><Segmented label="圖層" value={layer} onChange={setLayer} options={[["signal", "訊號強度"], ["coverage", "預估覆蓋"], ["motion", "動靜"], ["activity", "活動"]]} /></div>
+              <Button type="button" variant="outline" size="sm" className="h-9" aria-expanded={showLayers} onClick={() => setShowLayers((v) => !v)}>
+                圖層：{view3d ? ({ none: "不疊", signal: "訊號強度", coverage: "預估覆蓋" } as const)[layer3d] : ({ signal: "訊號強度", coverage: "預估覆蓋", motion: "動靜", activity: "活動" } as Record<string, string>)[layer]}
+                <ChevronDown className={cn("transition-transform", showLayers && "rotate-180")} />
+              </Button>
+              {showLayers && view3d && <div className="max-w-full overflow-x-auto"><Segmented label="立體地圖上疊什麼" value={layer3d} onChange={setLayer3d} options={[["none", "不疊"], ["signal", "訊號強度"], ["coverage", "預估覆蓋"]]} /></div>}
+              <div className={cn("max-w-full overflow-x-auto", (view3d || !showLayers) && "hidden")}><Segmented label="圖層" value={layer} onChange={setLayer} options={[["signal", "訊號強度"], ["coverage", "預估覆蓋"], ["motion", "動靜"], ["activity", "活動"]]} /></div>
               <div className={cn("ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground", view3d && "hidden")} aria-hidden>
                 {layer === "activity" ? (
                   <span className="inline-flex items-center gap-1">少{[0.15, 0.35, 0.6, 0.9].map((a) => <i key={a} className="size-3 rounded-sm bg-primary" style={{ opacity: a }} />)}常有人</span>

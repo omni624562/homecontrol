@@ -1,6 +1,6 @@
 // 攝影機頁：每台一張卡片（即時畫面、在做什麼、還差哪一步）；點進去同一頁：畫面＋偵測、要做什麼、紀錄、設定（電腦左右兩欄，手機上面有快速跳轉）
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Cat, ChevronLeft, ChevronRight, DoorOpen, Ear, HeartPulse, Lightbulb, Loader2, Play, Plus, PowerOff, ScanFace, ShieldAlert, Trash2, UserRoundX } from "lucide-react";
+import { ChevronDown, Cat, ChevronLeft, ChevronRight, DoorOpen, Ear, HeartPulse, Lightbulb, Loader2, Play, Plus, PowerOff, ScanFace, ShieldAlert, Trash2, UserRoundX } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -480,13 +480,16 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setRules, setCams, upd, 
                 {info.usual != null ? `平常白天最久大約 ${info.usual} 分鐘沒走動（學了 ${info.learned} 天）` : `還在學平常的作息（${info.learned}/3 天），先用 ${info.threshold / 60} 小時`}
                 {info.watching ? `・現在 ${info.gap} 分鐘沒動，${info.threshold} 分鐘會通知` : "・現在不在時段內或沒人在家"}
               </p>
-              <div className="flex h-9 items-end gap-1" aria-label="過去 7 天每天最久沒走動的時間">
+              <details className="group">
+              <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">過去 7 天每天最久沒走動的時間</summary>
+              <div className="flex h-9 items-end gap-1 pt-1" aria-label="過去 7 天每天最久沒走動的時間">
                 {info.week.map((w, i) => {
                   const mx = Math.max(info.threshold, ...info.week.map((x) => x.max || 0));
                   return <i key={w.d} title={`${w.d.slice(5)}：${w.max ?? "—"} 分鐘`} className={cn("flex-1 rounded-sm", i === 6 ? "bg-amber-500" : "bg-primary/30")} style={{ height: `${Math.max(6, ((w.max || 0) / mx) * 100)}%` }} />;
                 })}
               </div>
-              <p className="text-xs text-muted-foreground">過去 7 天每天最久沒走動的時間；橘色是今天</p>
+              <p className="text-xs text-muted-foreground">橘色是今天</p>
+              </details>
             </div>
           )}
         </Task>
@@ -650,6 +653,7 @@ function LogTab({ faces, cam }: { faces: FaceRep | null; cam: Cam }) {
 // 活動熱圖：畫面上哪裡最常有人（Jetson 追蹤到的腳的位置）；只有數字，沒有存畫面
 function HeatCard({ cam }: { cam: Cam }) {
   const [range, setRange] = useState<"today" | "week">("today");
+  const [open, setOpen] = useState(false);
   const [d, setD] = useState<{ grid: number[]; gw: number; gh: number; seconds: number } | null>(null);
   useEffect(() => {
     api<{ cams: Record<string, { grid: number[]; gw: number; gh: number; seconds: number }> }>("GET", `/api/activity?range=${range}`)
@@ -657,10 +661,18 @@ function HeatCard({ cam }: { cam: Cam }) {
   }, [cam.id, range]);
   if (!d || !d.grid.some((v) => v > 0)) return null;
   const max = Math.max(...d.grid);
+  const secs = d.seconds >= 3600 ? `${(d.seconds / 3600).toFixed(1)} 小時` : `${Math.round(d.seconds / 60)} 分鐘`;
+  // 平常收起來，只顯示一行
+  if (!open)
+    return (
+      <button type="button" onClick={() => setOpen(true)} aria-expanded={false} className="flex w-full items-center gap-2 rounded-xl border bg-card px-4 py-3 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span className="font-semibold">活動熱圖</span><span className="flex-1 text-muted-foreground">{range === "today" ? "今天" : "這週"}有人 {secs}・畫面上哪裡最常有人</span><ChevronDown className="size-4 text-muted-foreground" />
+      </button>
+    );
   return (
     <Card className="gap-3 p-4">
       <div className="flex items-center gap-2">
-        <span className="flex-1 font-semibold">活動熱圖<span className="ml-2 text-sm font-normal text-muted-foreground">有人 {d.seconds >= 3600 ? `${(d.seconds / 3600).toFixed(1)} 小時` : `${Math.round(d.seconds / 60)} 分鐘`}</span></span>
+        <button type="button" onClick={() => setOpen(false)} aria-expanded className="flex flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ChevronDown className="size-4 rotate-180 text-muted-foreground" /><span className="font-semibold">活動熱圖<span className="ml-2 text-sm font-normal text-muted-foreground">有人 {secs}</span></span></button>
         {(["today", "week"] as const).map((k) => (
           <button key={k} type="button" aria-pressed={range === k} onClick={() => setRange(k)}
             className={cn("rounded-full border px-2.5 py-0.5 text-xs", range === k ? "border-primary bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted")}>{k === "today" ? "今天" : "這週"}</button>
