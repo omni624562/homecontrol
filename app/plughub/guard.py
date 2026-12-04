@@ -79,7 +79,8 @@ JUDGE_SYSTEM = """你是家用伺服器（家庭中控）的資安助手。使�
 
 def is_bait(path: str) -> bool:
     p = path.lower()
-    return p.startswith(BAIT) or p.split("?")[0].endswith(BAIT_END) or "/../" in p or "%2e%2e" in p
+    # AI 工具的連接口（/mcp、/v1/chat…）這個系統也沒有：會來找的只有掃描程式
+    return p.startswith(BAIT) or p.startswith(_CAT_AI) or p.split("?")[0].endswith(BAIT_END) or "/../" in p or "%2e%2e" in p
 
 
 def _vcard(entity: dict[str, Any], field: str) -> str | None:
