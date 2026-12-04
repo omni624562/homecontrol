@@ -72,7 +72,10 @@ export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: 
       </div>
     );
   }
-  const names = (acc.viewers || []).map((v) => v.name);
+  // 已移除的裝置不一個一個列，合成一句「另有 N 台已移除的裝置」
+  const gone = (acc.viewers || []).filter((v) => v.name === "已移除的裝置").length;
+  const names = (acc.viewers || []).filter((v) => v.name !== "已移除的裝置").map((v) => v.name);
+  if (gone) names.push(`另有 ${gone} 台已移除的裝置`);
   return (
     <div className="flex flex-wrap items-center gap-2 px-4 pt-3 sm:px-5">
       <span className="min-w-0 flex-1 basis-56">

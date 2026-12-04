@@ -481,15 +481,15 @@ export function HomePage() {
         actions={<>
           <TodoBell t={todos} open={todoOpen} onOpenChange={setTodoOpen} />
           {isEvening && (
-            <Button variant="outline" className="h-9 rounded-full bg-background" onClick={() => setNight(true)} title="晚安：睡前還開著的電器、明天的天氣">
+            <Button variant="outline" className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0" onClick={() => setNight(true)} title="晚安：睡前還開著的電器、明天的天氣">
               <Moon /><span className="max-sm:sr-only">晚安</span>
             </Button>
           )}
-          <Button variant="outline" className="h-9 rounded-full bg-background" onClick={() => setLeave(true)} title="出門前檢查：還開著的電器、要不要帶傘、垃圾車、停水停電">
+          <Button variant="outline" className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0" onClick={() => setLeave(true)} title="出門前檢查：還開著的電器、要不要帶傘、垃圾車、停水停電">
             <DoorOpen /><span className="max-sm:sr-only">出門前檢查</span>
           </Button>
-          <Button variant="outline" asChild className="h-9 rounded-full bg-background">
-            <a href="#edit" title="排順序、換區域、改情境"><Pencil />編輯</a>
+          <Button variant="outline" asChild className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0">
+            <a href="#edit" title="排順序、換區域、改情境" aria-label="編輯"><Pencil /><span className="max-sm:sr-only">編輯</span></a>
           </Button>
         </>}
       />

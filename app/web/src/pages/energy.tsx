@@ -256,7 +256,7 @@ export function EnergyPage() {
             {/* 趨勢 */}
             <Card className="gap-0 overflow-hidden py-0">
               <CardTitle
-                title="開機時數（小時）"
+                title="開機時數"
                 end={<div className="w-56"><Segmented label="期間" value={range} onChange={setRange} options={[["days", "近 30 天"], ["months", "近 12 個月"]]} /></div>}
               />
               <div className="px-4 pt-3 pb-4 sm:px-5">
