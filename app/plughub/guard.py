@@ -15,6 +15,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import re
 import os
 import time
 from pathlib import Path
@@ -48,10 +49,12 @@ INFO_TTL = 30 * 86400
 RDAP = "https://rdap.org/ip/"  # 公開的 IP 登記資料查詢（會轉到負責那一段 IP 的機構）
 DAILY_KEEP = 90  # 每天一筆統計，留幾天
 DAILY_IPS = 500  # 一天最多記幾個來源（被大量不同來源灌時不讓檔案一直長）
+BAN_MERGE_S = 600  # 封鎖和它的原因相隔多久內，紀錄裡併成一列
 MINE_TTL = 30 * 86400  # 「是家人」記多久
 
 # 被試的網址在找什麼
-CAT_TEXT = {"device": "路由器、VPN 設備的漏洞", "ai": "AI 工具的連接口", "web": "網站程式、設定檔", "auth": "家裡的登入流程", "look": "隨便看看有沒有網站"}
+CAT_TEXT = {"file": "偷讀主機上的系統檔案", "device": "路由器、VPN 設備的漏洞", "ai": "AI 工具的連接口", "web": "網站程式、設定檔", "auth": "家裡的登入流程", "look": "隨便看看有沒有網站"}
+_CAT_FILE = ("../", "..\\", "%2e%2e", "/etc/passwd", "/etc/shadow", "/proc/self", "win.ini", "boot.ini")  # 想跳出網站資料夾去讀主機的檔案
 _CAT_DEVICE = ("/cgi-bin", "/goform", "/boaform", "/hnap", "/remote/login", "/setup.cgi", "/login.cgi", "sbin/", "/owa", "/ecp", "/autodiscover",
                "/sslvpn", "/vpn", "/dana-", "/global-protect", "/+cscoe+", "/system.html", "/webfig", "/onvif", "/device.rsp", "/hudson", "/manager/html")
 _CAT_AI = ("/mcp", "/api/mcp", "/sse", "/v1/models", "/v1/chat", "/api/tags", "/api/generate", "/ollama", "/openai", "/llm", "/.well-known/mcp")
@@ -86,6 +89,19 @@ def _vcard(entity: dict[str, Any], field: str) -> str | None:
         return None
 
 
+_HANDLE = re.compile(r"(?i)^(?:mnt-)?([a-z0-9][a-z0-9_-]*?)(?:-mnt)?$")
+
+
+def tidy_org(org: str | None) -> str | None:
+    """登記資料只寫維護帳號代號（像 MNT-NETERRA、netutils-mnt）時，拿掉 mnt 標成代號，不要看起來像公司名。"""
+    if not org:
+        return org
+    m = _HANDLE.match(org)
+    if m and ("mnt" in org.lower().replace(m.group(1).lower(), "", 1)):
+        return f"{m.group(1)}（只登記代號）"
+    return org
+
+
 def parse_rdap(d: dict[str, Any]) -> dict[str, Any]:
     """從 RDAP 的回答挑出看得懂的：網段名稱、國家、單位、檢舉信箱。對方機構填的字，一律截短、只當資料。"""
     def walk(ents: Any, depth: int = 0):
@@ -99,7 +115,7 @@ def parse_rdap(d: dict[str, Any]) -> dict[str, Any]:
     role = lambda r: next((e for e in ents if r in (e.get("roles") or [])), None)  # noqa: E731
     abuse, owner = role("abuse"), role("registrant") or role("administrative")
     clean = lambda s: " ".join(str(s).split())[:60] if s else None  # noqa: E731
-    out = {"name": clean(d.get("name")), "country": clean(d.get("country")), "org": clean(_vcard(owner, "fn")) if owner else None,
+    out = {"name": clean(d.get("name")), "country": clean(d.get("country")), "org": tidy_org(clean(_vcard(owner, "fn"))) if owner else None,
            "abuse": clean(_vcard(abuse, "email")) if abuse else None}
     return {k: v for k, v in out.items() if v}
 
@@ -117,10 +133,12 @@ def lookup(ip: str, timeout: float = 8.0) -> dict[str, Any]:
 
 
 def path_cat(path: str | None, kind: str = "") -> str:
-    """這次在找什麼：路由器/VPN 漏洞、AI 工具、網站程式、家裡的登入流程，其他算隨便看看。"""
+    """這次在找什麼：偷讀系統檔案、路由器/VPN 漏洞、AI 工具、網站程式、家裡的登入流程，其他算隨便看看。"""
     if kind in STRONG or kind == "link":
         return "auth"
     p = (path or "").lower()
+    if any(x in p for x in _CAT_FILE):
+        return "file"
     if p.startswith("/api/auth") or p.startswith("/api/passkeys"):
         return "auth"
     if any(x in p for x in _CAT_DEVICE) or "logincheck" in p:
@@ -158,18 +176,19 @@ async def judge(assistant: Any, log: list[dict[str, Any]], info: dict[str, Any] 
     st = assistant.status()
     if st["cap"] and st["month_usd"] >= st["cap"]:
         raise RuntimeError("這個月問家裡的費用到上限了")
-    rows = [{"time": time.strftime("%m/%d %H:%M", time.localtime(e["t"])), "from": e["ip"], "what": KIND_TEXT.get(e["kind"], e["kind"]),
+    rows = [{"time": time.strftime("%m/%d %H:%M", time.localtime(e["t"])), "from": e["ip"], "what": "家人的裝置登入成功（正常）" if e["kind"] == "login" else KIND_TEXT.get(e["kind"], e["kind"]),
              "times": e["n"], **({"device": e["device"]} if e.get("device") else {}), **({"paths": e["paths"]} if e.get("paths") else {}),
              **({"registered_to": info[e["ip"]]} if info and e["ip"] in info else {})}
             for e in log[-40:]]
     client = anthropic.AsyncAnthropic(api_key=assistant._secrets().get("anthropic_api_key"), timeout=30.0,
                                       base_url=assistant._secrets().get("anthropic_base_url") or None)
-    msg = await client.messages.create(model=st["model"], max_tokens=400, system=JUDGE_SYSTEM,
+    # 新模型會先想一下：token 給夠、effort 設低，不然全花在想、沒有字回來
+    msg = await client.messages.create(model=st["model"], max_tokens=2000, output_config={"effort": "low"}, system=JUDGE_SYSTEM,
                                        messages=[{"role": "user", "content": "最近的紀錄（舊到新）：\n" + json.dumps(rows, ensure_ascii=False)}])
     usd = assistant._track(st["model"], msg.usage)
     text = " ".join("".join(b.text for b in msg.content if b.type == "text").split())[:300]
     if not text:
-        raise RuntimeError("Claude 沒有回答")
+        raise RuntimeError(f"Claude 沒有回答（{msg.stop_reason}）")
     return text, usd
 
 
@@ -201,11 +220,19 @@ class Guard:
             self.bans = {k: v for k, v in (d.get("bans") or {}).items() if isinstance(v, dict) and v.get("until")}
             self.ai = d.get("ai") is True
             self.info = {k: v for k, v in (d.get("info") or {}).items() if isinstance(v, dict)}
+            for v in self.info.values():  # 舊的查詢結果也整理一次
+                if v.get("org"):
+                    v["org"] = tidy_org(v["org"])
             self.ai_last = d.get("ai_last") if isinstance(d.get("ai_last"), dict) else None
             self.daily = {k: v for k, v in (d.get("daily") or {}).items() if isinstance(v, dict)}
             self.mine = {k: float(v) for k, v in (d.get("mine") or {}).items() if isinstance(v, (int, float))}
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+        for d in self.daily.values():  # 以前被算成「隨便看看」的偷讀系統檔案，改到新的一類
+            for b in (d.get("blocked") or {}).values():
+                ps, c = b.get("p") or [], b.get("c") or {}
+                if c.get("look") and ps and all(path_cat(x) == "file" for x in ps):
+                    c["file"] = c.get("file", 0) + c.pop("look")
         if not self.daily and self.log:  # 第一次有每日統計：先用手上的紀錄補
             for e in self.log:
                 for _ in range(int(e.get("n") or 1)):
@@ -250,11 +277,27 @@ class Guard:
     def public(self) -> dict[str, Any]:
         now = self.clock()
         who = lambda ip: {"info": {k: v for k, v in self.info[ip].items() if k != "t"}} if ip in self.info else {}  # noqa: E731
-        return {"log": [{**e, "text": KIND_TEXT.get(e["kind"], e["kind"]), **who(e["ip"])} for e in reversed(self.log)],
+        return {"log": self._merged(who),
                 "bans": sorted(({"ip": ip, "left": round(b["until"] - now), "times": b.get("times", 1), **who(ip)} for ip, b in self.bans.items() if b["until"] > now),
                                key=lambda b: -b["left"]),
                 "today": sum(e["n"] for e in self.log if e["kind"] not in ("ban", "login") and now - e["t"] < 86400),
                 "ai": self.ai, "ai_last": self.ai_last, "limit": LIMIT, "window": WINDOW}
+
+    def _merged(self, who: Callable[[str], dict[str, Any]]) -> list[dict[str, Any]]:
+        """新到舊；「封鎖」併進同一個來源剛剛那筆（例如「踩到誘餌網址，已封鎖」），不要同一件事列兩次。"""
+        rows = [{**e, "text": KIND_TEXT.get(e["kind"], e["kind"]), **who(e["ip"])} for e in reversed(self.log)]
+        out: list[dict[str, Any]] = []
+        for i, r in enumerate(rows):
+            if r.get("_used"):
+                continue
+            if r["kind"] == "ban":
+                cause = next((x for x in rows[i + 1:i + 8] if not x.get("_used") and x["ip"] == r["ip"] and x["kind"] not in ("ban", "login")
+                              and 0 <= r["t"] - x["t"] <= BAN_MERGE_S), None)
+                if cause:
+                    cause["_used"] = True
+                    r = {**cause, "t": r["t"], "banned": True, "text": cause["text"] + "，已封鎖"}
+            out.append(r)
+        return [{k: v for k, v in r.items() if k != "_used"} for r in out]
 
     # ---- 記 ----
 

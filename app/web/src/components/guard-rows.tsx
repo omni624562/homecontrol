@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface Who { name?: string; country?: string; org?: string; abuse?: string }
-interface GuardEvent { t: number; ip: string; kind: string; n: number; device?: string; text: string; paths?: string[]; info?: Who }
+interface GuardEvent { t: number; ip: string; kind: string; n: number; device?: string; text: string; banned?: boolean; paths?: string[]; info?: Who }
 interface GuardInfo {
   log: GuardEvent[];
   bans: { ip: string; left: number; times: number; info?: Who }[];
@@ -57,7 +57,7 @@ export function GuardRows() {
   );
   const alarm = g.log.some((e) => !!e.device && STRONG.includes(e.kind) && e.n >= 3 && Date.now() / 1000 - e.t < 86400);
   const tag = (e: GuardEvent): [string, string] =>
-    e.kind === "login" ? ["進來", GOOD] : e.kind === "ban" ? ["封鎖", BAD] : e.device && STRONG.includes(e.kind) && e.n >= 3 ? ["注意", BAD] : ["擋下", WARN];
+    e.kind === "login" ? ["進來", GOOD] : e.kind === "ban" || e.banned ? ["封鎖", BAD] : e.device && STRONG.includes(e.kind) && e.n >= 3 ? ["注意", BAD] : ["擋下", WARN];
   return (
     <div className="px-4 py-3.5 sm:px-5">
       <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); if (!open) load(); }} className="flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
