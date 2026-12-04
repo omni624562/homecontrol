@@ -59,7 +59,7 @@ function AreaCard({ area, tone, rows }: { area: Area; tone: Tone; rows: Row[] })
   const { title, icon: I } = AREAS[area];
   const [word, cls] = PILL[tone];
   return (
-    <a href={`#status/${area}`} className="group flex h-full flex-col rounded-2xl border bg-card p-5 text-card-foreground shadow-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <a href={`#status/${area}`} className="group flex h-full flex-col rounded-xl border bg-card p-5 text-card-foreground shadow-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted"><I className="size-5 text-muted-foreground" aria-hidden /></span>
         <h2 className="min-w-0 flex-1 text-lg font-semibold">{title}</h2>
@@ -168,7 +168,7 @@ function Verdict({ issues }: { issues: { text: string; t?: Tone }[] }) {
   const n = issues.length;
   const bad = issues.some((x) => x.t === "bad");
   return (
-    <div className={cn("flex items-start gap-3 rounded-2xl px-4 py-3.5 sm:px-5",
+    <div className={cn("flex items-start gap-3 rounded-xl px-4 py-3.5 sm:px-5",
       bad ? "bg-red-50 text-red-950 dark:bg-red-500/15 dark:text-red-100" : n ? "bg-amber-50 text-amber-950 dark:bg-amber-500/15 dark:text-amber-100" : "bg-emerald-50 text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100")}>
       {n ? <AlertCircle className="mt-0.5 size-5 shrink-0" aria-hidden /> : <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden />}
       <p className="min-w-0 flex-1 leading-relaxed">
