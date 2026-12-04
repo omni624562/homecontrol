@@ -19,6 +19,7 @@ const load = {
   map: () => import("@/pages/map").then((m) => ({ default: m.MapPage })),
   cameras: () => import("@/pages/cameras").then((m) => ({ default: m.CamerasPage })),
   life: () => import("@/pages/life").then((m) => ({ default: m.LifePage })),
+  status: () => import("@/pages/status").then((m) => ({ default: m.StatusPage })),
 };
 const PAGES = Object.fromEntries(Object.entries(load).map(([k, f]) => [k, lazy(f)])) as Record<keyof typeof load, React.LazyExoticComponent<() => React.JSX.Element>>;
 

@@ -1,6 +1,6 @@
 import { logout, useOutside } from "@/lib/logout";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
+import { Activity, BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { useLook } from "@/lib/look";
 import { useAsk } from "@/components/ask-sheet";
@@ -18,6 +18,7 @@ export const TABS = [
   { key: "schedule", label: "自動化", icon: Zap },
   { key: "energy", label: "使用時間", icon: BarChart3 },
   { key: "net", label: "網路裝置", icon: Wifi },
+  { key: "status", label: "家裡狀況", icon: Activity },
   { key: "settings", label: "設定", icon: Settings },
 ] as const;
 

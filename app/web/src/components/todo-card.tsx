@@ -78,14 +78,14 @@ export function useTodos() {
       const own = (c.kind === "drift" && c.status === "drift") || (c.kind === "failed" && c.status === "bad");
       const act = own
         ? <Button size="sm" variant="outline" className="shrink-0 bg-background" disabled={busy === c.id} onClick={() => accept(c.id)}>{c.kind === "failed" ? "知道了" : "這是我改的"}</Button>
-        : <Go href="#settings/s-net">看細節</Go>;
+        : <Go href="#status/s-net">看細節</Go>;
       const tone: Tone = c.status === "bad" || c.status === "drift" ? "bad" : c.status === "info" ? "info" : "warn";
       all.push({ key: `nw-${c.id}`, tone, title: c.label, why: c.detail, act, snoozable: !own && tone !== "bad" });
     }
     for (const a of guard)
-      all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href="#settings/s-guard">看分析</Go> });
+      all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href="#status/s-guard">看分析</Go> });
     for (const p of plugs.filter((x) => x.level === "bad"))
-      all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#settings/s-plughealth">看建議</Go> });
+      all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/s-plughealth">看建議</Go> });
     const fresh = (net?.clients || []).filter((c) => c.online && !c.plug && !c.label && isRawName(c.name) && c.first && net!.now - c.first < 86400);
     if (fresh.length) all.push({ key: "fresh", tone: "info", n: fresh.length, snoozable: true, title: `${fresh.length} 台新裝置還沒取名字`, why: `第一次連上家裡的網路：${fresh.slice(0, 3).map((c) => netName(c)).join("、")}`, act: <Go href="#net">取名字</Go> });
   }
