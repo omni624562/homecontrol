@@ -3100,7 +3100,7 @@ class Hub(PresenceMixin, OwedMixin):
             key = sched["id"]
             at = self.sched_time(sched, now.date())
             if sched["enabled"] and at and now.weekday() in sched["days"] and self._due(key, at, now):
-                why = self.skip_reason(sched, now.date())
+                why = self.skip_reason(sched, now.date()) or ("沒人在家" if sched.get("need_home") and self.everyone_out() else None)
                 if why:
                     self.sched_skipped[key] = why
                     _LOGGER.info("排程 %s 今天不執行：%s", key, why)

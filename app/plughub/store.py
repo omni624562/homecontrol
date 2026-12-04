@@ -257,6 +257,10 @@ class Store:
                 sched[key] = bool(body[key])
         if "backup" in body:  # 樹莓派離線時由插座接手（寫一份到插座）
             sched["backup"] = bool(body["backup"])
+        if "need_home" in body:  # 全家都出門就跳過
+            sched["need_home"] = bool(body["need_home"])
+        if sched.get("need_home"):  # 插座不知道家裡有沒有人：存進插座的話沒人在家也會照開，所以不備援
+            sched["backup"] = False
         if "duration_s" in body:  # 打開之後多久自動關閉（秒）
             try:
                 dur = int(body["duration_s"] or 0)
