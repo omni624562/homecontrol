@@ -465,6 +465,7 @@ const TLS_STEPS: [string, string[]][] = [
 function TlsCard() {
   const [info, setInfo] = useState<TlsInfo | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
   useEffect(() => { api<TlsInfo>("GET", "/api/tls").then(setInfo).catch(() => {}); }, []);
   if (!info) return null;
   const url = `https://${location.hostname}:${info.port}${location.pathname}${location.hash}`;
@@ -491,13 +492,16 @@ function TlsCard() {
               </div>
             ))}
           </div>
-          <div className="space-y-1 px-4 py-3 text-sm sm:px-5">
+          <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="flex w-full items-center justify-between border-t px-4 py-2.5 text-left text-sm font-medium sm:px-5">
+            憑證細節（網址、到期日、指紋）<ChevronRight className={cn("size-4 text-muted-foreground transition-transform", more && "rotate-90")} />
+          </button>
+          {more && <div className="space-y-1 px-4 pb-3 text-sm sm:px-5">
             <div><span className="text-muted-foreground">HTTPS 網址：</span><span className="font-mono">https://{location.hostname}:{info.port}</span></div>
             <div><span className="text-muted-foreground">包含的位址：</span>{[...(info.ips || []), ...(info.names || [])].join("、")}</div>
             <div><span className="text-muted-foreground">伺服器憑證到：</span>{info.until}（到期前會自動換新，不用重裝）・根憑證到 {info.ca_until}</div>
             <div className="break-all"><span className="text-muted-foreground">根憑證指紋（SHA-256，安裝時可以對照）：</span><span className="font-mono text-xs">{info.fingerprint}</span></div>
             <p className="pt-1 text-xs text-muted-foreground">Firefox 用自己的憑證清單：到「設定 → 隱私權與安全性 → 憑證 → 檢視憑證 → 憑證機構 → 匯入」。根憑證的私鑰只在樹莓派上，不會傳出去。</p>
-          </div>
+          </div>}
         </>
       )}
     </SCard>
@@ -1686,16 +1690,14 @@ export function SettingsPage() {
     services: <><PrivacyView go={go} /><AskCard /><GoogleCard />{lifeCard}</>,
     look: lookCard,
     system: (
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        <div className="min-w-0 space-y-4"><SystemCard s={state} /></div>
-        <div className="min-w-0 space-y-4">
-          <TlsCard />
-          <SCard icon={Link2} title="誰可以從外面進來">
-            <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
-            <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀：在主選單「家裡狀況」" href="#status/guard" />
-          </SCard>
-        </div>
-      </div>
+      <>
+        <SystemCard s={state} />
+        <SCard icon={Link2} title="誰可以從外面進來">
+          <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
+          <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀：在主選單「家裡狀況」" href="#status/guard" />
+        </SCard>
+        <TlsCard />
+      </>
     ),
   };
   const content = view === "setup" ? <SetupCard /> : view in cards ? cards[view as CatKey] : null;
@@ -1717,8 +1719,8 @@ export function SettingsPage() {
         <div className={cn("min-w-0 space-y-4", title && "max-lg:hidden")}>
           <SettingsHome view={view} go={go} state={state} />
         </div>
-        <div className={cn("min-w-0 space-y-4", !title && "max-lg:hidden")}>
-          <CatTitle.Provider value={title}>{content || <div className="max-lg:hidden">{cards.notify}</div>}</CatTitle.Provider>
+        <div className={cn("min-w-0 space-y-6", !title && "max-lg:hidden")}>
+          <CatTitle.Provider value={title}>{content || <div className="space-y-6 max-lg:hidden">{cards.notify}</div>}</CatTitle.Provider>
         </div>
       </div>
       <SenseSheet open={sheet === "sense"} onClose={() => setSheet(null)} />
