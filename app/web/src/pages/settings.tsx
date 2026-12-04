@@ -1640,7 +1640,7 @@ export function SettingsPage() {
             <SRow label="深色、淺色" hint="跟著手機或電腦的系統設定自動切換，兩種風格都有深淺兩套" />
           </SCard>);
   const devCard = (
-          <SCard id="s-dev" icon={Search} title="插座">
+          <SCard id="s-dev" icon={Plug} title="插座管理">
             <NetCheck s={state} />
             <LinkRow label={<>Wi-Fi 感測 <Badge variant="secondary">實驗</Badge></>} hint="用插座的訊號擾動，猜哪裡有人在走動" onClick={() => setSheet("sense")} />
             <LinkRow label="TP-Link 雲端" hint={`${bound ? `${bound} 個插座綁著 TP-Link 帳號` : "已和 TP-Link 帳號解除綁定"}・家庭中控和 Google Home 都不需要它`} onClick={() => setSheet("cloud")} />
