@@ -8,7 +8,6 @@ import { NetWatch, type Check, type WatchData } from "@/components/net-watch";
 import { PlugHealth } from "@/components/plug-health";
 import { SCard, SRow } from "@/components/settings-rows";
 import { UsageList } from "@/components/setup-bits";
-import { useTodos } from "@/components/todo-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
@@ -85,7 +84,7 @@ interface Vis { configured: boolean; ok?: boolean }
 interface Rec { configured: boolean; ok?: boolean; disk?: { free_gb: number } }
 
 function Overview() {
-  const { state, connected } = useHub();
+  const { state } = useHub();
   const [g, setG] = useState<Guard | null>(null);
   const [w, setW] = useState<WatchData | null>(null);
   const [ph, setPh] = useState<PlugH[] | null>(null);
@@ -115,10 +114,10 @@ function Overview() {
   const plugs = state?.plugs || [];
   const off = plugs.filter((p) => !p.online);
   const flaky = (ph || []).filter((p) => p.level === "bad");
-  const pTone: Tone = !ph ? "wait" : off.length || flaky.length ? "warn" : "ok";
+  const pTone: Tone = !ph ? "wait" : off.length ? "warn" : "ok";  // 常斷線只是提醒（首頁鈴鐺也可以先不提醒），不算要注意
   const plugRows: Row[] = [
     ["在線", off.length ? `${plugs.length - off.length}/${plugs.length}・${off.slice(0, 2).map((p) => p.name).join("、")} 離線` : `${plugs.length} 個都在線`, off.length ? "warn" : undefined],
-    ["常斷線", !ph ? "…" : flaky.length ? `${flaky.slice(0, 2).map((p) => p.name).join("、")}${flaky.length > 2 ? ` 等 ${flaky.length} 個` : ""}` : "沒有", flaky.length ? "warn" : undefined],
+    ["常斷線", !ph ? "…" : flaky.length ? `${flaky.slice(0, 2).map((p) => p.name).join("、")}${flaky.length > 2 ? ` 等 ${flaky.length} 個` : ""}` : "沒有"],
     ["30 天內", !ph ? "…" : `共斷線 ${ph.reduce((n, p) => n + p.drops, 0)} 次`],
   ];
 
@@ -140,35 +139,40 @@ function Overview() {
   const disk = (xs: Check[]) => xs.find((c) => c.label === "硬碟")?.detail?.replace("用了 ", "硬碟 ");
   const b = state?.backup;
   const jOk = (!vis?.configured || !!vis.ok) && (!rec?.configured || !!rec.ok);
-  const hTone: Tone = !w ? "wait" : worst(checkTone(pi), checkTone(js), connected ? "ok" : "warn", b?.ok === false ? "warn" : "ok", vis && rec && !jOk ? "warn" : "ok");
+  const hTone: Tone = !w ? "wait" : worst(checkTone(pi), checkTone(js), b?.ok === false || !b?.configured ? "warn" : "ok", vis && rec && !jOk ? "warn" : "ok");
   const piBad = notOk(pi);
   const hostRows: Row[] = [
     ["樹莓派", !w ? "…" : piBad.length ? `${piBad[0].label}：${piBad[0].detail}` : [temp(pi), disk(pi)].filter(Boolean).join("・") || "正常", piBad.length ? "warn" : undefined],
-    ["Jetson", !vis || !rec ? "…" : !jOk ? "錄影或影像辨識連不上" : [temp(js), rec.disk ? `錄影硬碟剩 ${Math.round(rec.disk.free_gb)} GB` : null].filter(Boolean).join("・") || "正常", vis && rec && !jOk ? "warn" : undefined],
+    ["Jetson", !vis || !rec ? "…" : !jOk ? "錄影或影像辨識連不上" : notOk(js).length ? `${notOk(js)[0].label}：${notOk(js)[0].detail}` : [temp(js), rec.disk ? `錄影硬碟剩 ${Math.round(rec.disk.free_gb)} GB` : null].filter(Boolean).join("・") || "正常", (vis && rec && !jOk) || notOk(js).length ? "warn" : undefined],
     ["備份", !b?.configured ? "沒有設定" : b.ok === false ? "上次失敗" : b.latest ? `每天・最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "").slice(0, 10)}` : "還沒有", b?.ok === false || !b?.configured ? "warn" : undefined],
   ];
 
+  const cards: [Area, Tone, Row[]][] = [["guard", gTone, guardRows], ["plugs", pTone, plugRows], ["net", nTone, netRows], ["host", hTone, hostRows]];
+  const ready = cards.every(([, t]) => t !== "wait");
+  const issues = cards.flatMap(([a, , rows]) => rows.filter(([, , t]) => t === "warn" || t === "bad").map(([k, v, t]) => ({ text: `${AREAS[a].title}・${k}：${typeof v === "string" ? v : ""}`, t })));
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <>
+      {ready && <Verdict issues={issues} />}
+      <div className="grid gap-4 sm:grid-cols-2">
       <AreaCard area="guard" tone={gTone} rows={guardRows} />
       <AreaCard area="plugs" tone={pTone} rows={plugRows} />
       <AreaCard area="net" tone={nTone} rows={netRows} />
       <AreaCard area="host" tone={hTone} rows={hostRows} />
-    </div>
+      </div>
+    </>
   );
 }
 
-// 一句話結論：跟首頁鈴鐺同一份待辦
-function Verdict() {
-  const t = useTodos();
-  if (!t.ready) return null;
-  const n = t.todo.length;
+// 一句話結論：從下面四張卡算，說法跟卡片一致
+function Verdict({ issues }: { issues: { text: string; t?: Tone }[] }) {
+  const n = issues.length;
+  const bad = issues.some((x) => x.t === "bad");
   return (
     <div className={cn("flex items-start gap-3 rounded-2xl px-4 py-3.5 sm:px-5",
-      n ? "bg-amber-50 text-amber-950 dark:bg-amber-500/15 dark:text-amber-100" : "bg-emerald-50 text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100")}>
+      bad ? "bg-red-50 text-red-950 dark:bg-red-500/15 dark:text-red-100" : n ? "bg-amber-50 text-amber-950 dark:bg-amber-500/15 dark:text-amber-100" : "bg-emerald-50 text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100")}>
       {n ? <AlertCircle className="mt-0.5 size-5 shrink-0" aria-hidden /> : <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden />}
       <p className="min-w-0 flex-1 leading-relaxed">
-        {n ? <><b>有 {n} 件要注意：</b>{t.todo.slice(0, 3).map((x) => x.title).join("、")}{n > 3 ? " 等" : ""}</> : <><b>都正常。</b>沒有人闖進來，網路、插座、主機都沒事</>}
+        {n ? <><b>有 {n} 件要注意：</b>{issues.slice(0, 2).map((x) => x.text).join("；")}{n > 2 ? " 等" : ""}</> : <><b>都正常。</b>沒有人闖進來，網路、插座、主機都沒事</>}
       </p>
     </div>
   );
@@ -202,7 +206,7 @@ export function StatusPage() {
   const a = area ? AREAS[area] : null;
   return (
     <>
-      <PageHeader title={a ? a.title : "家裡狀況"} sub={a ? undefined : "安全、插座、網路、主機；點卡片看細節"} hideTitle={!!a}
+      <PageHeader title={a ? a.title : "家裡狀況"} sub={a ? undefined : "點卡片看細節"} hideTitle={!!a}
         lead={a ? (
           <div className="flex min-w-0 items-center gap-1">
             <Button variant="ghost" className="-ml-2 h-9 px-2 text-primary" asChild><a href="#status"><ChevronLeft />家裡狀況</a></Button>
@@ -212,7 +216,7 @@ export function StatusPage() {
         actions={a ? <Button variant="outline" size="sm" asChild><a href={`#settings/${a.set}`}>相關設定</a></Button> : undefined} />
       {a && <h1 className="sr-only">家裡狀況：{a.title}</h1>}
       <div className={cn("no-grid mx-auto space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:pt-6", area === "net" || area === "guard" ? "max-w-7xl" : "max-w-5xl")}>
-        {area ? <Detail area={area} /> : <><Verdict /><Overview /></>}
+        {area ? <Detail area={area} /> : <Overview />}
       </div>
     </>
   );
