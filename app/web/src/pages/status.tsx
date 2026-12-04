@@ -190,7 +190,7 @@ function Pi() {
 }
 
 function Detail({ area }: { area: Area }) {
-  if (area === "guard") return <Card className="p-4 sm:p-6"><GuardStatsView /></Card>;
+  if (area === "guard") return <GuardStatsView />;
   if (area === "plugs") return <Card className="gap-0 overflow-hidden py-0"><PlugHealth /></Card>;
   if (area === "net") return <NetWatch side={<SCard icon={Activity} title="斷線紀錄"><NetLog /></SCard>} />;
   return (
@@ -206,16 +206,10 @@ export function StatusPage() {
   const a = area ? AREAS[area] : null;
   return (
     <>
-      <PageHeader title={a ? a.title : "家裡狀況"} sub={a ? undefined : "點卡片看細節"} hideTitle={!!a}
-        lead={a ? (
-          <div className="flex min-w-0 items-center gap-1">
-            <Button variant="ghost" className="-ml-2 h-9 px-2 text-primary" asChild><a href="#status"><ChevronLeft />家裡狀況</a></Button>
-            <span aria-hidden="true" className="truncate text-xl font-bold tracking-tight">{a.title}</span>
-          </div>
-        ) : undefined}
+      <PageHeader title={a ? a.title : "家裡狀況"}
+        sub={a ? <a href="#status" className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />回家裡狀況</a> : "點卡片看細節"}
         actions={a ? <Button variant="outline" size="sm" asChild><a href={`#settings/${a.set}`}>相關設定</a></Button> : undefined} />
-      {a && <h1 className="sr-only">家裡狀況：{a.title}</h1>}
-      <div className={cn("no-grid mx-auto space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:pt-6", area === "net" || area === "guard" ? "max-w-7xl" : "max-w-5xl")}>
+      <div className="no-grid max-w-6xl space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:pt-2">
         {area ? <Detail area={area} /> : <Overview />}
       </div>
     </>
