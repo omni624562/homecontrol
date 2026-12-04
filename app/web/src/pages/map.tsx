@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Maximize2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Archive, BedDouble, Box, Columns, CookingPot, Droplets, Fan, LampCeiling, LampDesk, LampFloor, Lightbulb, Monitor, Package, RectangleHorizontal, Refrigerator, Sofa, SquareDashed, Table, Tablet, Tv, Utensils, WashingMachine, type LucideIcon, Wifi, WifiOff, X } from "lucide-react";
+import { PanelHead } from "@/components/panel-head";
+import { ChevronDown, AlertCircle, AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cat, Cctv, Dog, List, Check, Pause, Play, Radio, CheckCircle2, DoorOpen, FlipHorizontal2, Armchair, Copy, ImagePlus, LayoutGrid, RotateCw, Minus, MousePointer2, Maximize2, Pencil, Plus, Redo2, Square, Trash2, Undo2, Archive, BedDouble, Box, Columns, CookingPot, Droplets, Fan, LampCeiling, LampDesk, LampFloor, Lightbulb, Monitor, Package, RectangleHorizontal, Refrigerator, Sofa, SquareDashed, Table, Tablet, Tv, Utensils, WashingMachine, type LucideIcon, Users, Wifi, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -30,13 +31,10 @@ const Map3D = lazy(() => import("@/components/map-3d"));
 
 const qText = { good: "適合偵測走動", ok: "勉強可以偵測走動", poor: "不太適合偵測走動" };
 
-function SideCard({ title, children, onClose }: { title: string; children: ReactNode; onClose?: () => void }) {
+function SideCard({ icon: I, title, children, onClose }: { icon: React.ElementType; title: string; children: ReactNode; onClose?: () => void }) {
   return (
     <Card className="gap-0 overflow-hidden py-0">
-      <div className="flex items-center gap-3 border-b bg-muted/60 px-4 py-3 sm:px-5 dark:bg-muted/40">
-        <h2 className="flex-1 text-lg font-bold tracking-tight">{title}</h2>
-        {onClose && <Button variant="ghost" size="icon" className="size-8" onClick={onClose} aria-label="關閉"><X /></Button>}
-      </div>
+      <PanelHead icon={<I />} title={title} end={onClose && <Button variant="ghost" size="icon" className="size-8" onClick={onClose} aria-label="關閉"><X /></Button>} />
       <div className="space-y-3 px-4 py-4 sm:px-5">{children}</div>
     </Card>
   );
@@ -1038,7 +1036,7 @@ export function MapPage() {
 
         <div ref={sideRef} className="min-w-0 space-y-4">
           {edit ? (
-            <SideCard title="選取的項目">
+            <SideCard icon={MousePointer2} title="選取的項目">
               {picked || <Note>點區域、裝置或 Wi-Fi 基地台可以選取。</Note>}
               {tray.length > 0 && (
                 <div className="space-y-2 border-t pt-3">
@@ -1056,10 +1054,10 @@ export function MapPage() {
           ) : (
             <>
               {picked && (sel?.kind === "dev" || sel?.kind === "ap") && (
-                <SideCard title={sel.kind === "ap" ? "Wi-Fi 基地台" : "裝置"} onClose={() => setSel(null)}>{picked}</SideCard>
+                <SideCard icon={sel.kind === "ap" ? Radio : Monitor} title={sel.kind === "ap" ? "Wi-Fi 基地台" : "裝置"} onClose={() => setSel(null)}>{picked}</SideCard>
               )}
               {people.length > 0 && (
-                <SideCard title="誰在哪裡">
+                <SideCard icon={Users} title="誰在哪裡">
                   {people.map((p) => (
                     <Note key={p.id}>
                       <b className="text-foreground">{p.name}</b>：{p.sure ? "大概在" : "可能在"}{p.roomName}（{Math.round(p.p * 100)}%{p.sure ? " 把握" : "，不確定"}）
@@ -1068,7 +1066,7 @@ export function MapPage() {
                   <Note>用手機的 Wi-Fi 訊號猜的（實驗）；房間在「網路裝置 → 誰在家 → 點人 → 在哪個房間」教。</Note>
                 </SideCard>
               )}
-              <SideCard title="訊號狀況">
+              <SideCard icon={Wifi} title="訊號狀況">
                 {idleAps.map((a) => (
                   <Note key={a.id} icon={AlertCircle} tone="warn">
                     <b className="text-foreground">{a.name} 現在沒有任何裝置連著</b>（網路上還找得到它）。它的 Wi-Fi 可能卡住了，附近的裝置都跑去連比較遠的基地台、訊號變差。重開 {a.name} 試試。預估覆蓋先不算它。

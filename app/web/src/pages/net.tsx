@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { PanelHead } from "@/components/panel-head";
 import { Outlet } from "@/components/icons";
 import { AlertCircle, BarChart3, Cable, ChevronRight, CircleHelp, Home, Info, Plus, ShieldCheck, Router, Stethoscope, User, Wand2, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
@@ -47,11 +48,7 @@ function PresenceLog({ log, now }: { log: PresenceEvent[]; now: number }) {
 function NCard({ icon: I, title, end, children }: { icon: React.ElementType; title: string; end?: ReactNode; children: ReactNode }) {
   return (
     <Card className="gap-0 overflow-hidden py-0">
-      <div className="flex items-center gap-3 border-b bg-muted/60 px-4 py-3 sm:px-5 dark:bg-muted/40">
-        <div className="flex size-9 items-center justify-center rounded-lg border bg-background text-foreground/70"><I className="size-5" /></div>
-        <h2 className="flex-1 text-lg font-bold tracking-tight">{title}</h2>
-        {end}
-      </div>
+      <PanelHead icon={<I />} title={title} end={end} />
       {children}
     </Card>
   );

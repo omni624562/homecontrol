@@ -20,10 +20,13 @@ const ASKS = ["現在誰開著？", "出門前幫我檢查", "今天比昨天多
 function Head({ icon: I, title, right, accent, handle, shut, onToggle }: { icon: React.ElementType; title: string; right?: React.ReactNode; accent?: boolean; handle?: DragHandle; shut?: boolean; onToggle?: () => void }) {
   return (
     <div ref={handle?.ref} {...handle?.props}
-      className={cn("group/head relative flex items-center gap-2 px-4 py-3", !shut && "border-b", handle && "cursor-grab touch-none select-none active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring")}>
+      className={cn("group/head relative flex items-center gap-3 bg-muted/60 px-4 py-3 dark:bg-muted/40", !shut && "border-b", handle && "cursor-grab touch-none select-none active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring")}>
       {handle && <GripVertical aria-hidden className="absolute top-1/2 left-0.5 size-4 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity group-hover/head:opacity-100" />}
-      <I className={cn("size-4.5", accent ? "text-primary" : "text-muted-foreground")} />
-      <h2 className={cn("font-semibold", accent && "text-primary")}>{title}</h2>
+      {/* 跟區域卡片、其他頁的卡片同一種標題列：灰底、36px 圖示方塊、粗體標題 */}
+      <div className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background", accent ? "border-primary/30 text-primary" : "text-foreground/70")}>
+        <I className="size-5" />
+      </div>
+      <h2 className={cn("text-lg font-bold tracking-tight", accent && "text-primary")}>{title}</h2>
       <span className="ml-auto truncate text-xs text-muted-foreground" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{right}</span>
       {onToggle && <CollapseBtn shut={!!shut} onToggle={onToggle} label={title} />}
     </div>
@@ -38,7 +41,7 @@ export function AskPanel({ className, handle }: { className?: string; handle?: D
   const st = state?.assistant;
   if (!st) return null;
   return (
-    <Card className={cn("gap-0 overflow-hidden border-primary/50 py-0", className)}>
+    <Card className={cn("gap-0 overflow-hidden py-0", className)}>
       <Head icon={Sparkles} title="問家裡" right="AI 助理" accent handle={handle} />
       {st.configured ? (
         <div className="space-y-2.5 p-3.5">
