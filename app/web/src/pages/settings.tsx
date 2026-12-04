@@ -1070,7 +1070,7 @@ function RemoteCard() {
           <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("try", async () => { const x = await verifyPasskey(); await load(); toast.success(`「${x.key}」可以用`); })}>試按</Button>
         </SRow>
       )}
-      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在主選單「家裡狀況」" href="#status/s-guard" />
+      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在主選單「家裡狀況」" href="#status/guard" />
       <div className="px-4 py-3.5 sm:px-5">
         <button type="button" aria-expanded={linkOpen} onClick={() => setShowLink(!linkOpen)} className="flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="flex-1 font-medium">連線狀態、VPN</span>
@@ -1356,7 +1356,7 @@ const OLD_CAT: Record<string, string> = { google: "services", ai: "services", li
 // 搬到主選單「自動化」的：舊連結帶過去
 const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule",
   // 會回來看的狀況搬到主選單「家裡狀況」
-  net: "status", "s-net": "status/s-net", "s-netlog": "status/s-netlog", "s-plughealth": "status/s-plughealth", "s-guard": "status/s-guard", "s-jetson": "status/s-jetson", "s-usage": "status/s-usage" };
+  net: "status", "s-net": "status/net", "s-netlog": "status/net", "s-plughealth": "status/plugs", "s-guard": "status/guard", "s-jetson": "status/host", "s-usage": "status/host" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
   ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析 Claude 判讀", "status", "s-guard"],
@@ -1692,7 +1692,7 @@ export function SettingsPage() {
           <TlsCard />
           <SCard icon={Link2} title="誰可以從外面進來">
             <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
-            <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀：在主選單「家裡狀況」" href="#status/s-guard" />
+            <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀：在主選單「家裡狀況」" href="#status/guard" />
           </SCard>
         </div>
       </div>
