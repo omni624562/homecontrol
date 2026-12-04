@@ -3188,34 +3188,13 @@ class Hub(PresenceMixin, OwedMixin):
         return tuple(bool((self.alerts.dayoff(self.weather.county, self.weather.town, today + timedelta(days=i)) or {}).get("full")) for i in range(2))
 
     def _check_reminders(self, now: float) -> None:
-        """主動提醒（固定規則，不用 AI）：用電異常、開太久。每件事只講一次，講過的存在樹莓派上。"""
-        settings = self.store.data["settings"]
-        cfg = settings.get("remind") or {}
+        """主動提醒（固定規則，不用 AI）：用電異常。每件事只講一次，講過的存在樹莓派上。"""
         sent: dict[str, float] = self.store.data.setdefault("remind_sent", {})
         dt = datetime.now()
         before = len(sent)
 
         # 用電異常（冰箱耗電上升、待機變高、開得比平常久）
         self._check_anomalies(now, sent)
-
-        # 開太久：開超過「開太久提醒」的時數，這次開著只講一次；同時好幾個就併成一則
-        # 常開、有最長開啟時間、「出門」情境裡設成不動的（本來就要一直開）不算
-        if cfg.get("long_on", True):
-            limit = float(settings.get("long_on_hours") or 6) * 3600
-            away = self.store.scene((settings.get("presence") or {}).get("away_scene") or "") or {}
-            keep = {pid for pid, act in (away.get("actions") or {}).items() if act == "keep"}
-            long = []
-            for plug in self.ordered():
-                meta = self.store.meta(plug.id)
-                since = self.store.data["on_since"].get(plug.id)
-                if not (plug.online and plug.is_on and since) or meta.keep_on or meta.max_on_s or plug.id in keep or now - since < limit:
-                    continue
-                key = f"long:{plug.id}:{int(since)}"
-                if key not in sent:
-                    sent[key] = now
-                    long.append(f"{self.name(plug)}（{(now - since) / 3600:.0f} 小時）")
-            if long:
-                self.notifier.send("電器開很久了", "、".join(long[:6]) + (f" 等 {len(long)} 個" if len(long) > 6 else "") + "。要關的話打開家庭中控")
 
         self._check_night(now, dt)
         self._check_away_auto(now)

@@ -2883,7 +2883,6 @@ async def set_settings(body: dict = Body(...)) -> dict[str, Any]:
         "household_monthly_kwh": (0, 5000),
         "standby_watts": (0, 100),
         "overload_watts": (50, 5000),
-        "long_on_hours": (1, 48),
     }
     for key, (lo, hi) in limits.items():
         if key in body:
@@ -2906,9 +2905,9 @@ async def set_settings(body: dict = Body(...)) -> dict[str, Any]:
             gn["mode"] = g["mode"]
         if isinstance(g.get("keep"), list):
             gn["keep"] = [str(x) for x in g["keep"] if str(x) in hub.plugs]
-    if isinstance(body.get("remind"), dict):  # 主動提醒：開太久、用電異常
+    if isinstance(body.get("remind"), dict):  # 主動提醒：用電異常
         rem = settings.setdefault("remind", {})
-        for key in ("long_on", "anomaly"):
+        for key in ("anomaly",):
             if key in body["remind"]:
                 rem[key] = bool(body["remind"][key])
     if isinstance(body.get("presence"), dict):
