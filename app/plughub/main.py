@@ -465,7 +465,7 @@ async def auth_status(request: Request) -> dict[str, Any]:
         ok = ok and not need
         return {"paired": ok, "outside": True, "device": {"id": device["id"], "name": device["name"]} if ok and device else None,
                 "can_send": False, "locked_for": 0, **({"dk": bool(device.get("dk")), "idle_s": passkeys.minutes * 60} if ok and device else {}),
-                **({"passkey": True, "enroll": auth.booting(device), "push": bool(device and device.get("push")), **({"proof": True} if unproved else {})} if need else {})}
+                **({"passkey": True, "enroll": auth.booting(device), "push": bool(device and device.get("push")), "idle_s": passkeys.minutes * 60, **({"proof": True} if unproved else {})} if need else {})}
     device = auth.check(_token(request)) or _trusted(request)
     return {
         **({"dk": bool(device.get("dk"))} if device and "hash" in device else {}),
