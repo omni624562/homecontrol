@@ -21,7 +21,7 @@ export function PanelHead({ icon, title, sub, end, tone, className, children }: 
           {icon}
         </div>
       )}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-32 flex-1">
         <h2 className="text-lg font-bold tracking-tight">{title}</h2>
         {sub && <p className="text-sm leading-snug text-muted-foreground">{sub}</p>}
       </div>

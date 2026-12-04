@@ -460,9 +460,9 @@ export function MapPage() {
       sub={edit ? "拖曳區域和裝置到實際的位置；選了區域可以改形狀；也可以畫牆、放門窗" : "家人在哪、哪裡有動靜、各裝置的 Wi-Fi 訊號；點插座開關，長按看詳細"}
       actions={
         <>
-        {!edit && <Button asChild variant="ghost" className="h-10 lg:hidden"><a href="#net/devices"><List />網路裝置</a></Button>}
+        {!edit && <Button asChild variant="ghost" className="h-10 lg:hidden"><a href="#net/devices" aria-label="網路裝置"><List /><span className="max-sm:sr-only">網路裝置</span></a></Button>}
         <Button variant={edit ? "default" : "outline"} className="h-10" onClick={() => { setEdit((v) => !v); setSel(null); setTool("select"); setPlacing(null); setAdding(false); }}>
-          {edit ? <><Check />完成</> : <><Pencil />編輯</>}
+          {edit ? <><Check />完成</> : <><Pencil /><span className="max-sm:sr-only">編輯</span></>}
         </Button>
         </>
       }

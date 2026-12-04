@@ -281,7 +281,7 @@ export function PageHeader({ title, sub, actions, chips, chipsClassName, hideTit
         {/* hideTitle：標題只給螢幕閱讀器（首頁：左邊選單已經標出在哪一頁） */}
         {hideTitle && lead && <div className="min-w-0 flex-1 lg:hidden">{lead}</div>}
         {hideTitle ? <h1 className="sr-only">{title}</h1> : (
-          <div data-ph="title" className="min-w-0 flex-1 xl:max-w-full xl:flex-none">
+          <div data-ph="title" className="min-w-36 flex-1 xl:max-w-full xl:flex-none">
             <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
             {sub && <div className="text-sm leading-relaxed text-muted-foreground">{sub}</div>}
           </div>
