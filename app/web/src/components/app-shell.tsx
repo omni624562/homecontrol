@@ -258,7 +258,7 @@ export function AppShell({ tab: raw, children }: { tab: string; children: ReactN
 }
 
 // 每一頁的標題列：捲動時固定在上面
-export function PageHeader({ title, sub, actions, chips, chipsClassName, hideTitle, lead }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; chips?: ReactNode; chipsClassName?: string; hideTitle?: boolean; lead?: ReactNode }) {
+export function PageHeader({ title, sub, actions, chips, chipsClassName, hideTitle, lead, className }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; chips?: ReactNode; chipsClassName?: string; hideTitle?: boolean; lead?: ReactNode; className?: string }) {
   const { state } = useHub();
   const ask = useAsk();
   const nav = useNavStyle();
@@ -270,7 +270,7 @@ export function PageHeader({ title, sub, actions, chips, chipsClassName, hideTit
     </button>
   ) : null;
   return (
-    <header className="page-header sticky top-0 z-20 bg-neutral-50/85 backdrop-blur-md dark:bg-background/85">
+    <header className={cn("page-header sticky top-0 z-20 bg-neutral-50/85 backdrop-blur-md dark:bg-background/85", className)}>
       <div className="mx-auto flex max-w-[112rem] flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-6 lg:px-8 lg:py-4">
         {/* 手機、平板：左上角打開全部頁面的選單 */}
         {nav === "menu" && <button onClick={() => setMenu(true)} aria-label="全部頁面" title="全部頁面"

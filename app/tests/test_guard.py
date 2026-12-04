@@ -150,3 +150,32 @@ def test_api_blocks_outside_only(app_module, monkeypatch):
     r = home.post(f"/api/guard/lookup/{OUT[0]}")
     assert r.status_code == 200 and r.json()["bans"][0]["info"] == {"country": "ZZ"} and OUT[0] in looked
     assert home.post("/api/guard/lookup/8.8.8.8").status_code == 404
+
+
+def test_stats_groups_and_categories(tmp_path):
+    import time as _t
+    from plughub.guard import path_cat, source_tag
+
+    assert path_cat("/remote/logincheck") == "device" and path_cat("/lang//custom/sbin/init") == "device"
+    assert path_cat("/mcp/") == "ai" and path_cat("/.env") == "web" and path_cat("/pub/") == "look"
+    assert path_cat("/api/auth/proof/challenge") == "auth" and path_cat(None, "passkey") == "auth"
+    assert source_tag({"org": "The Shadowserver Foundation, Inc."}) == "research" and source_tag({"org": "Microsoft Corporation"}) == "cloud"
+    g, clock, _ = make(tmp_path)
+    clock.t = _t.time()
+    g.set_info("184.105.139.67", {"org": "The Shadowserver Foundation, Inc."})
+    g.set_info("199.165.159.73", {"org": "The Shadowserver Foundation, Inc."})
+    g.fail("184.105.139.67", "probe", path="/remote/logincheck")
+    g.fail("199.165.159.73", "probe", path="/lang/custom/sbin/init")
+    g.fail("42.70.12.248", "unknown", path="/api/auth/proof/challenge")
+    g.event("8.8.4.4", "login", "Pixel")
+    s = g.stats(1)
+    assert s["blocked"] == 3 and s["login"] == 1 and s["strong"] == 0 and s["tone"] == "ok"
+    tags = {x["tag"]: x for x in s["sources"]}
+    assert tags["research"]["n"] == 2 and len(tags["research"]["ips"]) == 2  # 同一個單位合成一列
+    assert tags["maybe_mine"]["ips"] == ["42.70.12.248"]
+    assert "可能是家人" in s["verdict"]
+    g.set_mine("42.70.12.248", True)
+    s = g.stats(1)
+    assert s["blocked"] == 2 and any(x["tag"] == "mine" for x in s["sources"])
+    again = Guard(tmp_path, lambda *a: None, clock)  # 重開機每日統計還在
+    assert again.stats(7)["series"][-1]["login"] == 1 and again.mine
