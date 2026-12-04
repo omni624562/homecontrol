@@ -1,25 +1,56 @@
-import { useContext, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { CatTitle } from "@/lib/settings-cat";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 // 設定用的卡片和列：設定頁、自動化頁共用
+// 標題放在卡片外面一行小字（前面一個小圖示），不再用一整條灰底標題列
 export function SCard({ id, icon: I, title, badge, children }: { id?: string; icon: React.ElementType; title: string; badge?: ReactNode; children: ReactNode }) {
   const same = useContext(CatTitle) === title;
   return (
-    <Card id={id} className="scroll-mt-28 gap-0 overflow-hidden py-0">
-      {same ? (
-        <h2 className="sr-only">{title}</h2>
-      ) : (
-        <div className="flex items-center gap-3 border-b bg-muted/60 px-4 py-3 sm:px-5 dark:bg-muted/40">
-          <div className="flex size-9 items-center justify-center rounded-lg border bg-background text-foreground/70"><I className="size-5" /></div>
-          <h2 className="flex-1 text-lg font-bold tracking-tight">{title}</h2>
+    <section id={id} className="scroll-mt-28">
+      {same ? <h2 className="sr-only">{title}</h2> : (
+        <div className="mb-1.5 flex min-h-6 items-center gap-1.5 px-1 text-[13px] font-semibold text-muted-foreground">
+          <I className="size-[15px] shrink-0" aria-hidden="true" />
+          <h2 className="min-w-0 flex-1">{title}</h2>
           {badge}
         </div>
       )}
-      {same && badge && <div className="flex justify-end border-b px-4 py-2.5 sm:px-5">{badge}</div>}
-      <div className="divide-y">{children}</div>
-    </Card>
+      {same && badge && <div className="mb-1.5 flex justify-end px-1">{badge}</div>}
+      <Card className="gap-0 overflow-hidden py-0">
+        <div className="divide-y">{children}</div>
+      </Card>
+    </section>
+  );
+}
+
+// 說明只顯示一行；超過的話點一下展開
+export function Hint({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const check = () => setMore(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [children, open]);
+  return (
+    <div className="text-sm leading-relaxed text-muted-foreground">
+      <div ref={ref} className={cn(!open && "line-clamp-1", (more || open) && "cursor-pointer")}
+        onClick={(e) => { if ((more || open) && !(e.target as HTMLElement).closest("a,button")) setOpen(!open); }}>
+        {children}
+      </div>
+      {(more || open) && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+          className="sr-only focus-visible:not-sr-only focus-visible:rounded focus-visible:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {open ? "收起說明" : "看完整說明"}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -29,7 +60,7 @@ export function SRow({ label, hint, children, wrap }: { label: ReactNode; hint?:
     <div className={cn("flex items-center gap-3 px-4 py-3.5 sm:px-5", wrap && "flex-wrap")}>
       <div className={cn("min-w-0 flex-1", wrap && "basis-56")}>
         <div className="font-medium leading-snug">{label}</div>
-        {hint && <div className="text-sm leading-relaxed text-muted-foreground">{hint}</div>}
+        {hint && <Hint>{hint}</Hint>}
       </div>
       {children}
     </div>

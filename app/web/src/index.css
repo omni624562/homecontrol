@@ -286,6 +286,10 @@ html[data-look="tech"] body {
   background-image: linear-gradient(var(--tech-grid) 1px, transparent 1px), linear-gradient(90deg, var(--tech-grid) 1px, transparent 1px);
   background-size: 32px 32px;
 }
+/* 設定這類字多的頁面不要方格線 */
+html[data-look="tech"] body:has(.no-grid) {
+  background-image: none;
+}
 /* 待機畫面的大數字：兩種外觀都用等寬字 */
 .tech-mono {
   font-family: "TechDigits", var(--font-sans, ui-sans-serif, system-ui, sans-serif);
