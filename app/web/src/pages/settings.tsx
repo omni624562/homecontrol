@@ -1454,16 +1454,16 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
               <ChevronRight className="size-4 shrink-0" />
             </button>
           )}
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
+          <div className="grid gap-2">
             {CATS.map((c) => {
               const ch = chip[c.key];
               return (
                 <button key={c.key} type="button" onClick={() => go(c.key)} aria-current={view === c.key ? "page" : undefined}
-                  className={cn("flex min-w-0 flex-col items-start gap-0.5 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:flex-row lg:items-center lg:gap-3",
+                  className={cn("flex min-h-16 min-w-0 items-center gap-3 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     view === c.key && "border-primary bg-primary/5")}>
                   <c.icon className="size-5 shrink-0 text-primary" />
-                  <span className="min-w-0 lg:flex-1"><span className="block font-semibold leading-snug">{c.title}</span><span className="block text-xs leading-snug text-muted-foreground lg:truncate">{c.hint}</span></span>
-                  {ch && <span className={cn("mt-1 shrink-0 rounded-full px-2 text-[11px] lg:mt-0", ch[1] === "ok" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : ch[1] === "ai" ? "bg-orange-500/10 text-orange-700 dark:text-orange-400" : ch[1] === "off" ? "bg-muted text-muted-foreground" : "bg-amber-500/15 text-amber-700 dark:text-amber-400")}>{ch[0]}</span>}
+                  <span className="min-w-0 flex-1"><span className="block font-semibold leading-snug">{c.title}</span><span className="block truncate text-xs leading-snug text-muted-foreground">{c.hint}</span></span>
+                  {ch && <span className={cn("max-w-[45%] shrink-0 truncate rounded-full px-2 text-[11px]", ch[1] === "ok" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : ch[1] === "ai" ? "bg-orange-500/10 text-orange-700 dark:text-orange-400" : ch[1] === "off" ? "bg-muted text-muted-foreground" : "bg-amber-500/15 text-amber-700 dark:text-amber-400")}>{ch[0]}</span>}
                 </button>
               );
             })}

@@ -104,8 +104,8 @@ export function GuardStatsView() {
                 const finds = Object.entries(g.c).sort((a, b) => b[1] - a[1]).map(([k]) => CAT_SHORT[k] || k).join("、");
                 const single = g.ips.length === 1 ? g.ips[0] : null;
                 return (
-                  <li key={g.key} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5", g.tag === "maybe_mine" && "bg-amber-50 dark:bg-amber-500/5")}>
-                    <div className="min-w-0 flex-1 basis-56">
+                  <li key={g.key} className={cn("flex items-center gap-3 px-4 py-3 sm:px-5", g.tag === "maybe_mine" && "bg-amber-50 dark:bg-amber-500/5")}>
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 font-semibold">
                         <span className="break-all">{g.org || single || "沒登記單位"}</span>
                         <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", cls)}>{label}</span>
