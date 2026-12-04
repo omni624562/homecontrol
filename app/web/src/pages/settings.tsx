@@ -1362,7 +1362,7 @@ const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType 
   { key: "devices", title: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機", icon: MonitorSmartphone },
   { key: "notify", title: "通知", hint: "什麼事、送到哪：LINE、手機推播、每週摘要", icon: Bell },
   { key: "cam", title: "攝影機與錄影", hint: "錄影留多久、夜間增強、看畫面", icon: Cctv },
-  { key: "home", title: "插座與用電", hint: "開太久、功率門檻、找新插座、Wi-Fi 感測", icon: Search },
+  { key: "home", title: "插座與用電", hint: "找新插座、Wi-Fi 感測、TP-Link 雲端", icon: Search },
   { key: "services", title: "外部服務與隱私", hint: "Claude、Google Home、天氣；哪些資料會離開家裡", icon: EyeOff },
   { key: "look", title: "畫面", hint: "風格、手機選單、待機畫面、小動畫", icon: Palette },
   { key: "net", title: "網路", hint: "網路監測、外網品質、AdGuard、插座連線、斷線紀錄", icon: Wifi },
@@ -1389,7 +1389,7 @@ const SEARCH: [string, string, string][] = [
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
   ["開太久通知", "notify", "s-remind"], ["使用時間異常 開太久", "notify", "s-remind"],
   ["每週摘要", "notify", "s-report"], ["每月報告", "notify", "s-report"],
-  ["開太久幾小時 時數 提醒", "home", "s-power"], ["功率過高 瓦數 待機門檻", "home", "s-power"],
+  ["開太久幾小時 時數 提醒", "notify", "s-remind"], ["功率過高 瓦數", "notify", "s-remind"], ["待機門檻 瓦數", "home", "s-power"],
   ["錄影 保留 硬碟", "cam", "s-cam"], ["夜間畫面增強", "cam", "s-cam"], ["Jetson GPU 錄影機", "system", "s-jetson"],
   ["問家裡 Claude 金鑰 模型 上限", "services", "s-ask"], ["Claude 看攝影機畫面", "services", "s-ask"], ["Claude 巡家 每天檢查", "services", "s-ask"],
   ["回家自動開 回家開燈", "auto", "s-arrive"], ["晚安檢查 睡前", "auto", "s-night"], ["排程 動靜自動化", "auto", "s-auto"], ["停電後恢復插座", "auto", "s-auto"],
@@ -1578,8 +1578,11 @@ export function SettingsPage() {
             <PushRows />
           </SCard>
           <SCard id="s-remind" icon={AlertCircle} title="要不要提醒">
-            <SRow label="電器開太久" hint={<>{set.long_on_hours ? `開超過 ${set.long_on_hours} 小時` : "開太久"}就通知手機，每次開著只講一次；常開的、「出門」情境裡設成不動的不算。<a className="underline underline-offset-2" href="#settings/s-power">改時數</a></>}>
-              <Switch checked={remind.long_on !== false} onCheckedChange={(v) => putRemind("long_on", v, "開太久通知")} aria-label="電器開太久通知手機" />
+            <SRow wrap label="電器開太久" hint="開超過這麼久就通知手機，每次開著只講一次；插座名稱下方也會變橘色。常開的、「出門」情境裡設成不動的不算">
+              <div className="flex items-center gap-3">
+                <SettingNumber k="long_on_hours" step={1} unit="小時" label="開太久" />
+                <Switch checked={remind.long_on !== false} onCheckedChange={(v) => putRemind("long_on", v, "開太久通知")} aria-label="電器開太久通知手機" />
+              </div>
             </SRow>
             <SRow label="使用時間和平常不一樣" hint="某個電器最近 3 天開得比它自己平常久；每天早上 9 點檢查">
               <Switch checked={remind.anomaly !== false} onCheckedChange={(v) => putRemind("anomaly", v, "使用時間異常通知")} aria-label="使用時間異常通知" />
@@ -1587,7 +1590,11 @@ export function SettingsPage() {
             <SRow label="新裝置通知" hint="沒看過的裝置連上家裡的網路就通知你">
               <Switch checked={set.new_device_alert !== false} onCheckedChange={(v) => put({ new_device_alert: v }, v ? "新裝置通知已打開" : "新裝置通知已關閉")} aria-label="新裝置通知" />
             </SRow>
-            {metered && <LinkRow label="功率過高" hint="有計量的插座超過設定的瓦數 1 分鐘就通知；瓦數在「插座與用電」改" href="#settings/s-power" />}
+            {metered && (
+              <SRow wrap label="功率過高" hint="有計量的插座超過這個瓦數 1 分鐘就通知">
+                <SettingNumber k="overload_watts" step={50} unit="W" label="功率過高" />
+              </SRow>
+            )}
           </SCard>
           <SCard id="s-report" icon={BarChart3} title="定期報告">
             <SRow wrap label="每週摘要" hint="每週日晚上 8 點，用通知傳這週插座開了多久、開最久的和網路狀況">
@@ -1686,21 +1693,11 @@ export function SettingsPage() {
               </Button>
             </SRow>
           </SCard>);
-  const powerCard = (
-          <SCard id="s-power" icon={Zap} title="用電門檻">
-            <SRow wrap label="開太久" hint="插座開超過這麼久，名稱下方會變橘色（常開的不算）。要不要通知手機，在「通知」">
-              <SettingNumber k="long_on_hours" step={1} unit="小時" label="開太久" />
+  const powerCard = metered && (
+          <SCard id="s-power" icon={Zap} title="待機門檻">
+            <SRow wrap label="低於這個瓦數算待機" hint="有計量的插座開著但用電很低，就當作待機">
+              <SettingNumber k="standby_watts" step={0.5} unit="W" label="待機門檻" />
             </SRow>
-            {metered && (
-              <SRow wrap label="功率過高" hint="有計量的插座超過這個瓦數 1 分鐘就通知">
-                <SettingNumber k="overload_watts" step={50} unit="W" label="功率過高" />
-              </SRow>
-            )}
-            {metered && (
-              <SRow wrap label="待機門檻" hint="有計量的插座開著但低於這個瓦數，就當作待機">
-                <SettingNumber k="standby_watts" step={0.5} unit="W" label="待機門檻" />
-              </SRow>
-            )}
           </SCard>);
 
   const go = (to: string) => {
