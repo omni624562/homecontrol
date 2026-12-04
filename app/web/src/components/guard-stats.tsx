@@ -116,10 +116,11 @@ export function GuardStatsView() {
                       </div>
                       {g.paths.length > 0 && <div className="break-all text-xs text-muted-foreground">試了：{g.paths.join("、")}</div>}
                       {g.abuse && <div className="text-xs text-muted-foreground">檢舉：<a className="underline underline-offset-2" href={`mailto:${g.abuse}`}>{g.abuse}</a></div>}
+                      {/* 按鈕放在文字下面：手機上不會把說明擠成一條 */}
+                      {!g.org && single && g.tag !== "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => lookup(single)}>查來源</Button>}
+                      {single && g.tag === "maybe_mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => mine(single, true)}>是家人</Button>}
+                      {single && g.tag === "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => mine(single, false)}>不是家人</Button>}
                     </div>
-                    {!g.org && single && g.tag !== "mine" && <Button size="sm" variant="ghost" disabled={busy} onClick={() => lookup(single)}>查來源</Button>}
-                    {single && g.tag === "maybe_mine" && <Button size="sm" variant="outline" className="bg-background" disabled={busy} onClick={() => mine(single, true)}>是家人</Button>}
-                    {single && g.tag === "mine" && <Button size="sm" variant="ghost" disabled={busy} onClick={() => mine(single, false)}>不是家人</Button>}
                     <div className="w-14 shrink-0 text-right">
                       <div className="text-xl font-extrabold tabular-nums">{g.n}</div>
                       <div className={cn("text-xs", g.banned ? "text-red-700 dark:text-red-300" : "text-muted-foreground")}>{g.banned ? `封鎖 ${g.banned}` : "沒封"}</div>
