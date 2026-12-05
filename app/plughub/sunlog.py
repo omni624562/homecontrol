@@ -35,12 +35,13 @@ def grid(jpeg: bytes) -> bytes | None:
 
 
 def sunlit(g: bytes) -> float:
-    """畫面有多少比例被太陽直射（0～1）：比整個畫面的中間值亮很多、而且接近全白的格子。
-    白牆在陰天也很亮，所以不能只看絕對亮度。"""
+    """畫面有多少比例被太陽直射（0～1）：比整個畫面的中間值亮 25% 以上、而且夠亮（170 以上）的格子。
+    白牆在陰天也很亮，所以不能只看絕對亮度；攝影機會自動調曝光，地上的陽光多半只到 180～220，
+    不能要求接近全白（以前用 235，幾乎都漏掉）。"""
     if not g:
         return 0.0
     med = sorted(g)[len(g) // 2]
-    return sum(1 for v in g if v >= 235 and v >= med * 1.3 + 10) / len(g)
+    return sum(1 for v in g if v >= 170 and v >= med * 1.25) / len(g)
 
 
 class SunLog:
@@ -53,6 +54,15 @@ class SunLog:
             self.rows = json.loads(self.path.read_text("utf-8")).get("rows") or []
         except Exception:  # noqa: BLE001
             self.rows = []
+        # 判斷方式改過的話，用存下來的亮度格子重算（格子本身沒變）
+        for r in self.rows:
+            try:
+                lit = round(sunlit(base64.b64decode(r["g"])), 3)
+            except Exception:  # noqa: BLE001
+                continue
+            if r.get("lit") != lit:
+                r["lit"] = lit
+                self._dirty = True
 
     def due(self, cam_id: str, now: float) -> bool:
         return now - self._last.get(cam_id, 0) >= EVERY
