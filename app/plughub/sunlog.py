@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -49,12 +50,20 @@ class SunLog:
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "sunlog.json"
         self.rows: list[dict[str, Any]] = []  # {"t", "cam", "az", "el", "lit", "g"（base64）}
+        # 判斷「天色暗了」的其他訊號，先記一陣子看哪個準（還不拿來開燈）：
+        self.ir: list[dict[str, Any]] = []  # 攝影機夜視燈開關的時間：{"t", "cam", "on"}，只記有變的那一刻
+        self.ir_now: dict[str, dict[str, Any]] = {}  # 每台最後一次看到的：{"t", "on"}
+        self.out: list[dict[str, Any]] = []  # 氣象署日照站每 10 分鐘：{"t", "station", "hours"（今天累積日照時數）, "uv", "text"}
         self._last: dict[str, float] = {}
         self._dirty = False
         try:
-            self.rows = json.loads(self.path.read_text("utf-8")).get("rows") or []
+            saved = json.loads(self.path.read_text("utf-8"))
         except Exception:  # noqa: BLE001
-            self.rows = []
+            saved = {}
+        self.rows = saved.get("rows") or []
+        self.ir = saved.get("ir") or []
+        self.ir_now = saved.get("ir_now") or {}
+        self.out = saved.get("out") or []
         # 判斷方式改過的話，用存下來的亮度格子重算（格子本身沒變）
         for r in self.rows:
             try:
@@ -84,12 +93,41 @@ class SunLog:
         self._dirty = True
         return row
 
+    def add_ir(self, cam_id: str, now: float, on: bool) -> None:
+        """攝影機夜視燈現在開著沒；跟上次不一樣才記一筆。"""
+        last = self.ir_now.get(cam_id)
+        if last is None or last["on"] != on:
+            self.ir.append({"t": round(now), "cam": cam_id, "on": on})
+        self.ir_now[cam_id] = {"t": round(now), "on": on}
+        self._trim(now)
+        self._dirty = True
+
+    def add_out(self, obs: dict[str, Any]) -> bool:
+        """氣象署日照站的一筆觀測（同一個觀測時間只記一次）。"""
+        try:
+            t = round(datetime.fromisoformat(obs["at"]).timestamp())
+        except Exception:  # noqa: BLE001
+            return False
+        if self.out and self.out[-1]["t"] >= t:
+            return False
+        self.out.append({"t": t, "station": obs.get("station"), "hours": obs.get("hours"), "uv": obs.get("uv"), "text": obs.get("text")})
+        self._trim(t)
+        self._dirty = True
+        return True
+
+    def _trim(self, now: float) -> None:
+        cut = now - KEEP_DAYS * 86400
+        if self.ir and self.ir[0]["t"] < cut:
+            self.ir = [x for x in self.ir if x["t"] >= cut]
+        if self.out and self.out[0]["t"] < cut:
+            self.out = [x for x in self.out if x["t"] >= cut]
+
     def save(self) -> None:
         if not self._dirty:
             return
         self._dirty = False
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"rows": self.rows}), "utf-8")
+        tmp.write_text(json.dumps({"rows": self.rows, "ir": self.ir, "ir_now": self.ir_now, "out": self.out}), "utf-8")
         tmp.replace(self.path)
 
     def day(self, start: float, end: float) -> dict[str, Any]:
@@ -109,7 +147,16 @@ class SunLog:
                 "peak": peak["lit"], "peak_t": peak["t"],
                 "now": pts[-1],
             })
-        return {"cams": out, "lit": LIT, "every": EVERY}
+        # 外面：日照時數比上一筆多，就是這 10 分鐘有出太陽（每天半夜歸零，所以只跟同一天的比）
+        pts = [x for x in self.out if start <= x["t"] < end]
+        outside = []
+        for i, x in enumerate(pts):
+            prev = pts[i - 1]["hours"] if i else None
+            sunny = None if prev is None or x["hours"] is None else x["hours"] > prev + 1e-6
+            outside.append({"t": x["t"], "sunny": sunny, "uv": x["uv"], "text": x["text"]})
+        ir = {cam: {"on": v["on"], "t": v["t"], "changes": [{"t": x["t"], "on": x["on"]} for x in self.ir if x["cam"] == cam and start <= x["t"] < end]}
+              for cam, v in self.ir_now.items()}
+        return {"cams": out, "lit": LIT, "every": EVERY, "outside": {"station": pts[-1]["station"] if pts else None, "points": outside}, "ir": ir}
 
     def summary(self) -> dict[str, Any]:
         """給畫面和檢查用：記了幾筆、幾天、最近一筆。"""

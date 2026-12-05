@@ -82,6 +82,9 @@ class Weather:
         self.air_site: dict | None = None
         self.obs: dict | None = None
         self.rain_obs: dict | None = None
+        # 日照站：最近一個有回報「日照時數」的氣象站（多半不是最近的那個站）；日照卡片看外面有沒有出太陽用
+        self.sun_station: dict | None = None
+        self.sun_obs: dict | None = None
         self.hourly: list[dict] = []
         self.daily: list[dict] = []
         self.periods: list[dict] = []  # 一週預報的每 12 小時
@@ -94,7 +97,7 @@ class Weather:
         self._cache = secrets_path.parent / "weather_cache.json"
         self._load_cache()
 
-    _KEEP = ("stations", "rain_stations", "county", "town", "air_site", "obs", "rain_obs", "hourly", "daily", "periods", "air", "updated")
+    _KEEP = ("stations", "rain_stations", "county", "town", "air_site", "obs", "rain_obs", "sun_station", "sun_obs", "hourly", "daily", "periods", "air", "updated")
 
     def _load_cache(self) -> None:
         try:
@@ -179,7 +182,7 @@ class Weather:
         changed = False
         t0 = time.time()
         try:
-            if self._due("resolve", RESOLVE_EVERY):
+            if self._due("resolve", RESOLVE_EVERY) or (self.stations and self.sun_station is None and self._due("sun_resolve", RESOLVE_EVERY)):
                 await asyncio.to_thread(self._resolve)
             if self._due("obs", OBS_EVERY if show else FORECAST_EVERY):
                 await asyncio.to_thread(self._observe)
@@ -214,9 +217,14 @@ class Weather:
     def _resolve(self) -> None:
         """下載全國測站清單，在這裡算出最近的氣象站、雨量站、鄉鎮。"""
         cands = []
+        suns = []
+        self._at["sun_resolve"] = time.time()
         for ds in OBS_DS:
             for st in self._cwa(ds)["Station"]:
                 ll = _wgs84(st)
+                sh = _num(st.get("WeatherElement", {}).get("SunshineDuration"))
+                if ll and sh is not None and sh >= 0:
+                    suns.append({"id": st["StationId"], "ds": ds, "name": st["StationName"], "km": round(self._km(*ll), 1)})
                 if ll and _num(st.get("WeatherElement", {}).get("AirTemperature")) is not None:
                     cands.append({"id": st["StationId"], "ds": ds, "name": st["StationName"], "km": round(self._km(*ll), 1),
                                   "county": st["GeoInfo"].get("CountyName")})
@@ -230,6 +238,7 @@ class Weather:
                 rains.append({"id": st["StationId"], "name": st["StationName"], "km": round(self._km(*ll), 1)})
         rains.sort(key=lambda x: x["km"])
         self.rain_stations = rains[:2]
+        self.sun_station = min(suns, key=lambda x: x["km"]) if suns else None
         county = self.stations[0]["county"] if self.stations else None
         if county and county.replace("台", "臺") in TOWN_DS:
             self.county = county.replace("台", "臺")
@@ -267,6 +276,16 @@ class Weather:
         if obs is None and self.stations:
             self._at.pop("resolve", None)  # 附近的測站都沒資料：明天前重新選
         self.obs = obs
+        if self.sun_station:
+            s = self.sun_station
+            st = next(iter(self._cwa(s["ds"], StationId=s["id"])["Station"]), None)
+            we = (st or {}).get("WeatherElement", {})
+            hours = _num(we.get("SunshineDuration"))
+            if st and hours is not None and hours >= 0:
+                uv = _num(we.get("UVIndex"))
+                self.sun_obs = {"station": s["name"], "km": s["km"], "at": st["ObsTime"]["DateTime"], "hours": hours,
+                                "uv": uv if uv is not None and uv >= 0 else None,
+                                "text": we.get("Weather") if we.get("Weather") not in (None, "", "-99") else None}
         if self.rain_stations:
             got = {st["StationId"]: st for st in self._cwa(RAIN_DS, StationId=",".join(s["id"] for s in self.rain_stations))["Station"]}
             for s in self.rain_stations:

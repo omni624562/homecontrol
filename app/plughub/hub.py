@@ -234,6 +234,7 @@ class Hub(PresenceMixin, OwedMixin):
         self.face_log = faces.FaceLog(self.store.dir)
         self.casts = castlib.Casts(self.store.dir)  # Chromecast：只讀狀態（在播什麼），地圖上的電視照這個亮
         self._cast_snap: list[dict] = []
+        self._ir_at: dict[str, float] = {}  # 每台攝影機上次看夜視燈的時間
         self.sunlog = sunloglib.SunLog(self.store.dir)  # 日照紀錄：白天每 5 分鐘記一次室內攝影機畫面的亮度分布
         self.face_error: str | None = None
         self._visits: dict[str, dict[str, Any]] = {}  # 攝影機 ID → 這次「有人」期間認到的臉
@@ -1579,6 +1580,19 @@ class Hub(PresenceMixin, OwedMixin):
         if not loc:
             return
         az, el = sun.position(datetime.fromtimestamp(now).astimezone(), loc[0], loc[1])
+        # 天色暗了的其他訊號（先記下來比對，還不拿來開燈）：外面有沒有出太陽、攝影機夜視燈有沒有開（整天都看）
+        if self.weather.sun_obs:
+            self.sunlog.add_out(self.weather.sun_obs)
+        for c in cams:
+            if c.get("role", "room") != "room" or now - self._ir_at.get(c["id"], 0) < sunloglib.EVERY:
+                continue
+            self._ir_at[c["id"]] = now
+            try:
+                on = await asyncio.to_thread(camera.ir_on, c)
+            except Exception:  # noqa: BLE001
+                on = None
+            if on is not None:
+                self.sunlog.add_ir(c["id"], now, on)
         for c in cams:
             if c.get("role", "room") != "room" or not self.sunlog.due(c["id"], now):
                 continue

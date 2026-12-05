@@ -192,6 +192,15 @@ def snapshot(cam: dict[str, Any]) -> bytes:
     return data
 
 
+def ir_on(cam: dict[str, Any]) -> bool | None:
+    """夜視（紅外線）燈現在開著沒：開著代表攝影機覺得房間很暗。讀不到回 None。"""
+    text = _cgi(cam, "getDevState").decode("utf-8", "replace")
+    a, b = text.find("<infraLedState>"), text.find("</infraLedState>")
+    if "<result>0</result>" not in text or a < 0 or b < a:
+        return None
+    return text[a + 15:b].strip() == "1"
+
+
 def _cgi_error(data: bytes) -> str:
     text = data.decode("utf-8", "replace")
     if "<result>-2</result>" in text:

@@ -7,7 +7,9 @@ import { cn } from "@/lib/utils";
 
 interface Pt { t: number; lit: number }
 interface Cam { cam: string; name: string; points: Pt[]; first: number | null; last: number | null; minutes: number; peak: number; peak_t: number; now: Pt }
-interface Today { cams: Cam[]; lit: number; every: number; sun: { az: number; el: number; sunrise: number | null; sunset: number | null } | null }
+interface Out { t: number; sunny: boolean | null; uv: number | null; text: string | null }
+interface Ir { on: boolean; t: number; changes: { t: number; on: boolean }[] }
+interface Today { cams: Cam[]; lit: number; every: number; outside?: { station: string | null; points: Out[] }; ir?: Record<string, Ir>; sun: { az: number; el: number; sunrise: number | null; sunset: number | null } | null }
 
 const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
 const mm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -39,14 +41,21 @@ export function SunCard() {
     : c.first ? `今天 ${hhmm(c.first)} 開始照到・共約 ${dur(c.minutes)}・最多照到畫面 ${pct(c.peak)}（${hhmm(c.peak_t)}）`
     : "今天還沒有陽光照進來";
 
-  // 時間軸：日出到日落（沒有的話用 6～18 點）
+  // 時間軸（沒有日出日落的話用 6～18 點）
   const day0 = new Date(); day0.setHours(0, 0, 0, 0);
   const t0 = day0.getTime() / 1000;
-  const from = (S?.sunrise ?? 360) - 15, to = (S?.sunset ?? 1080) + 15;
+  // 日出前 1 小時到日落後 2 小時：看得到天黑後夜視燈什麼時候開
+  const from = (S?.sunrise ?? 360) - 60, to = Math.min(1440, (S?.sunset ?? 1080) + 120);
   const span = to - from;
   const max = Math.max(0.15, ...(c?.points.map((p) => p.lit) || [0]));
-  const ticks = [6, 9, 12, 15, 18].map((h) => h * 60).filter((m) => m > from && m < to);
+  const ticks = [6, 9, 12, 15, 18, 21].map((h) => h * 60).filter((m) => m > from && m < to);
   const nowMin = (Date.now() / 1000 - t0) / 60;
+  const xOf = (t: number) => `${(((t - t0) / 60 - from) / span) * 100}%`;
+  const inDay = (t: number) => { const m = (t - t0) / 60; return m >= from && m <= to; };
+  const O = d?.outside;
+  const oLast = O?.points[O.points.length - 1];
+  const sunnyMin = (O?.points.filter((p) => p.sunny).length ?? 0) * 10;
+  const ir = c && d?.ir?.[c.cam];
 
   return (
     <Sheet inline open onOpenChange={() => {}} title="日照" icon={<Sun />}
@@ -81,11 +90,49 @@ export function SunCard() {
           <div className="relative h-5 text-xs text-muted-foreground tabular-nums">
             {ticks.map((m) => <span key={m} className="absolute -translate-x-1/2" style={{ left: `${((m - from) / span) * 100}%` }}>{mm(m)}</span>)}
           </div>
+          {/* 外面：氣象站這 10 分鐘有沒有出太陽 */}
+          {O?.station && (
+            <div className="mt-1.5">
+              <div className="mb-0.5 text-xs text-muted-foreground">外面（{O.station}站有沒有出太陽）</div>
+              <div className="relative h-2.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${O.station}站今天出太陽約 ${dur(sunnyMin)}`}>
+                {O.points.filter((p) => p.sunny != null && inDay(p.t - 600)).map((p) => (
+                  <div key={p.t} title={`${hhmm(p.t - 600)}～${hhmm(p.t)} ${p.sunny ? "有出太陽" : "沒出太陽"}${p.text ? `・${p.text}` : ""}`}
+                    className={cn("absolute inset-y-0", p.sunny ? "bg-amber-400 dark:bg-amber-500" : "bg-slate-400/60")}
+                    style={{ left: xOf(p.t - 600), width: `${(10 / span) * 100}%` }} />
+                ))}
+              </div>
+            </div>
+          )}
+          {/* 攝影機夜視燈：開著的時段 */}
+          {ir && (
+            <div className="mt-1.5">
+              <div className="mb-0.5 text-xs text-muted-foreground">攝影機夜視燈</div>
+              <div className="relative h-2.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`夜視燈現在${ir.on ? "開著" : "關著"}`}>
+                {(() => {
+                  // 開著的時段：從「開」到下一個「關」（或現在）
+                  const segs: [number, number][] = [];
+                  let start: number | null = ir.changes.length && !ir.changes[0].on ? t0 : null;
+                  for (const x of ir.changes) {
+                    if (x.on && start == null) start = x.t;
+                    if (!x.on && start != null) { segs.push([start, x.t]); start = null; }
+                  }
+                  if (start != null) segs.push([start, Date.now() / 1000]);
+                  return segs.map(([a, b]) => {
+                    const l = Math.max(from, (a - t0) / 60), rr = Math.min(to, (b - t0) / 60);
+                    return rr > l ? <div key={a} className="absolute inset-y-0 bg-indigo-500/70" title={`${hhmm(a)}～${hhmm(b)} 夜視燈開著`} style={{ left: `${((l - from) / span) * 100}%`, width: `${((rr - l) / span) * 100}%` }} /> : null;
+                  });
+                })()}
+              </div>
+            </div>
+          )}
         </div>
 
         <p className="text-xs leading-relaxed text-muted-foreground">
           {S?.sunrise != null && S?.sunset != null && <>日出 {mm(S.sunrise)}・日落 {mm(S.sunset)}。</>}
-          橘色是有陽光直射（畫面 2% 以上比平常亮很多）。每 5 分鐘看一次攝影機亮度，只記數字、不存照片。
+          長條：橘色是攝影機看到陽光直射（畫面 2% 以上比平常亮很多），每 5 分鐘看一次亮度，只記數字、不存照片。
+          {O?.station && <>「外面」是氣象署{O.station}站，橘色是那 10 分鐘有出太陽{oLast?.text ? `，現在${oLast.text}` : ""}{oLast?.uv != null ? `、紫外線 ${oLast.uv}` : ""}；今天出太陽約 {dur(sunnyMin)}。</>}
+          {ir && <>「夜視燈」是攝影機覺得太暗、打開紅外線的時段（現在{ir.on ? "開著" : "關著"}）。</>}
+          這兩條先記下來對照，還不會拿來開關燈。
         </p>
       </div>
     </Sheet>
