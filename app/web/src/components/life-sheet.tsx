@@ -316,10 +316,13 @@ function TopicBody({ page, setup, more, setMore, src }: { page: TopicPage; setup
       </div>
       <div className={cn("min-h-0 flex-1", more && "space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain pr-1")}>
         {more && page.more}
-        <ul className="divide-y">
-          {shown.length ? shown.map((r, i) => <li key={i}>{r}</li>) : <li className="flex h-14 items-center justify-center text-sm text-muted-foreground">{page.empty}</li>}
-          {Array.from({ length: blanks }, (_, i) => <li key={`b${i}`} aria-hidden className="h-14" />)}
-        </ul>
+        {shown.length ? (
+          <ul className="divide-y">
+            {shown.map((r, i) => <li key={i}>{r}</li>)}
+            {/* 補到四列一樣高，但不畫分隔線，不然看起來像空白表格 */}
+            {Array.from({ length: blanks }, (_, i) => <li key={`b${i}`} aria-hidden className="h-14 !border-0" />)}
+          </ul>
+        ) : <p className="flex h-full items-center justify-center text-center text-sm text-muted-foreground">{page.empty}</p>}
       </div>
       <div className="flex h-8 shrink-0 items-center justify-between gap-3 text-sm">
         {canMore ? (

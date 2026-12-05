@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,7 @@ const hhmm = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth
 const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${Math.max(1, Math.round(s / 60))} 分鐘`);
 
 export function GuardStatsView() {
-  const [days, setDays] = useState(1);
+  const [days, setDays] = useState(7);  // 跟家裡狀況總覽一樣看 7 天
   const [s, setS] = useState<GuardStats | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api<GuardStats>("GET", `/api/guard/stats?days=${days}`).then(setS).catch(() => {}), [days]);
@@ -82,7 +82,7 @@ export function GuardStatsView() {
         </div>
       </div>
 
-      <div className={cn("flex items-start gap-3 rounded-2xl border p-4 sm:p-5",
+      <div className={cn("flex items-start gap-3 rounded-xl border p-4 sm:p-5",
         s.tone === "bad" ? "border-red-300 bg-red-50 text-red-900 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-100" : "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100")}>
         {s.tone === "bad" ? <ShieldAlert className="mt-0.5 size-6 shrink-0" /> : <ShieldCheck className="mt-0.5 size-6 shrink-0" />}
         <p className="leading-relaxed sm:text-[15px]">{s.verdict}</p>
@@ -96,10 +96,7 @@ export function GuardStatsView() {
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
-        <section className="overflow-hidden rounded-2xl border bg-card">
-          <div className="flex items-baseline gap-2 border-b px-4 py-3 sm:px-5">
-            <h3 className="font-bold">誰在敲門</h3><span className="text-sm text-muted-foreground">同一個單位的 IP 合在一起</span>
-          </div>
+        <Box title="誰在敲門" note="同一個單位的 IP 合在一起">
           {s.sources.length ? (
             <ul className="divide-y">
               {s.sources.map((g) => {
@@ -107,8 +104,8 @@ export function GuardStatsView() {
                 const finds = Object.entries(g.c).sort((a, b) => b[1] - a[1]).map(([k]) => CAT_SHORT[k] || k).join("、");
                 const single = g.ips.length === 1 ? g.ips[0] : null;
                 return (
-                  <li key={g.key} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5", g.tag === "maybe_mine" && "bg-amber-50 dark:bg-amber-500/5")}>
-                    <div className="min-w-0 flex-1 basis-56">
+                  <li key={g.key} className={cn("flex items-center gap-3 px-4 py-3 sm:px-5", g.tag === "maybe_mine" && "bg-amber-50 dark:bg-amber-500/5")}>
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 font-semibold">
                         <span className="break-all">{g.org || single || "沒登記單位"}</span>
                         <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", cls)}>{label}</span>
@@ -119,10 +116,11 @@ export function GuardStatsView() {
                       </div>
                       {g.paths.length > 0 && <div className="break-all text-xs text-muted-foreground">試了：{g.paths.join("、")}</div>}
                       {g.abuse && <div className="text-xs text-muted-foreground">檢舉：<a className="underline underline-offset-2" href={`mailto:${g.abuse}`}>{g.abuse}</a></div>}
+                      {/* 按鈕放在文字下面：手機上不會把說明擠成一條 */}
+                      {!g.org && single && g.tag !== "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => lookup(single)}>查來源</Button>}
+                      {single && g.tag === "maybe_mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => mine(single, true)}>是家人</Button>}
+                      {single && g.tag === "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => mine(single, false)}>不是家人</Button>}
                     </div>
-                    {!g.org && single && g.tag !== "mine" && <Button size="sm" variant="ghost" disabled={busy} onClick={() => lookup(single)}>查來源</Button>}
-                    {single && g.tag === "maybe_mine" && <Button size="sm" variant="outline" className="bg-background" disabled={busy} onClick={() => mine(single, true)}>是家人</Button>}
-                    {single && g.tag === "mine" && <Button size="sm" variant="ghost" disabled={busy} onClick={() => mine(single, false)}>不是家人</Button>}
                     <div className="w-14 shrink-0 text-right">
                       <div className="text-xl font-extrabold tabular-nums">{g.n}</div>
                       <div className={cn("text-xs", g.banned ? "text-red-700 dark:text-red-300" : "text-muted-foreground")}>{g.banned ? `封鎖 ${g.banned}` : "沒封"}</div>
@@ -132,11 +130,10 @@ export function GuardStatsView() {
               })}
             </ul>
           ) : <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">{span}沒有人來試。</p>}
-        </section>
+        </Box>
 
         <div className="space-y-4">
-          <section className="space-y-3 rounded-2xl border bg-card px-4 py-3.5 sm:px-5">
-            <h3 className="font-bold">他們在找什麼</h3>
+          <Box title="他們在找什麼" pad>
             {s.cats.length ? s.cats.map((c) => (
               <div key={c.key} className="space-y-1">
                 <div className="flex justify-between text-sm"><span>{c.text}</span><b className="tabular-nums">{c.n}</b></div>
@@ -148,25 +145,20 @@ export function GuardStatsView() {
                 {s.cats.some((c) => c.key === "auth") ? "只有「家裡的登入流程」是衝著這個系統來的，其他都是對全世界亂掃。" : "都是對全世界亂掃，沒有衝著這個系統來的。"}
               </p>
             )}
-          </section>
-          <section className="space-y-2 rounded-2xl border bg-card px-4 py-3.5 sm:px-5">
-            <h3 className="font-bold">家人從外面登入</h3>
+          </Box>
+          <Box title="家人從外面登入" pad>
             {s.logins.length ? s.logins.map((x) => (
               <div key={x.name} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{x.name}</span><span className="shrink-0 tabular-nums"><b>{x.n}</b> 次・最後 {hhmm(x.last)}</span></div>
             )) : <p className="text-sm text-muted-foreground">{span}沒有。</p>}
-          </section>
+          </Box>
         </div>
       </div>
 
-      <section className="space-y-2 rounded-2xl border bg-card px-4 py-3.5 sm:px-5">
-        <div className="flex flex-wrap items-baseline gap-2">
-          <h3 className="font-bold">什麼時候來的</h3>
-          <span className="text-sm text-muted-foreground">{s.hours ? "今天，每格 1 小時" : `最近 ${days} 天，每格 1 天`}</span>
-          <span className="ml-auto flex gap-3 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-blue-600" />家人登入</span>
-            <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-amber-600" />擋下</span>
-          </span>
-        </div>
+      <Box title="什麼時候來的" note={s.hours ? "今天，每格 1 小時" : `最近 ${days} 天，每格 1 天`} pad
+        end={<span className="flex gap-3 text-xs font-normal">
+          <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-blue-600" />家人登入</span>
+          <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-amber-600" />擋下</span>
+        </span>}>
         <div className="flex h-20 items-end gap-[3px]" role="img" aria-label={`${s.hours ? "今天每小時" : "每天"}的家人登入和擋下次數`}>
           {bars.map((x, i) => (
             <div key={i} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${x.label}${s.hours ? " 時" : ""}：家人登入 ${x.l}、擋下 ${x.b}`}>
@@ -179,19 +171,31 @@ export function GuardStatsView() {
         <div className="flex justify-between text-xs text-muted-foreground">
           <span>{bars[0]?.label}{s.hours && " 時"}</span><span>{bars[Math.floor(bars.length / 2)]?.label}{s.hours && " 時"}</span><span>{bars[bars.length - 1]?.label}{s.hours && " 時"}</span>
         </div>
-      </section>
+      </Box>
 
       {s.active.length > 0 && (
         <p className="text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到下面的紀錄。</p>
       )}
-      <section className="overflow-hidden rounded-2xl border bg-card"><GuardRows /></section>
+      <Box title="每一筆紀錄、封鎖中、Claude 判讀"><GuardRows /></Box>
     </div>
+  );
+}
+
+// 跟其他頁同一個樣子：標題是卡片外一行小字
+function Box({ title, note, end, pad, children }: { title: string; note?: string; end?: ReactNode; pad?: boolean; children: ReactNode }) {
+  return (
+    <section>
+      <div className="mb-1.5 flex min-h-6 flex-wrap items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground">
+        <h3>{title}</h3>{note && <span className="font-normal">{note}</span>}{end && <span className="ml-auto">{end}</span>}
+      </div>
+      <div className={cn("overflow-hidden rounded-xl border bg-card", pad && "space-y-2 px-4 py-3.5 sm:px-5")}>{children}</div>
+    </section>
   );
 }
 
 function Tile({ label, value, sub, tone }: { label: string; value: number; sub: string; tone?: "good" | "warn" | "bad" }) {
   return (
-    <div className="rounded-2xl border bg-card px-4 py-3.5">
+    <div className="rounded-xl border bg-card px-4 py-3.5">
       <div className="text-sm text-muted-foreground">{label}</div>
       <div className={cn("text-3xl font-extrabold tabular-nums", tone === "good" && "text-emerald-700 dark:text-emerald-400", tone === "warn" && "text-amber-700 dark:text-amber-400", tone === "bad" && "text-red-700 dark:text-red-400")}>{value}</div>
       <div className="text-xs text-muted-foreground">{sub}</div>

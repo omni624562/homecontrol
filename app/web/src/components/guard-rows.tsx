@@ -65,7 +65,7 @@ export function GuardRows() {
           <span className="block font-medium">外面的連線紀錄</span>
           <span className="block text-sm text-muted-foreground">{g.bans.length ? `封鎖中 ${g.bans.length} 個來源` : g.log.length ? "試太多次的來源會自動封鎖" : "還沒有紀錄"}</span>
         </span>
-        <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-sm", alarm ? BAD : GOOD)}>{alarm ? "有可疑的" : g.today ? `今天擋下 ${g.today} 次` : "今天沒事"}</span>
+        <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-sm", alarm ? BAD : GOOD)}>{alarm ? "有可疑的" : g.today ? `24 小時內擋下 ${g.today} 次` : "24 小時內沒事"}</span>
         <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
       </button>
       {open && (

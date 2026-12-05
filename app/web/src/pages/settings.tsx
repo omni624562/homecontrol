@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, ShieldCheck, AlertCircle, Archive, Stethoscope, MonitorSmartphone, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Plug, Search, Wifi, WifiOff } from "lucide-react";
+import { AlertCircle, Archive, MonitorSmartphone, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Plug, Search, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -24,14 +24,10 @@ import { SCard, SRow } from "@/components/settings-rows";
 import { CatTitle } from "@/lib/settings-cat";
 import { put } from "@/lib/settings-put";
 import { PatrolRows } from "@/components/patrol-rows";
-import { GuardStatsView } from "@/components/guard-stats";
 import { api } from "@/lib/api";
-import { NetWatch } from "@/components/net-watch";
-import { NetLog } from "@/components/net-log";
-import { PlugHealth } from "@/components/plug-health";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
 import { askNotify, disablePush, enablePush, enablePushQuiet, isMobile, pushHere, pushSupported, type PushInfo } from "@/lib/push";
-import { SetupList, UsageList, useSetup } from "@/components/setup-bits";
+import { SetupList, useSetup } from "@/components/setup-bits";
 import { pad2 } from "@/lib/format";
 import { useHub } from "@/lib/hub";
 import { setLook, useLook } from "@/lib/look";
@@ -469,6 +465,7 @@ const TLS_STEPS: [string, string[]][] = [
 function TlsCard() {
   const [info, setInfo] = useState<TlsInfo | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
   useEffect(() => { api<TlsInfo>("GET", "/api/tls").then(setInfo).catch(() => {}); }, []);
   if (!info) return null;
   const url = `https://${location.hostname}:${info.port}${location.pathname}${location.hash}`;
@@ -495,13 +492,16 @@ function TlsCard() {
               </div>
             ))}
           </div>
-          <div className="space-y-1 px-4 py-3 text-sm sm:px-5">
+          <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="flex w-full items-center justify-between border-t px-4 py-2.5 text-left text-sm font-medium sm:px-5">
+            憑證細節（網址、到期日、指紋）<ChevronRight className={cn("size-4 text-muted-foreground transition-transform", more && "rotate-90")} />
+          </button>
+          {more && <div className="space-y-1 px-4 pb-3 text-sm sm:px-5">
             <div><span className="text-muted-foreground">HTTPS 網址：</span><span className="font-mono">https://{location.hostname}:{info.port}</span></div>
             <div><span className="text-muted-foreground">包含的位址：</span>{[...(info.ips || []), ...(info.names || [])].join("、")}</div>
             <div><span className="text-muted-foreground">伺服器憑證到：</span>{info.until}（到期前會自動換新，不用重裝）・根憑證到 {info.ca_until}</div>
             <div className="break-all"><span className="text-muted-foreground">根憑證指紋（SHA-256，安裝時可以對照）：</span><span className="font-mono text-xs">{info.fingerprint}</span></div>
             <p className="pt-1 text-xs text-muted-foreground">Firefox 用自己的憑證清單：到「設定 → 隱私權與安全性 → 憑證 → 檢視憑證 → 憑證機構 → 匯入」。根憑證的私鑰只在樹莓派上，不會傳出去。</p>
-          </div>
+          </div>}
         </>
       )}
     </SCard>
@@ -1074,7 +1074,7 @@ function RemoteCard() {
           <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("try", async () => { const x = await verifyPasskey(); await load(); toast.success(`「${x.key}」可以用`); })}>試按</Button>
         </SRow>
       )}
-      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在「安全 → 外面的連線」" href="#settings/s-guard" />
+      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在主選單「家裡狀況」" href="#status/guard" />
       <div className="px-4 py-3.5 sm:px-5">
         <button type="button" aria-expanded={linkOpen} onClick={() => setShowLink(!linkOpen)} className="flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="flex-1 font-medium">連線狀態、VPN</span>
@@ -1171,28 +1171,6 @@ function PushRows() {
   );
 }
 
-function JetsonCard() {
-  const [v, setV] = useState<{ configured: boolean; ok?: boolean; error?: string | null; avg_ms?: number | null } | null>(null);
-  const [r, setR] = useState<{ configured: boolean; ok?: boolean; error?: string | null } | null>(null);
-  const [err, setErr] = useState(""); // 讀不到（例如這台沒有看攝影機的權限）：說明原因，不要一直顯示讀取中
-  useEffect(() => {
-    api<typeof v>("GET", "/api/vision").then(setV).catch((e) => setErr((e as Error).message));
-    api<typeof r>("GET", "/api/recorder").then(setR).catch((e) => setErr((e as Error).message));
-  }, []);
-  if (err)
-    return (
-      <SCard id="s-jetson" icon={Cctv} title="Jetson 主機（GPU、錄影）">
-        <SRow label="這台裝置看不到" hint={`${err}。這裡的狀態跟攝影機有關，只有「可以看攝影機」的裝置看得到；在已經有權限的裝置到「裝置與權限」，把這台的「看攝影機」打開。`} />
-      </SCard>
-    );
-  const dot = (ok?: boolean) => <span className={cn("size-3 rounded-full", ok ? "bg-emerald-500" : "bg-amber-500")} aria-hidden />;
-  return (
-    <SCard id="s-jetson" icon={Cctv} title="Jetson 主機（GPU、錄影）">
-      <SRow label="影像辨識" hint={!v ? "讀取中…" : !v.configured ? "沒設定：只用樹莓派自己的模型" : v.ok ? `正常${v.avg_ms ? `・平均 ${v.avg_ms} 毫秒` : ""}` : `連不上${v.error ? `：${v.error}` : ""}`}>{v?.configured && dot(v.ok)}</SRow>
-      <SRow label="錄影機" hint={!r ? "讀取中…" : !r.configured ? "沒設定" : r.ok ? "正常（保留天數在上面那張「攝影機」）" : `連不上${r.error ? `：${r.error}` : ""}`}>{r?.configured && dot(r.ok)}</SRow>
-    </SCard>
-  );
-}
 
 // Claude 看影像：總開關＋每一項＋可以送的攝影機（會把事件畫面送到 Anthropic；預設全關）
 interface CVInfo { on: boolean; describe: boolean; ask: boolean; second: boolean; story: boolean; classify: boolean; cams: string[]; looks: number; month_usd: number; model: string; error: string | null }
@@ -1357,40 +1335,40 @@ function BarTabsPicker() {
 }
 
 // ---- 設定首頁：分類＋搜尋；#settings/<分類>、#settings/setup；#settings/s-xxx 會跳到那張卡片所在的分類，舊的分類網址也照樣能用 ----
-type CatKey = "devices" | "notify" | "cam" | "home" | "services" | "look" | "net" | "security" | "system";
+type CatKey = "devices" | "notify" | "cam" | "home" | "services" | "look" | "system";
 const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType }[] = [
   { key: "devices", title: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機", icon: MonitorSmartphone },
   { key: "notify", title: "通知", hint: "什麼事、送到哪：LINE、手機推播、每週摘要", icon: Bell },
   { key: "cam", title: "攝影機與錄影", hint: "錄影留多久、夜間增強、看畫面", icon: Cctv },
-  { key: "home", title: "插座與用電", hint: "插座連線、找新插座、Wi-Fi 感測、TP-Link 雲端", icon: Plug },
+  { key: "home", title: "插座與用電", hint: "找新插座、待機門檻、Wi-Fi 感測、TP-Link 雲端", icon: Plug },
   { key: "services", title: "外部服務與隱私", hint: "Claude、Google Home、天氣；哪些資料會離開家裡", icon: EyeOff },
   { key: "look", title: "畫面", hint: "風格、手機選單、待機畫面、小動畫", icon: Palette },
-  { key: "net", title: "網路", hint: "網路監測、外網品質、AdGuard、斷線紀錄", icon: Wifi },
-  { key: "security", title: "安全", hint: "外面的連線、HTTPS 憑證", icon: ShieldCheck },
-  { key: "system", title: "系統", hint: "備份、Jetson、功能使用統計", icon: Archive },
+  { key: "system", title: "系統", hint: "備份、HTTPS 憑證、誰可以從外面進來", icon: Archive },
 ];
 // 一張卡片只屬於一個分類（一件事只有一個家；別的分類要提到它，只放連結）
 const CARD_CAT: Record<string, string> = {
-  "s-devices": "devices", "s-remote": "devices", "s-pair": "devices", "s-tls": "security",
+  "s-devices": "devices", "s-remote": "devices", "s-pair": "devices", "s-tls": "system",
   "s-notify": "notify", "s-remind": "notify", "s-report": "notify",
-  "s-cam": "cam", "s-jetson": "system",
+  "s-cam": "cam",
   "s-power": "home", "s-dev": "home",
   "s-privacy": "services", "s-ask": "services", "s-google": "services", "s-life": "services",
   "s-look": "look",
-  "s-sys": "system", "s-usage": "system", "s-net": "net", "s-netlog": "net", "s-plughealth": "home", "s-guard": "security", "s-setup": "setup",
+  "s-sys": "system", "s-setup": "setup",
 };
 // 以前的分類網址（#settings/link 之類）：帶到現在的分類
-const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", other: "look" };
+const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", other: "look", security: "system" };
 // 搬到主選單「自動化」的：舊連結帶過去
-const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule" };
+const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule",
+  // 會回來看的狀況搬到主選單「家裡狀況」
+  net: "status", "s-net": "status/net", "s-netlog": "status/net", "s-plughealth": "status/plugs", "s-guard": "status/guard", "s-jetson": "status/host", "s-usage": "status/host" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
-  ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析", "security", "s-guard"],
+  ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析 Claude 判讀", "status", "s-guard"],
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
   ["使用時間異常", "notify", "s-remind"],
   ["每週摘要", "notify", "s-report"], ["每月報告", "notify", "s-report"],
   ["功率過高 瓦數", "notify", "s-remind"], ["待機門檻 瓦數", "home", "s-power"],
-  ["錄影 保留 硬碟", "cam", "s-cam"], ["夜間畫面增強", "cam", "s-cam"], ["Jetson GPU 錄影機", "system", "s-jetson"],
+  ["錄影 保留 硬碟", "cam", "s-cam"], ["夜間畫面增強", "cam", "s-cam"], ["Jetson GPU 錄影機", "status", "s-jetson"],
   ["問家裡 Claude 金鑰 模型 上限", "services", "s-ask"], ["Claude 看攝影機畫面", "services", "s-ask"], ["Claude 巡家 每天檢查", "services", "s-ask"],
   ["回家自動開 回家開燈", "auto", "s-arrive"], ["晚安檢查 睡前", "auto", "s-night"], ["排程 動靜自動化", "auto", "s-auto"], ["停電後恢復插座", "auto", "s-auto"],
   ["天氣 授權碼 氣象署", "services", "s-life"], ["垃圾車 公車 YouBike", "services", "s-life"],
@@ -1398,8 +1376,8 @@ const SEARCH: [string, string, string][] = [
   ["Google Home Matter", "services", "s-google"],
   ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置 指紋多久", "devices", "s-remote"],
   ["裝置 配對 加一台 QR code 權限 誰可以看攝影機 通行金鑰 指紋 FIDO passkey", "devices", "s-devices"],
-  ["配對碼 存取碼 自動認得", "devices", "s-pair"], ["HTTPS 憑證 安全連線", "security", "s-tls"],
-  ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "net", "s-net"], ["AdGuard 擋廣告 DNS", "net", "s-net"], ["斷線紀錄 外網斷線", "net", "s-netlog"], ["插座連線 常斷線 訊號", "home", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "system", "s-usage"],
+  ["配對碼 存取碼 自動認得", "devices", "s-pair"], ["HTTPS 憑證 安全連線", "system", "s-tls"],
+  ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "status", "s-net"], ["AdGuard 擋廣告 DNS", "status", "s-net"], ["斷線紀錄 外網斷線", "status", "s-netlog"], ["插座連線 常斷線 訊號", "status", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "status", "s-usage"],
   ["畫面風格 科技感", "look", "s-look"], ["手機選單 下方分頁", "look", "s-look"], ["待機畫面 平板", "look", "s-look"], ["趣味小動畫", "look", "s-look"],
   ["隱私 資料 Anthropic 離開家裡", "services", "s-privacy"], ["設定進度 還沒設定", "setup", ""],
 ];
@@ -1447,8 +1425,6 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
     home: [`${state.plugs.filter((p) => p.online).length}/${state.plugs.length} 個插座在線`, state.plugs.every((p) => p.online) ? "ok" : "warn"],
     services: cv ? (cv.on ? ["看畫面：開", "ai"] : ["看畫面：關", "off"]) : null,
     look: null,
-    net: state.router?.configured ? (state.router.ok ? ["路由器正常", "ok"] : ["路由器連不上", "warn"]) : null,
-    security: tls ? (tls.secure ? ["HTTPS 正常", "ok"] : ["還沒用 HTTPS", "warn"]) : null,
     system: bk?.ok === false ? ["備份失敗", "warn"] : bk?.configured ? ["每天備份", "ok"] : ["沒有備份", "warn"],
   };
   const hits = q.trim() ? SEARCH.filter(([k]) => q.trim().split(/\s+/).every((w) => k.toLowerCase().includes(w.toLowerCase()))) : [];
@@ -1463,7 +1439,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
         <Card className="gap-0 py-1">
           {hits.length ? hits.map(([k, cat, id]) => (
             <button key={k} type="button" onClick={() => { setQ(""); go(id || cat); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-muted/60">
-              <span className="flex-1">{k.split(" ")[0]}</span><span className="text-xs text-muted-foreground">{CATS.find((c) => c.key === cat)?.title || (cat === "auto" ? "自動化頁" : "設定進度")}</span><ChevronRight className="size-4 text-muted-foreground" />
+              <span className="flex-1">{k.split(" ")[0]}</span><span className="text-xs text-muted-foreground">{CATS.find((c) => c.key === cat)?.title || (cat === "auto" ? "自動化頁" : cat === "status" ? "家裡狀況頁" : "設定進度")}</span><ChevronRight className="size-4 text-muted-foreground" />
             </button>
           )) : <p className="px-4 py-3 text-sm text-muted-foreground">找不到「{q}」</p>}
         </Card>
@@ -1478,16 +1454,16 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
               <ChevronRight className="size-4 shrink-0" />
             </button>
           )}
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
+          <div className="grid gap-2">
             {CATS.map((c) => {
               const ch = chip[c.key];
               return (
                 <button key={c.key} type="button" onClick={() => go(c.key)} aria-current={view === c.key ? "page" : undefined}
-                  className={cn("flex min-w-0 flex-col items-start gap-0.5 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:flex-row lg:items-center lg:gap-3",
+                  className={cn("flex min-h-16 min-w-0 items-center gap-3 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     view === c.key && "border-primary bg-primary/5")}>
                   <c.icon className="size-5 shrink-0 text-primary" />
-                  <span className="min-w-0 lg:flex-1"><span className="block font-semibold leading-snug">{c.title}</span><span className="block text-xs leading-snug text-muted-foreground lg:truncate">{c.hint}</span></span>
-                  {ch && <span className={cn("mt-1 shrink-0 rounded-full px-2 text-[11px] lg:mt-0", ch[1] === "ok" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : ch[1] === "ai" ? "bg-orange-500/10 text-orange-700 dark:text-orange-400" : ch[1] === "off" ? "bg-muted text-muted-foreground" : "bg-amber-500/15 text-amber-700 dark:text-amber-400")}>{ch[0]}</span>}
+                  <span className="min-w-0 flex-1"><span className="block font-semibold leading-snug">{c.title}</span><span className="block truncate text-xs leading-snug text-muted-foreground">{c.hint}</span></span>
+                  {ch && <span className={cn("max-w-[45%] shrink-0 truncate rounded-full px-2 text-[11px]", ch[1] === "ok" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : ch[1] === "ai" ? "bg-orange-500/10 text-orange-700 dark:text-orange-400" : ch[1] === "off" ? "bg-muted text-muted-foreground" : "bg-amber-500/15 text-amber-700 dark:text-amber-400")}>{ch[0]}</span>}
                 </button>
               );
             })}
@@ -1658,7 +1634,7 @@ export function SettingsPage() {
             <SRow label="深色、淺色" hint="跟著手機或電腦的系統設定自動切換，兩種風格都有深淺兩套" />
           </SCard>);
   const devCard = (
-          <SCard id="s-dev" icon={Search} title="插座">
+          <SCard id="s-dev" icon={Plug} title="插座管理">
             <NetCheck s={state} />
             <LinkRow label={<>Wi-Fi 感測 <Badge variant="secondary">實驗</Badge></>} hint="用插座的訊號擾動，猜哪裡有人在走動" onClick={() => setSheet("sense")} />
             <LinkRow label="TP-Link 雲端" hint={`${bound ? `${bound} 個插座綁著 TP-Link 帳號` : "已和 TP-Link 帳號解除綁定"}・家庭中控和 Google Home 都不需要它`} onClick={() => setSheet("cloud")} />
@@ -1704,30 +1680,18 @@ export function SettingsPage() {
     devices: <><DevicesCard /><RemoteCard /><Advanced hint="備用配對碼、自動認得的裝置" ids={["s-pair"]}><AccessCard /></Advanced></>,
     notify: notifyCard,
     cam: <CameraLinkCard />,
-    home: <><SCard id="s-plughealth" icon={Stethoscope} title="插座連線"><PlugHealth /></SCard>{powerCard}{devCard}</>,
+    home: <>{powerCard}{devCard}</>,
     services: <><PrivacyView go={go} /><AskCard /><GoogleCard />{lifeCard}</>,
     look: lookCard,
-    net: (
-      <div id="s-net" className="scroll-mt-20">
-        <NetWatch side={<SCard id="s-netlog" icon={Activity} title="斷線紀錄"><NetLog /></SCard>} />
-      </div>
-    ),
-    security: (
-      <>
-        <SCard id="s-guard" icon={ShieldCheck} title="外面的連線"><div className="p-4 sm:p-5"><GuardStatsView /></div></SCard>
-        <div className="grid items-start gap-4 xl:grid-cols-2">
-          <TlsCard />
-          <SCard icon={Link2} title="誰可以從外面進來">
-            <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
-          </SCard>
-        </div>
-      </>
-    ),
     system: (
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        <div className="min-w-0 space-y-4"><SystemCard s={state} /></div>
-        <div className="min-w-0 space-y-4"><JetsonCard /><SCard id="s-usage" icon={BarChart3} title="功能使用統計"><UsageList /></SCard></div>
-      </div>
+      <>
+        <SystemCard s={state} />
+        <SCard icon={Link2} title="誰可以從外面進來">
+          <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
+          <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀：在主選單「家裡狀況」" href="#status/guard" />
+        </SCard>
+        <TlsCard />
+      </>
     ),
   };
   const content = view === "setup" ? <SetupCard /> : view in cards ? cards[view as CatKey] : null;
@@ -1749,8 +1713,8 @@ export function SettingsPage() {
         <div className={cn("min-w-0 space-y-4", title && "max-lg:hidden")}>
           <SettingsHome view={view} go={go} state={state} />
         </div>
-        <div className={cn("min-w-0 space-y-4", !title && "max-lg:hidden")}>
-          <CatTitle.Provider value={title}>{content || <div className="max-lg:hidden">{cards.notify}</div>}</CatTitle.Provider>
+        <div className={cn("min-w-0 space-y-6", !title && "max-lg:hidden")}>
+          <CatTitle.Provider value={title}>{content || <div className="space-y-6 max-lg:hidden">{cards.notify}</div>}</CatTitle.Provider>
         </div>
       </div>
       <SenseSheet open={sheet === "sense"} onClose={() => setSheet(null)} />

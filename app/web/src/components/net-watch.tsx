@@ -40,14 +40,15 @@ const WORD: Record<Status, string> = { ok: "正常", info: "有更新", warn: "�
 
 function WCard({ icon: I, title, end, children }: { icon: React.ElementType; title: string; end?: ReactNode; children: ReactNode }) {
   return (
-    <Card className="gap-0 overflow-hidden py-0">
-      <div className="flex items-center gap-3 border-b bg-muted/60 px-4 py-3 sm:px-5 dark:bg-muted/40">
-        <div className="flex size-9 items-center justify-center rounded-lg border bg-background text-foreground/70"><I className="size-5" /></div>
-        <h2 className="flex-1 text-lg font-bold tracking-tight">{title}</h2>
+    <section>
+      {/* 跟設定、家裡狀況的卡片同一個樣子：標題是卡片外一行小字，按鈕放右邊 */}
+      <div className="mb-1.5 flex min-h-8 items-center gap-1.5 px-1 text-[13px] font-semibold text-muted-foreground">
+        <I className="size-[15px] shrink-0" aria-hidden="true" />
+        <h2 className="min-w-0 flex-1">{title}</h2>
         {end}
       </div>
-      {children}
-    </Card>
+      <Card className="gap-0 overflow-hidden py-0">{children}</Card>
+    </section>
   );
 }
 

@@ -36,7 +36,7 @@ export function PlugHealth() {
   }, []);
   if (!rows) return <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">讀取中…</p>;
   if (!rows.length) return <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">還沒有插座。</p>;
-  const issues = rows.filter((r) => r.level !== "ok" || r.drops > 0);
+  const issues = rows.filter((r) => r.level !== "ok" || !r.online);  // 偶爾斷一下的不列，按「看全部」才看
   const shown = all ? rows : issues;
   return (
     <div>

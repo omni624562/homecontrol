@@ -1,6 +1,6 @@
 import { logout, useOutside } from "@/lib/logout";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
+import { Activity, BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { useLook } from "@/lib/look";
 import { useAsk } from "@/components/ask-sheet";
@@ -18,6 +18,7 @@ export const TABS = [
   { key: "schedule", label: "自動化", icon: Zap },
   { key: "energy", label: "使用時間", icon: BarChart3 },
   { key: "net", label: "網路裝置", icon: Wifi },
+  { key: "status", label: "家裡狀況", icon: Activity },
   { key: "settings", label: "設定", icon: Settings },
 ] as const;
 
@@ -280,14 +281,14 @@ export function PageHeader({ title, sub, actions, chips, chipsClassName, hideTit
         {/* hideTitle：標題只給螢幕閱讀器（首頁：左邊選單已經標出在哪一頁） */}
         {hideTitle && lead && <div className="min-w-0 flex-1 lg:hidden">{lead}</div>}
         {hideTitle ? <h1 className="sr-only">{title}</h1> : (
-          <div data-ph="title" className="min-w-0 flex-1 xl:max-w-full xl:flex-none">
+          <div data-ph="title" className="min-w-36 flex-1 xl:max-w-full xl:flex-none">
             <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
             {sub && <div className="text-sm leading-relaxed text-muted-foreground">{sub}</div>}
           </div>
         )}
         {/* 手機、平板：標題右邊，小標籤在下一列（放不下就左右滑）；寬螢幕：全部同一列 */}
         {(actions || askBtn) && <div data-ph="actions" className="ml-auto flex shrink-0 items-center gap-2 self-start xl:order-last xl:self-center">{askBtn}{actions}</div>}
-        {chips && <div data-ph="chips" className={cn("-mx-4 flex w-[calc(100%+2rem)] items-center gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] xl:mx-0 xl:w-auto xl:min-w-0 xl:flex-1 xl:justify-end xl:px-0", chipsClassName)}>{chips}</div>}
+        {chips && <div data-ph="chips" className={cn("-mx-4 flex w-[calc(100%+2rem)] items-center gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] max-xl:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] xl:mx-0 xl:w-auto xl:min-w-0 xl:flex-1 xl:justify-end xl:px-0", chipsClassName)}>{chips}</div>}
       </div>
     </header>
   );
