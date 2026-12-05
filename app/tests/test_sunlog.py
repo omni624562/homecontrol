@@ -77,3 +77,7 @@ def test_outside_and_ir(tmp_path):
     d = sunlog.SunLog(tmp_path).day(day0, day0 + 86400)
     assert [p["sunny"] for p in d["outside"]["points"]] == [None, True, False, True] and d["outside"]["station"] == "臺北"
     assert d["ir"]["c"]["on"] is False and len(d["ir"]["c"]["changes"]) == 3
+    assert d["ir"]["c"]["before"] is None  # 0 點之前還沒開始記
+    log2 = sunlog.SunLog(tmp_path)
+    log2.add_ir("c", day0 + 86400 + 100, False)
+    assert log2.day(day0 + 86400, day0 + 2 * 86400)["ir"]["c"]["before"] is False

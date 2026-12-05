@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 interface Pt { t: number; lit: number }
 interface Cam { cam: string; name: string; points: Pt[]; first: number | null; last: number | null; minutes: number; peak: number; peak_t: number; now: Pt }
 interface Out { t: number; sunny: boolean | null; uv: number | null; text: string | null }
-interface Ir { on: boolean; t: number; changes: { t: number; on: boolean }[] }
+interface Ir { on: boolean; t: number; before: boolean | null; changes: { t: number; on: boolean }[] }
 interface Today { cams: Cam[]; lit: number; every: number; outside?: { station: string | null; points: Out[] }; ir?: Record<string, Ir>; sun: { az: number; el: number; sunrise: number | null; sunset: number | null } | null }
 
 const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -111,7 +111,7 @@ export function SunCard() {
                 {(() => {
                   // 開著的時段：從「開」到下一個「關」（或現在）
                   const segs: [number, number][] = [];
-                  let start: number | null = ir.changes.length && !ir.changes[0].on ? t0 : null;
+                  let start: number | null = ir.before ? t0 : null; // 0 點就開著的話從 0 點畫起；不知道的話不畫
                   for (const x of ir.changes) {
                     if (x.on && start == null) start = x.t;
                     if (!x.on && start != null) { segs.push([start, x.t]); start = null; }

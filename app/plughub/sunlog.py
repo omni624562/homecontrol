@@ -154,8 +154,12 @@ class SunLog:
             prev = pts[i - 1]["hours"] if i else None
             sunny = None if prev is None or x["hours"] is None else x["hours"] > prev + 1e-6
             outside.append({"t": x["t"], "sunny": sunny, "uv": x["uv"], "text": x["text"]})
-        ir = {cam: {"on": v["on"], "t": v["t"], "changes": [{"t": x["t"], "on": x["on"]} for x in self.ir if x["cam"] == cam and start <= x["t"] < end]}
-              for cam, v in self.ir_now.items()}
+        ir = {}
+        for cam, v in self.ir_now.items():
+            before = [x["on"] for x in self.ir if x["cam"] == cam and x["t"] < start]
+            ir[cam] = {"on": v["on"], "t": v["t"],
+                       "before": before[-1] if before else None,  # 今天 0 點時開著沒（None＝那時候還沒開始記）
+                       "changes": [{"t": x["t"], "on": x["on"]} for x in self.ir if x["cam"] == cam and start <= x["t"] < end]}
         return {"cams": out, "lit": LIT, "every": EVERY, "outside": {"station": pts[-1]["station"] if pts else None, "points": outside}, "ir": ir}
 
     def summary(self) -> dict[str, Any]:
