@@ -1365,9 +1365,9 @@ const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive":
 const SEARCH: [string, string, string][] = [
   ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析 Claude 判讀", "status", "s-guard"],
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
-  ["開太久通知", "notify", "s-remind"], ["使用時間異常 開太久", "notify", "s-remind"],
+  ["使用時間異常", "notify", "s-remind"],
   ["每週摘要", "notify", "s-report"], ["每月報告", "notify", "s-report"],
-  ["開太久幾小時 時數 提醒", "notify", "s-remind"], ["功率過高 瓦數", "notify", "s-remind"], ["待機門檻 瓦數", "home", "s-power"],
+  ["功率過高 瓦數", "notify", "s-remind"], ["待機門檻 瓦數", "home", "s-power"],
   ["錄影 保留 硬碟", "cam", "s-cam"], ["夜間畫面增強", "cam", "s-cam"], ["Jetson GPU 錄影機", "status", "s-jetson"],
   ["問家裡 Claude 金鑰 模型 上限", "services", "s-ask"], ["Claude 看攝影機畫面", "services", "s-ask"], ["Claude 巡家 每天檢查", "services", "s-ask"],
   ["回家自動開 回家開燈", "auto", "s-arrive"], ["晚安檢查 睡前", "auto", "s-night"], ["排程 動靜自動化", "auto", "s-auto"], ["停電後恢復插座", "auto", "s-auto"],
@@ -1541,7 +1541,7 @@ export function SettingsPage() {
   const metered = state.plugs.some((p) => p.mode === "metered");
   const bound = cloudBound(state.plugs).length;
   const weekly = set.weekly !== false;
-  const remind = (set.remind || {}) as { long_on?: boolean; anomaly?: boolean };
+  const remind = (set.remind || {}) as { anomaly?: boolean };
   const putRemind = (k: keyof typeof remind, v: boolean, label: string) => put({ remind: { [k]: v } }, `${label}${v ? "已打開" : "已關閉"}`);
   const notifyCard = (
         <>
@@ -1554,12 +1554,6 @@ export function SettingsPage() {
             <PushRows />
           </SCard>
           <SCard id="s-remind" icon={AlertCircle} title="要不要提醒">
-            <SRow wrap label="電器開太久" hint="開超過這麼久就通知手機，每次開著只講一次；插座名稱下方也會變橘色。常開的、「出門」情境裡設成不動的不算">
-              <div className="flex items-center gap-3">
-                <SettingNumber k="long_on_hours" step={1} unit="小時" label="開太久" />
-                <Switch checked={remind.long_on !== false} onCheckedChange={(v) => putRemind("long_on", v, "開太久通知")} aria-label="電器開太久通知手機" />
-              </div>
-            </SRow>
             <SRow label="使用時間和平常不一樣" hint="某個電器最近 3 天開得比它自己平常久；每天早上 9 點檢查">
               <Switch checked={remind.anomaly !== false} onCheckedChange={(v) => putRemind("anomaly", v, "使用時間異常通知")} aria-label="使用時間異常通知" />
             </SRow>

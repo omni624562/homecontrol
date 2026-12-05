@@ -26,7 +26,6 @@ DEFAULTS: dict[str, Any] = {
         "household_monthly_kwh": 300.0,  # 電費單上的每月度數，用來決定電價級距
         "standby_watts": 5.0,  # 開著但低於這個瓦數 = 待機
         "overload_watts": 1500.0,  # 超過這個瓦數持續 1 分鐘就通知
-        "long_on_hours": 6.0,  # 開超過這麼久就在畫面上提醒（常開的不算）
         # 離家模式：這段時間裡，選的插座由插座自己隨機開關（假裝有人在家）
         # auto_on：大家出門超過 auto_h 小時自動打開；auto_off：有人回家就自動關閉
         "away": {"enabled": False, "start": "18:00", "end": "23:00", "plugs": [], "auto_on": False, "auto_h": 4, "auto_off": True},
@@ -258,6 +257,10 @@ class Store:
                 sched[key] = bool(body[key])
         if "backup" in body:  # 樹莓派離線時由插座接手（寫一份到插座）
             sched["backup"] = bool(body["backup"])
+        if "need_home" in body:  # 全家都出門就跳過
+            sched["need_home"] = bool(body["need_home"])
+        if sched.get("need_home"):  # 插座不知道家裡有沒有人：存進插座的話沒人在家也會照開，所以不備援
+            sched["backup"] = False
         if "duration_s" in body:  # 打開之後多久自動關閉（秒）
             try:
                 dur = int(body["duration_s"] or 0)

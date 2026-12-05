@@ -90,6 +90,7 @@ export interface Schedule {
   offset_min?: number;
   skip_holiday?: boolean;
   skip_rain?: boolean;
+  need_home?: boolean;
   today?: string | null;
   backup_status?: {
     total: number;
@@ -285,7 +286,6 @@ export interface HubState {
   room_seen?: number | null; // 房間的攝影機上次看到有人走動
   summary: { power: number | null; energy_today: number; cost_today: number; cost_month: number; hours_today?: number; on_count?: number; history?: { day: string; kwh: number; hours?: number }[] };
   settings: {
-    long_on_hours?: number;
     away?: { enabled: boolean; start: string; end: string; plugs: string[]; auto_on?: boolean; auto_h?: number; auto_off?: boolean; auto_started?: number };
     goodnight?: { at?: string; mode?: "notify" | "off" | "none"; keep?: string[] };
     [k: string]: unknown;

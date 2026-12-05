@@ -402,7 +402,7 @@ class Assistant:
                     f"{'打開' if x['action'] == 'on' else '關閉'} {'、'.join(names.get(p, p) for p in x['plugs'])}"
                 out.append({"time": x.get("today") or x["time"], "mode": x.get("time_mode"), "days": "".join(DAYS[d] for d in x["days"]),
                             "what": what, "enabled": x["enabled"], "duration_s": x.get("duration_s"),
-                            "skip_holiday": x.get("skip_holiday"), "skip_rain": x.get("skip_rain"), "skip_today": x.get("skip_today")})
+                            "skip_holiday": x.get("skip_holiday"), "skip_rain": x.get("skip_rain"), "need_someone_home": x.get("need_home"), "skip_today": x.get("skip_today")})
             for p in hub.ordered():
                 for r in (hub.native.get(p.id) or {}).get("kasa", []):
                     out.append({"plug": hub.name(p), "kasa_app_rule": True, "on": bool(r.get("sact")),

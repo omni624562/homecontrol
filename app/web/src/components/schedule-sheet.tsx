@@ -193,7 +193,7 @@ function Body({ id, saved, d, set, onClose, onCopy, isCopy }: { id?: string; sav
       restore_at: d.action === "off" ? d.restore_at : null,
       duration_s: d.action === "on" ? d.duration_s || null : null,
       backup: d.backup !== false, time_mode: mode, offset_min: d.offset_min || 0,
-      skip_holiday: !!d.skip_holiday, skip_rain: !!d.skip_rain,
+      skip_holiday: !!d.skip_holiday, skip_rain: !!d.skip_rain, need_home: !!d.need_home,
     };
     setBusy("save");
     try {
@@ -322,12 +322,15 @@ function Body({ id, saved, d, set, onClose, onCopy, isCopy }: { id?: string; sav
                 <Switch id="sk-r" checked={!!d.skip_rain} onCheckedChange={(v) => up({ skip_rain: v })} />
               </Row>
               {d.skip_rain && <div className="space-y-1.5 px-4 py-3"><RainLines /></div>}
+              <Row label="有人在家才做" hint="全家都出門就跳過；天黑後回家由「回家自動開」開燈。插座不知道有沒有人，所以不會存備援" htmlFor="sk-home">
+                <Switch id="sk-home" checked={!!d.need_home} onCheckedChange={(v) => up(v ? { need_home: true, backup: false } : { need_home: false })} />
+              </Row>
               <Row
                 label="樹莓派離線時由插座接手"
                 hint={`存一份到插座裡當備援（只到分鐘${d.action === "off" && d.restore_at ? "；「自動再打開」不會存進去" : ""}）`}
                 htmlFor="bk"
               >
-                <Switch id="bk" checked={!!d.backup} onCheckedChange={(v) => up({ backup: v })} />
+                <Switch id="bk" checked={!!d.backup} disabled={!!d.need_home} onCheckedChange={(v) => up({ backup: v })} />
               </Row>
               {(showBackup || rules || (d.backup && d.action === "on" && d.duration_s && d.duration_s % 60)) ? (
                 <div className="space-y-1.5 px-4 py-3">

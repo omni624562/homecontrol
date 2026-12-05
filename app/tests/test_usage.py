@@ -53,7 +53,7 @@ def test_usage_api_counts_pages_and_actions(app_module):
     r = c.post("/api/usage", json={"keys": ["page:map", "page:map", "api:fake", 3]}).json()
     assert r["count"] == 2  # 畫面只能回報 page:
     c.put("/api/setup/skip", json={"id": "faces", "skip": True})  # 統計本身、設定進度不算
-    c.put("/api/settings", json={"long_on_hours": 10})
+    c.put("/api/settings", json={"standby_watts": 2})
     items = c.get("/api/usage").json()["items"]
     assert items["page:map"]["d7"] == 2
     assert "api:fake" not in items and "api:setup_skip" not in items and "api:usage_hit" not in items

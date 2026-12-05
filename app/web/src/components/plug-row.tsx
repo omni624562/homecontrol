@@ -1,6 +1,5 @@
 import { Lock, WifiOff } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
-import { Steam, useFun } from "@/components/fx";
 import { claimMenu, plugMenu } from "@/components/context-menu";
 import { deviceIcon } from "@/components/icons";
 import { fmtDur, fmtLeft, fmtSec, fmtWatts } from "@/lib/format";
@@ -10,15 +9,14 @@ import { cn } from "@/lib/utils";
 
 // 一個插座：點整列看詳細，右邊的開關直接開關
 export function PlugRow({ plug: p, onOpen, onToggle }: { plug: Plug; onOpen: () => void; onToggle: () => void }) {
-  const { isOn, isPending, now, state } = useHub();
+  const { isOn, isPending, now } = useHub();
   const Icon = p.online ? deviceIcon(p) : WifiOff;
   const on = p.online && isOn(p);
   const pending = isPending(p.id);
   const t = now();
 
   let sub = p.max_on_s ? `最長開 ${fmtSec(p.max_on_s)}` : "";
-  let tone: "timer" | "warn" | "bad" | "" = "";
-  const fun = useFun();
+  let tone: "timer" | "bad" | "" = "";
   if (!p.online) {
     sub = "連不上";
     tone = "bad";
@@ -27,12 +25,10 @@ export function PlugRow({ plug: p, onOpen, onToggle }: { plug: Plug; onOpen: () 
     tone = "timer";
   } else if (on) {
     const since = p.on_since ? t - p.on_since : null;
-    const long = !!since && !p.keep_on && since > (state?.settings.long_on_hours || 6) * 3600;
     sub =
-      (since === null ? "開著" : since < 60 ? "剛打開" : `開了 ${fmtDur(since)}${long ? "・很久沒關了" : ""}`) +
+      (since === null ? "開著" : since < 60 ? "剛打開" : `開了 ${fmtDur(since)}`) +
       (p.power != null ? `・${fmtWatts(p.power)}` : "") +
       (p.keep_on ? "・常開" : "");
-    if (long) tone = "warn";
   }
 
   return (
@@ -60,7 +56,6 @@ export function PlugRow({ plug: p, onOpen, onToggle }: { plug: Plug; onOpen: () 
         )}
       >
         <Icon className="size-5" />
-        {tone === "warn" && fun && <Steam />}
       </div>
       <div className="min-w-0 flex-1">
         <div className="plug-name truncate text-[15px] font-medium leading-snug">{p.name}</div>
@@ -68,7 +63,6 @@ export function PlugRow({ plug: p, onOpen, onToggle }: { plug: Plug; onOpen: () 
           <div
             className={cn(
               "plug-sub truncate text-[13px] leading-relaxed text-muted-foreground",
-              tone === "warn" && "font-medium text-red-600 dark:text-red-400",
               tone === "timer" && "text-violet-600 dark:text-violet-400",
               tone === "bad" && "text-destructive",
             )}
