@@ -31,6 +31,10 @@ def test_sunlit_patch_vs_bright_wall(tmp_path):
     assert sunlog.sunlit(sunlog.grid(_jpeg(patch))) > 0.05
     assert sunlog.sunlit(sunlog.grid(_jpeg(room))) == 0
     assert sunlog.sunlit(sunlog.grid(_jpeg(wall))) == 0
+    # 攝影機自動曝光：地上的陽光只到 200 左右，不是全白，也要算
+    soft = room.copy()
+    soft[110:170, 120:220] = 200
+    assert sunlog.sunlit(sunlog.grid(_jpeg(soft))) > 0.05
 
     log = sunlog.SunLog(tmp_path)
     assert log.due("c", 1000)
@@ -40,3 +44,8 @@ def test_sunlit_patch_vs_bright_wall(tmp_path):
     log.save()
     again = sunlog.SunLog(tmp_path)
     assert len(again.rows) == 1 and again.summary()["rows"] == 1
+    # 舊的判斷記下的 lit 會在載入時重算
+    again.rows[0]["lit"] = 0.5  # 留下來的是沒有陽光的那筆，重算後應該是 0
+    again._dirty = True
+    again.save()
+    assert sunlog.SunLog(tmp_path).rows[0]["lit"] == 0
