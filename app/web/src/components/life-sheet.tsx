@@ -304,8 +304,9 @@ function TopicBody({ page, setup, more, setMore, src }: { page: TopicPage; setup
     );
   const shown = more ? rows : rows.slice(0, ROWS);
   const blanks = more ? 0 : Math.max(0, ROWS - Math.max(1, shown.length));
+  const bare = !shown.length && !more; // 沒資料：上面的狀態列已經說清楚，不撐高（不然中間一大片空白）
   return (
-    <div className="flex h-[364px] flex-col gap-3">
+    <div className={cn("flex flex-col gap-3", !bare && "h-[364px]")}>
       <div className="flex h-[84px] shrink-0 flex-col justify-center rounded-xl bg-muted/60 px-4">
         {band.custom ?? (
           <>
@@ -314,7 +315,7 @@ function TopicBody({ page, setup, more, setMore, src }: { page: TopicPage; setup
           </>
         )}
       </div>
-      <div className={cn("min-h-0 flex-1", more && "space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain pr-1")}>
+      {!bare && <div className={cn("min-h-0 flex-1", more && "space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain pr-1")}>
         {more && page.more}
         {shown.length ? (
           <ul className="divide-y">
@@ -322,8 +323,8 @@ function TopicBody({ page, setup, more, setMore, src }: { page: TopicPage; setup
             {/* 補到四列一樣高，但不畫分隔線，不然看起來像空白表格 */}
             {Array.from({ length: blanks }, (_, i) => <li key={`b${i}`} aria-hidden className="h-14 !border-0" />)}
           </ul>
-        ) : <p className="flex h-full items-center justify-center text-center text-sm text-muted-foreground">{page.empty}</p>}
-      </div>
+        ) : null}
+      </div>}
       <div className="flex h-8 shrink-0 items-center justify-between gap-3 text-sm">
         {canMore ? (
           <Button type="button" variant="link" size="sm" className="h-8 px-0" onClick={() => setMore(!more)}>
