@@ -93,3 +93,30 @@ def test_lease_sunset():
     sun = lambda opt, day: 17 * 60  # 日落 17:00  # noqa: E731
     assert not native.lease_enabled(rule, datetime(2026, 11, 18, 17, 8), sun)
     assert native.lease_enabled(rule, datetime(2026, 11, 18, 16, 0), sun)
+
+
+def test_set_clock_writes_pi_time_and_fixes_skew():
+    import asyncio
+
+    class Proto:
+        def __init__(self):
+            self.t = {"year": 2020, "month": 1, "mday": 1, "hour": 0, "min": 0, "sec": 0}
+            self.sent = []
+
+        async def query(self, req):
+            m, body = next(iter(req["time"].items()))
+            self.sent.append(m)
+            if m == "set_time":
+                self.t = dict(body)
+                return {"time": {m: {"err_code": 0}}}
+            return {"time": {m: {**self.t, "err_code": 0}}}
+
+    dev = SimpleNamespace(protocol=Proto())
+
+    async def run():
+        assert await native.clock_skew(dev) > native.CLOCK_TOLERANCE
+        await native.set_clock(dev)
+        return await native.clock_skew(dev)
+
+    assert asyncio.run(run()) < 5
+    assert dev.protocol.sent == ["get_time", "set_time", "get_time"]

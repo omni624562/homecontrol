@@ -185,6 +185,15 @@ async def clock_skew(device: Any) -> float:
     return abs((dev - datetime.now()).total_seconds())
 
 
+async def set_clock(device: Any) -> None:
+    """把樹莓派的時間寫進插座（插座沒電池，停電後要靠網路校時；擋外網或校時失敗時由這裡補）。"""
+    n = datetime.now()
+    if n.year < 2025:  # 樹莓派自己的時間也還沒對好，不要寫錯的時間進去
+        raise RuntimeError("樹莓派時間還沒校正")
+    await query(device, {}, "time", "set_time", {"year": n.year, "month": n.month, "mday": n.day,
+                                                  "hour": n.hour, "min": n.minute, "sec": n.second})
+
+
 def away_fp(r: dict[str, Any]) -> list:
     return [r.get("smin"), r.get("emin")]
 
