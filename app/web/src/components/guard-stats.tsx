@@ -25,7 +25,7 @@ const TAG: Record<Tag, [string, string, string]> = {
   maybe_mine: ["可能是自己人", "bg-amber-200 text-amber-900 dark:bg-amber-500/25 dark:text-amber-100", "只在走家裡的登入流程：通常是家人手機的登入過期，或換了瀏覽器"],
   mine: ["家人", "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200", "你說過這是家人，不算進擋下的次數"],
 };
-const CAT_SHORT: Record<string, string> = { device: "路由器、VPN 漏洞", ai: "AI 工具連接口", web: "網站程式、設定檔", auth: "家裡的登入流程", look: "隨便看看" };
+const CAT_SHORT: Record<string, string> = { file: "偷讀系統檔案", device: "路由器、VPN 漏洞", ai: "AI 工具連接口", web: "網站程式、設定檔", auth: "家裡的登入流程", look: "隨便看看" };
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${Math.max(1, Math.round(s / 60))} 分鐘`);
 
