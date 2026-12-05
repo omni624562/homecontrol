@@ -18,6 +18,7 @@ GRID = (32, 18)
 EVERY = 300  # 每 5 分鐘一筆
 KEEP_DAYS = 30
 MIN_ELEV = 2.0  # 太陽高度低於這個（度）不記：天還沒亮、或已經下山
+LIT = 0.02  # 畫面有 2% 以上被直射，才算「有照到太陽」（少於這個多半是反光、雜訊）
 
 
 def grid(jpeg: bytes) -> bytes | None:
@@ -90,6 +91,25 @@ class SunLog:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"rows": self.rows}), "utf-8")
         tmp.replace(self.path)
+
+    def day(self, start: float, end: float) -> dict[str, Any]:
+        """某一天每台攝影機的日照：每 5 分鐘一筆照到幾成、幾點開始照到、照了多久、最多照到幾成（生活頁的日照卡片用）。"""
+        cams: dict[str, list[dict[str, Any]]] = {}
+        for r in self.rows:
+            if start <= r["t"] < end:
+                cams.setdefault(r["cam"], []).append({"t": r["t"], "lit": r["lit"]})
+        out = []
+        for cam, pts in cams.items():
+            on = [p for p in pts if p["lit"] >= LIT]
+            peak = max(pts, key=lambda p: p["lit"])
+            out.append({
+                "cam": cam, "points": pts,
+                "first": on[0]["t"] if on else None, "last": on[-1]["t"] if on else None,
+                "minutes": len(on) * EVERY // 60,
+                "peak": peak["lit"], "peak_t": peak["t"],
+                "now": pts[-1],
+            })
+        return {"cams": out, "lit": LIT, "every": EVERY}
 
     def summary(self) -> dict[str, Any]:
         """給畫面和檢查用：記了幾筆、幾天、最近一筆。"""

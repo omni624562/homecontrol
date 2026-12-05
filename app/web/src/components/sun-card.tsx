@@ -1,0 +1,93 @@
+import { useEffect, useState } from "react";
+import { Sun } from "lucide-react";
+import { Sheet } from "@/components/responsive-sheet";
+import { Segmented } from "@/components/schedule-bits";
+import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+interface Pt { t: number; lit: number }
+interface Cam { cam: string; name: string; points: Pt[]; first: number | null; last: number | null; minutes: number; peak: number; peak_t: number; now: Pt }
+interface Today { cams: Cam[]; lit: number; every: number; sun: { az: number; el: number; sunrise: number | null; sunset: number | null } | null }
+
+const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
+const mm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const dur = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} 小時${m % 60 ? ` ${m % 60} 分` : ""}` : `${m} 分`);
+const dir = (az: number) => ["北", "東北", "東", "東南", "南", "西南", "西", "西北"][Math.round(az / 45) % 8];
+
+// 生活頁「日照」：室內攝影機看到的陽光（畫面被太陽直射的比例），今天每 5 分鐘一條
+export function SunCard() {
+  const [d, setD] = useState<Today | null>(null);
+  const [err, setErr] = useState(false);
+  const [pick, setPick] = useState<string | null>(null);
+  useEffect(() => {
+    const load = () => api<Today>("GET", "/api/sunlog/today").then((r) => { setD(r); setErr(false); }).catch(() => setErr(true));
+    load();
+    const t = window.setInterval(load, 300000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const c = d?.cams.find((x) => x.cam === pick) || d?.cams[0];
+  const S = d?.sun;
+  const fresh = c && Date.now() / 1000 - c.now.t < 15 * 60; // 最後一筆在 15 分鐘內才算「現在」
+  const up = S ? S.el > 2 : false;
+  const nowLit = fresh && c ? c.now.lit : 0;
+  const on = nowLit >= (d?.lit ?? 0.02);
+
+  const big = !d ? (err ? "讀不到" : "讀取中…") : !c ? (up ? "還沒有紀錄" : "太陽還沒出來") : !up && !fresh ? "太陽下山了" : on ? "現在有陽光照進來" : "現在沒有直射";
+  const small = !c ? (d && !S ? "要先在設定裡填家裡的位置，才算得出太陽在哪" : "太陽出來後每 5 分鐘看一次室內攝影機")
+    : c.first ? `今天 ${hhmm(c.first)} 開始照到・共約 ${dur(c.minutes)}・最多照到畫面 ${pct(c.peak)}（${hhmm(c.peak_t)}）`
+    : "今天還沒有陽光照進來";
+
+  // 時間軸：日出到日落（沒有的話用 6～18 點）
+  const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+  const t0 = day0.getTime() / 1000;
+  const from = (S?.sunrise ?? 360) - 15, to = (S?.sunset ?? 1080) + 15;
+  const span = to - from;
+  const max = Math.max(0.15, ...(c?.points.map((p) => p.lit) || [0]));
+  const ticks = [6, 9, 12, 15, 18].map((h) => h * 60).filter((m) => m > from && m < to);
+  const nowMin = (Date.now() / 1000 - t0) / 60;
+
+  return (
+    <Sheet inline open onOpenChange={() => {}} title="日照" icon={<Sun />}
+      description={c ? `${c.name} 攝影機・畫面被太陽直射的比例` : "室內攝影機看到的陽光"}
+      aside={S && up ? <span className="text-xs text-muted-foreground tabular-nums">太陽在{dir(S.az)}・高 {Math.round(S.el)}°</span> : undefined}>
+      <div className="flex flex-col gap-3">
+        {d && d.cams.length > 1 && <Segmented label="攝影機" value={c?.cam || ""} onChange={setPick} options={d.cams.map((x) => [x.cam, x.name])} />}
+        <div className="flex h-[84px] shrink-0 items-center gap-4 rounded-xl bg-muted/60 px-4">
+          <div className="min-w-0 flex-1">
+            <div className={cn("truncate text-xl font-bold tracking-tight", on && "text-amber-600 dark:text-amber-400")}>{big}</div>
+            <div className="line-clamp-2 text-sm leading-snug text-muted-foreground">{small}</div>
+          </div>
+          {fresh && c && <div className="shrink-0 text-right"><div className="text-2xl font-bold tabular-nums">{pct(nowLit)}</div><div className="text-xs text-muted-foreground">{hhmm(c.now.t)}</div></div>}
+        </div>
+
+        <div>
+          <div className="relative h-36 border-b" role="img" aria-label={c ? `今天的日照：${small}` : "今天還沒有日照紀錄"}>
+            {/* 2% 門檻線：超過才算照到 */}
+            <div className="absolute inset-x-0 border-t border-dashed border-muted-foreground/30" style={{ bottom: `${((d?.lit ?? 0.02) / max) * 100}%` }} />
+            {nowMin > from && nowMin < to && <div className="absolute inset-y-0 w-px bg-primary/50" style={{ left: `${((nowMin - from) / span) * 100}%` }} title="現在" />}
+            {c?.points.map((p) => {
+              const m = (p.t - t0) / 60;
+              if (m < from || m > to) return null;
+              return (
+                <div key={p.t} title={`${hhmm(p.t)} 照到 ${pct(p.lit)}`}
+                  className={cn("absolute bottom-0 rounded-t-sm", p.lit >= (d?.lit ?? 0.02) ? "bg-amber-400 dark:bg-amber-500" : "bg-muted-foreground/25")}
+                  style={{ left: `${((m - from) / span) * 100}%`, width: `max(2px, ${(5 / span) * 100 * 0.8}%)`, height: `${Math.max(2, (p.lit / max) * 100)}%` }} />
+              );
+            })}
+            {!c?.points.length && <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">{d ? "今天還沒有紀錄" : ""}</div>}
+          </div>
+          <div className="relative h-5 text-xs text-muted-foreground tabular-nums">
+            {ticks.map((m) => <span key={m} className="absolute -translate-x-1/2" style={{ left: `${((m - from) / span) * 100}%` }}>{mm(m)}</span>)}
+          </div>
+        </div>
+
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {S?.sunrise != null && S?.sunset != null && <>日出 {mm(S.sunrise)}・日落 {mm(S.sunset)}。</>}
+          橘色是有陽光直射（畫面 2% 以上比平常亮很多）。每 5 分鐘看一次攝影機亮度，只記數字、不存照片。
+        </p>
+      </div>
+    </Sheet>
+  );
+}

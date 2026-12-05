@@ -88,6 +88,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
+from . import sun as sunpos
 from . import guard as guardmod
 from . import auth as authmod
 from . import devices as devmod
@@ -2929,7 +2930,7 @@ async def set_settings(body: dict = Body(...)) -> dict[str, Any]:
             hub.weather.reset()
     if "life_layout" in body:  # 生活頁的卡片排列：三欄，每欄是卡片代號的順序；hidden 是藏起來的
         lay = body["life_layout"]
-        cards = {"alerts", "weather", "bike", "bus", "garbage", "outage"}
+        cards = {"alerts", "weather", "sun", "bike", "bus", "garbage", "outage"}
         if lay is None:
             settings.pop("life_layout", None)
         elif isinstance(lay, dict) and isinstance(lay.get("cols"), list):
@@ -3024,6 +3025,23 @@ async def weather_keys(body: dict = Body(...)) -> dict[str, Any]:
 async def sunlog_summary() -> dict[str, Any]:
     """日照紀錄記了多少（幾筆、幾天、最近一筆的太陽位置和直射比例）；亮度格子本身不回傳。"""
     return hub.sunlog.summary()
+
+
+@app.get("/api/sunlog/today")
+async def sunlog_today() -> dict[str, Any]:
+    """今天的日照：每台室內攝影機每 5 分鐘照到幾成、幾點開始照到、照了多久；加上現在太陽在哪、日出日落。"""
+    now = datetime.now().astimezone()
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    out = hub.sunlog.day(start, start + 86400)
+    for c in out["cams"]:
+        cam = hub.cameras.get(c["cam"])
+        c["name"] = (cam or {}).get("name") or c["cam"]
+    loc = hub.location()
+    out["sun"] = None
+    if loc:
+        az, el = sunpos.position(now, loc[0], loc[1])
+        out["sun"] = {"az": round(az, 1), "el": round(el, 1), "sunrise": hub._sun_min(1, now.date()), "sunset": hub._sun_min(2, now.date())}
+    return out
 
 
 @app.get("/api/local/map")

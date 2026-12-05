@@ -49,3 +49,16 @@ def test_sunlit_patch_vs_bright_wall(tmp_path):
     again._dirty = True
     again.save()
     assert sunlog.SunLog(tmp_path).rows[0]["lit"] == 0
+
+
+def test_day_summary(tmp_path):
+    log = sunlog.SunLog(tmp_path)
+    base = 100000
+    for i, lit in enumerate([0.0, 0.01, 0.05, 0.12, 0.08, 0.0]):
+        log.rows.append({"t": base + i * 300, "cam": "c", "az": 120, "el": 20, "lit": lit, "g": ""})
+    log.rows.append({"t": base - 90000, "cam": "c", "az": 120, "el": 20, "lit": 0.5, "g": ""})  # 前一天的不算
+    d = log.day(base, base + 86400)
+    c = d["cams"][0]
+    assert c["first"] == base + 600 and c["last"] == base + 1200 and c["minutes"] == 15
+    assert c["peak"] == 0.12 and c["peak_t"] == base + 900 and c["now"]["lit"] == 0.0 and len(c["points"]) == 6
+    assert log.day(0, 10)["cams"] == []
