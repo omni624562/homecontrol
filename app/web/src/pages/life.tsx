@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/app-shell";
 import { AlertsCard } from "@/components/alerts";
 import { LifeSheet } from "@/components/life-sheet";
+import { SunCard } from "@/components/sun-card";
 import { WeatherSheet } from "@/components/weather-sheet";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -15,10 +16,21 @@ import { cn } from "@/lib/utils";
 
 const noop = () => {};
 
-type CardId = "alerts" | "weather" | "bike" | "bus" | "garbage" | "outage";
+type CardId = "alerts" | "weather" | "sun" | "bike" | "bus" | "garbage" | "outage";
 interface Layout { cols: CardId[][]; hidden: CardId[] }
-const NAMES: Record<CardId, string> = { alerts: "停班停課與警報", weather: "天氣", bike: "YouBike", bus: "公車", garbage: "垃圾車", outage: "停水停電" };
-const DEFAULT: Layout = { cols: [["alerts", "weather"], ["bike", "garbage"], ["bus", "outage"]], hidden: [] };
+const NAMES: Record<CardId, string> = { alerts: "停班停課與警報", weather: "天氣", sun: "日照", bike: "YouBike", bus: "公車", garbage: "垃圾車", outage: "停水停電" };
+const DEFAULT: Layout = { cols: [["alerts", "weather"], ["sun", "bike", "garbage"], ["bus", "outage"]], hidden: [] };
+const ALL = Object.keys(NAMES) as CardId[];
+// 存下來的排列是新卡片加進來之前排的：漏掉的放到最短的那一欄最上面
+const withNew = (lay: Layout): Layout => {
+  const have = new Set([...lay.cols.flat(), ...lay.hidden]);
+  const miss = ALL.filter((x) => !have.has(x));
+  if (!miss.length) return lay;
+  const cols = lay.cols.map((c) => [...c]);
+  const i = cols.reduce((b, c, k) => (c.length < cols[b].length ? k : b), 0);
+  cols[i].unshift(...miss);
+  return { ...lay, cols };
+};
 
 // 三欄的排法是主要的；比較窄的畫面照「第一欄、第二欄、第三欄」的順序重新分欄
 const flat = (cols: CardId[][]) => cols.flat();
@@ -69,7 +81,7 @@ export function LifePage() {
   const wide2 = useMedia("(min-width: 1024px)");
   const [edit, setEdit] = useState(false);
   const [draft, setDraft] = useState<Layout | null>(null);
-  const saved = (state?.settings.life_layout as Layout | undefined) || DEFAULT;
+  const saved = withNew((state?.settings.life_layout as Layout | undefined) || DEFAULT);
   const lay = draft || saved;
 
   const save = (next: Layout | null) => {
@@ -110,6 +122,7 @@ export function LifePage() {
   const body: Record<CardId, React.ReactNode> = {
     alerts: <AlertsCard A={state?.calendar.alerts} />,
     weather: <WeatherSheet inline open onClose={noop} />,
+    sun: <SunCard />,
     bike: <LifeSheet inline open onClose={noop} topic="bike" />,
     bus: <LifeSheet inline open onClose={noop} topic="bus" />,
     garbage: <LifeSheet inline open onClose={noop} topic="garbage" />,
