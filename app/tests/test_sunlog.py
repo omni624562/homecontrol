@@ -62,3 +62,22 @@ def test_day_summary(tmp_path):
     assert c["first"] == base + 600 and c["last"] == base + 1200 and c["minutes"] == 15
     assert c["peak"] == 0.12 and c["peak_t"] == base + 900 and c["now"]["lit"] == 0.0 and len(c["points"]) == 6
     assert log.day(0, 10)["cams"] == []
+
+
+def test_outside_and_ir(tmp_path):
+    log = sunlog.SunLog(tmp_path)
+    day0 = datetime(2026, 12, 5, tzinfo=TZ).timestamp()
+    for hhmm, hours in (("09:00", 2.0), ("09:10", 2.1), ("09:20", 2.1), ("09:20", 2.1), ("09:30", 2.25)):
+        log.add_out({"at": f"2026-12-05T{hhmm}:00+08:00", "station": "臺北", "hours": hours, "uv": 3, "text": "晴"})
+    assert len(log.out) == 4  # 同一個觀測時間只記一次
+    for i, on in enumerate([False, False, True, True, False]):
+        log.add_ir("c", day0 + 60000 + i * 300, on)
+    assert [x["on"] for x in log.ir] == [False, True, False]  # 只記有變的那一刻
+    log.save()
+    d = sunlog.SunLog(tmp_path).day(day0, day0 + 86400)
+    assert [p["sunny"] for p in d["outside"]["points"]] == [None, True, False, True] and d["outside"]["station"] == "臺北"
+    assert d["ir"]["c"]["on"] is False and len(d["ir"]["c"]["changes"]) == 3
+    assert d["ir"]["c"]["before"] is None  # 0 點之前還沒開始記
+    log2 = sunlog.SunLog(tmp_path)
+    log2.add_ir("c", day0 + 86400 + 100, False)
+    assert log2.day(day0 + 86400, day0 + 2 * 86400)["ir"]["c"]["before"] is False
