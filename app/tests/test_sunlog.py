@@ -38,7 +38,10 @@ def test_sunlit_patch_vs_bright_wall(tmp_path):
 
     log = sunlog.SunLog(tmp_path)
     assert log.due("c", 1000)
-    row = log.add("c", 1000, 140.4, 32.1, _jpeg(patch))
+    sun = room.copy()  # 真的陽光穿過窗框：亮暗條紋（存了明暗差之後，平滑的亮塊不算直射）
+    for x in range(120, 220, 8):
+        sun[110:170, x:x + 5] = 255
+    row = log.add("c", 1000, 140.4, 32.1, _jpeg(sun))
     assert row["lit"] > 0.05 and len(row["g"]) == 768 and not log.due("c", 1100) and log.due("c", 1300)
     log.add("c", 1000 + 31 * 86400, 140, 32, _jpeg(room))  # 超過 30 天的丟掉
     log.save()
@@ -81,3 +84,38 @@ def test_outside_and_ir(tmp_path):
     log2 = sunlog.SunLog(tmp_path)
     log2.add_ir("c", day0 + 86400 + 100, False)
     assert log2.day(day0 + 86400, day0 + 2 * 86400)["ir"]["c"]["before"] is False
+
+
+def test_texture_rules_out_smooth_bright_wall():
+    import cv2
+    import numpy as np
+
+    from plughub import sunlog
+
+    img = np.full((360, 640), 90, np.uint8)
+    img[0:180, 320:640] = 210  # 右上：整片平滑的亮牆（被照亮，不是直射）
+    for x in range(0, 320, 16):  # 左下：陽光穿過窗框，亮暗條紋
+        img[200:360, x:x + 10] = 230
+    ok, jpg = cv2.imencode(".jpg", img)
+    g, tex = sunlog.grids(jpg.tobytes())
+    smooth_only = sunlog.sunlit(g)  # 沒看明暗差：亮牆也算進去
+    with_tex = sunlog.sunlit(g, tex)
+    assert smooth_only > 0.2
+    assert 0.0 < with_tex < 0.2  # 亮牆排除，條紋留下
+
+
+def test_add_stores_texture_and_reload_uses_it(tmp_path):
+    import cv2
+    import numpy as np
+
+    from plughub import sunlog
+
+    img = np.full((360, 640), 90, np.uint8)
+    img[0:180, 320:640] = 210
+    ok, jpg = cv2.imencode(".jpg", img)
+    log = sunlog.SunLog(tmp_path)
+    row = log.add("c", 1000.0, 180, 40, jpg.tobytes())
+    assert row["x"] and row["lit"] == 0.0
+    log.save()
+    again = sunlog.SunLog(tmp_path)
+    assert again.rows[0]["lit"] == 0.0

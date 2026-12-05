@@ -3,7 +3,7 @@
 用途：算日照要知道對面大樓擋到天空的哪裡，但樓層數不知道。陽光照進客廳的那段時間，
 太陽的方位和高度是算得出來的；累積幾個晴天，就能反推「太陽在哪些位置照得進來」。
 
-記的是 32×18 格的亮度（每格 0～255，一筆 576 個位元組），看不出人和東西，只看得出哪一塊地板被太陽照到。
+記的是 32×18 格的亮度和每格的明暗差（每格 0～255，一筆各 576 個位元組），看不出人和東西，只看得出哪一塊地板被太陽照到。
 """
 
 from __future__ import annotations
@@ -20,10 +20,12 @@ EVERY = 300  # 每 5 分鐘一筆
 KEEP_DAYS = 30
 MIN_ELEV = 2.0  # 太陽高度低於這個（度）不記：天還沒亮、或已經下山
 LIT = 0.02  # 畫面有 2% 以上被直射，才算「有照到太陽」（少於這個多半是反光、雜訊）
+TEX = 80  # 格子裡最亮和最暗差多少以上才算直射：陽光穿過窗框會有清楚的明暗條紋，被照亮的白牆、燈光是平滑的
+CELL = 20  # 算明暗差時每格縮成 20×20 像素
 
 
-def grid(jpeg: bytes) -> bytes | None:
-    """畫面縮成 32×18 格，每格是那一塊的平均亮度。"""
+def grids(jpeg: bytes) -> tuple[bytes, bytes] | None:
+    """畫面縮成 32×18 格：每格的平均亮度，和每格裡面的明暗差（第 95 和第 5 百分位相減）。"""
     try:
         import cv2
         import numpy as np
@@ -31,19 +33,35 @@ def grid(jpeg: bytes) -> bytes | None:
         img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)
         if img is None:
             return None
-        return cv2.resize(img, GRID, interpolation=cv2.INTER_AREA).tobytes()
+        g = cv2.resize(img, GRID, interpolation=cv2.INTER_AREA).tobytes()
+        w, h = GRID
+        big = cv2.resize(img, (w * CELL, h * CELL), interpolation=cv2.INTER_AREA)
+        cells = big.reshape(h, CELL, w, CELL).transpose(0, 2, 1, 3).reshape(h, w, CELL * CELL)
+        tex = np.percentile(cells, 95, axis=2) - np.percentile(cells, 5, axis=2)
+        return g, np.clip(tex, 0, 255).astype(np.uint8).tobytes()
     except Exception:  # noqa: BLE001
         return None
 
 
-def sunlit(g: bytes) -> float:
+def grid(jpeg: bytes) -> bytes | None:
+    r = grids(jpeg)
+    return r[0] if r else None
+
+
+def sunlit(g: bytes, tex: bytes | None = None) -> float:
     """畫面有多少比例被太陽直射（0～1）：比整個畫面的中間值亮 25% 以上、而且夠亮（170 以上）的格子。
     白牆在陰天也很亮，所以不能只看絕對亮度；攝影機會自動調曝光，地上的陽光多半只到 180～220，
-    不能要求接近全白（以前用 235，幾乎都漏掉）。"""
+    不能要求接近全白（以前用 235，幾乎都漏掉）。
+    有明暗差（tex）的話，還要格子裡有窗框影子那種明暗條紋：中午整面白牆被照亮、開著的立燈，
+    亮度夠但很平滑，不是直射（2026-12-05 中午照片：沒有 tex 算成 23%，實際只有窗邊 2～3%）。"""
     if not g:
         return 0.0
     med = sorted(g)[len(g) // 2]
-    return sum(1 for v in g if v >= 170 and v >= med * 1.25) / len(g)
+    return sum(1 for i, v in enumerate(g) if v >= 170 and v >= med * 1.25 and (tex is None or tex[i] >= TEX)) / len(g)
+
+
+def _lit(r: dict[str, Any]) -> float:
+    return sunlit(base64.b64decode(r["g"]), base64.b64decode(r["x"]) if r.get("x") else None)
 
 
 class SunLog:
@@ -67,7 +85,7 @@ class SunLog:
         # 判斷方式改過的話，用存下來的亮度格子重算（格子本身沒變）
         for r in self.rows:
             try:
-                lit = round(sunlit(base64.b64decode(r["g"])), 3)
+                lit = round(_lit(r), 3)
             except Exception:  # noqa: BLE001
                 continue
             if r.get("lit") != lit:
@@ -82,10 +100,12 @@ class SunLog:
 
     def add(self, cam_id: str, now: float, az: float, el: float, jpeg: bytes) -> dict[str, Any] | None:
         self._last[cam_id] = now
-        g = grid(jpeg)
-        if g is None:
+        r = grids(jpeg)
+        if r is None:
             return None
-        row = {"t": round(now), "cam": cam_id, "az": round(az, 1), "el": round(el, 1), "lit": round(sunlit(g), 3), "g": base64.b64encode(g).decode()}
+        g, tex = r
+        row = {"t": round(now), "cam": cam_id, "az": round(az, 1), "el": round(el, 1), "lit": round(sunlit(g, tex), 3),
+               "g": base64.b64encode(g).decode(), "x": base64.b64encode(tex).decode()}
         self.rows.append(row)
         cut = now - KEEP_DAYS * 86400
         if self.rows and self.rows[0]["t"] < cut:

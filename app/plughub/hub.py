@@ -1357,6 +1357,14 @@ class Hub(PresenceMixin, OwedMixin):
                     self.native[pid] = {"ok": False, "msg": f"讀不到插座時鐘：{err}", "at": time.time()}
                 self._native_dirty = True
                 continue
+            if skew > native.CLOCK_TOLERANCE:  # 插座時鐘不對：先幫它校正，再決定寫不寫排程
+                try:
+                    await native.set_clock(dev)
+                    fixed = await native.clock_skew(dev)
+                    _LOGGER.info("%s 插座時鐘差了 %d 秒，已經用樹莓派的時間校正（剩 %d 秒）", key, int(skew), int(fixed))
+                    skew = fixed
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("%s 插座時鐘差了 %d 秒，校正失敗：%s", key, int(skew), err)
             clock_ok = skew <= native.CLOCK_TOLERANCE
             await self._device_info(key, dev)
             for pid in pids:
