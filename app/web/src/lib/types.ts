@@ -90,6 +90,7 @@ export interface Schedule {
   offset_min?: number;
   skip_holiday?: boolean;
   skip_rain?: boolean;
+  need_home?: boolean;
   today?: string | null;
   backup_status?: {
     total: number;

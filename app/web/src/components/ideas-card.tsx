@@ -53,12 +53,9 @@ export function IdeasCard({ info, setInfo, onCreated }: { info: IdeasInfo; setIn
   };
   return (
     <Card className="gap-0 overflow-hidden py-0">
-      <div className="flex items-center gap-3 border-b bg-muted/60 px-4 py-3 sm:px-5 dark:bg-muted/40">
-        <div className="flex size-9 items-center justify-center rounded-lg border bg-background text-foreground/70"><Lightbulb className="size-5" /></div>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-bold tracking-tight">Claude 建議</h2>
-          <div className="text-xs text-muted-foreground">每週日晚上看過去 4 週的習慣</div>
-        </div>
+      <div className="flex min-h-10 items-center gap-1.5 px-4 pt-3 pb-1 text-[13px] font-semibold text-muted-foreground sm:px-5">
+        <Lightbulb className="size-[15px] shrink-0" aria-hidden="true" />
+        <h2 className="min-w-0 flex-1">Claude 建議<span className="ml-1.5 font-normal">・每週日看過去 4 週的習慣</span></h2>
         <Badge variant="secondary">{info.items.length}</Badge>
       </div>
       <div className="divide-y px-4 sm:px-5">

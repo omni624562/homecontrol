@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, CalendarClock, Check, ChevronLeft, ChevronRight, Clock, Home, Info, Loader2, Moon, Plus, PlugZap, ShieldCheck, SkipForward, History, Sun, Timer, Trash2, Droplets, X } from "lucide-react";
+import { AlertCircle, CalendarClock, Check, ChevronLeft, ChevronRight, Clock, Home, Info, Loader2, Moon, Plus, PlugZap, ShieldCheck, SkipForward, History, Sun, Timer, Trash2, Droplets, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -57,14 +57,12 @@ async function call(fn: () => Promise<unknown>, ok?: string) {
   }
 }
 
-// 卡片標題列
+// 卡片標題：一行小字加小圖示（跟設定頁一樣，不再用整條灰底標題列）
 function CardHead({ icon: I, title, tone, end }: { icon: React.ElementType; title: string; tone?: "timer"; end?: ReactNode }) {
   return (
-    <div className="mb-2 flex items-center gap-3 border-b bg-muted/60 px-4 py-3 sm:px-5 dark:bg-muted/40">
-      <div className={cn("flex size-9 items-center justify-center rounded-lg border bg-background text-foreground/70", tone === "timer" && "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400")}>
-        <I className="size-5" />
-      </div>
-      <h2 className="flex-1 text-lg font-bold tracking-tight">{title}</h2>
+    <div className="flex min-h-10 items-center gap-1.5 px-4 pt-3 pb-1 text-[13px] font-semibold text-muted-foreground sm:px-5">
+      <I className={cn("size-[15px] shrink-0", tone === "timer" && "text-amber-600 dark:text-amber-400")} aria-hidden="true" />
+      <h2 className="min-w-0 flex-1">{title}</h2>
       {end}
     </div>
   );
@@ -408,6 +406,7 @@ export function SchedulePage() {
                           {backupTag(x)}
                           {x.skip_holiday && <Tag icon={CalendarClock}>假日跳過</Tag>}
                           {x.skip_rain && <Tag icon={Droplets}>下雨跳過</Tag>}
+                          {x.need_home && <Tag icon={Users}>有人在家才做</Tag>}
                           {x.enabled && x.days.includes(today) && (x.skipped || x.skip_today) && <Tag tone="warn" icon={Info}>今天不執行：{x.skipped || x.skip_today}</Tag>}
                         </>}
                         rain={fun && x.enabled && x.days.includes(today) && /雨/.test(x.skipped || x.skip_today || "")}
