@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Bike, Bus, Clock, Droplets, Truck, Zap } from "lucide-react";
+import { Bike, Bus, Droplets, Truck, Zap } from "lucide-react";
 import { weatherIcon } from "@/components/icons";
-import { busEta, fmt, fmtDur, pad2, WEEK } from "@/lib/format";
+import { busEta, fmt, pad2, WEEK } from "@/lib/format";
 import { useHub, useTick } from "@/lib/hub";
 import { cn } from "@/lib/utils";
 
@@ -72,7 +72,7 @@ export function Standby() {
 }
 
 function Screen({ onClose }: { onClose: () => void }) {
-  const { state, isOn, now: hubNow } = useHub();
+  const { state, isOn } = useHub();
   useTick(10000);
   const d = new Date();
   // 每分鐘把內容挪幾個像素，免得同一個畫面一直亮在同一個位置
@@ -104,10 +104,6 @@ function Screen({ onClose }: { onClose: () => void }) {
       const o = new Date(out.start);
       cards.push({ key: "out", icon: out.kind === "power" ? Zap : Droplets, k: out.kind === "power" ? "你家附近要停電" : "你家附近要停水", t: `${pad2(o.getHours())}:${pad2(o.getMinutes())} 開始`, n: `${o.getMonth() + 1}/${o.getDate()}`, hot: true });
     }
-    const t = hubNow();
-    const limit = (state.settings.long_on_hours || 6) * 3600;
-    const long = state.plugs.filter((p) => p.online && isOn(p) && !p.keep_on && p.on_since && t - p.on_since > limit).sort((a, b) => a.on_since! - b.on_since!)[0];
-    if (long) cards.push({ key: "long", icon: Clock, k: "開很久了", t: long.name, n: <span className="text-[22px]">{fmtDur(t - long.on_since!)}</span>, hot: true });
 
     const on = state.plugs.filter((p) => p.online && isOn(p)).length;
     const home = (state.people || []).filter((x) => x.home).length;
