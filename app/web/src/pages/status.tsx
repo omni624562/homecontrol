@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Activity, AlertCircle, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, Plug, Server, ShieldCheck, Wifi } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
+import { PanelHead } from "@/components/panel-head";
 import { GuardStatsView } from "@/components/guard-stats";
 import { JetsonCard } from "@/components/jetson-card";
 import { NetLog, type NetEvent } from "@/components/net-log";
@@ -59,21 +60,18 @@ function AreaCard({ area, tone, rows }: { area: Area; tone: Tone; rows: Row[] })
   const { title, icon: I } = AREAS[area];
   const [word, cls] = PILL[tone];
   return (
-    <a href={`#status/${area}`} className="group flex h-full flex-col rounded-xl border bg-card p-5 text-card-foreground shadow-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <div className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted"><I className="size-5 text-muted-foreground" aria-hidden /></span>
-        <h2 className="min-w-0 flex-1 text-lg font-semibold">{title}</h2>
-        <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-sm font-medium", cls)}>{word}</span>
-      </div>
-      <dl className="mt-4 flex-1 divide-y border-t">
+    <a href={`#status/${area}`} className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {/* 跟其他頁的卡片同一個標題列 */}
+      <PanelHead icon={<I />} title={title} end={<span className={cn("rounded-full px-2.5 py-1 text-sm font-medium", cls)}>{word}</span>} />
+      <dl className="flex-1 divide-y px-4 sm:px-5">
         {rows.map(([k, v, t]) => (
-          <div key={k} className="flex items-baseline justify-between gap-4 py-2.5 text-sm">
+          <div key={k} className="flex items-baseline justify-between gap-4 py-3 text-sm">
             <dt className="shrink-0 text-muted-foreground">{k}</dt>
             <dd className={cn("min-w-0 truncate text-right font-medium", t === "warn" && "text-amber-700 dark:text-amber-300", t === "bad" && "text-red-700 dark:text-red-300")}>{v}</dd>
           </div>
         ))}
       </dl>
-      <span className="mt-3 flex items-center justify-end gap-0.5 text-sm font-medium text-primary">看細節<ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden /></span>
+      <span className="flex items-center justify-end gap-0.5 border-t px-4 py-2.5 text-sm font-medium text-primary group-hover:bg-muted/40 sm:px-5">看細節<ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden /></span>
     </a>
   );
 }
@@ -153,7 +151,7 @@ function Overview() {
   return (
     <>
       {ready && <Verdict issues={issues} />}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <AreaCard area="guard" tone={gTone} rows={guardRows} />
       <AreaCard area="plugs" tone={pTone} rows={plugRows} />
       <AreaCard area="net" tone={nTone} rows={netRows} />
@@ -209,7 +207,7 @@ export function StatusPage() {
       <PageHeader title={a ? a.title : "家裡狀況"}
         sub={a ? <a href="#status" className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />回家裡狀況</a> : "點卡片看細節"}
         actions={a ? <Button variant="outline" size="sm" asChild><a href={`#settings/${a.set}`}>相關設定</a></Button> : undefined} />
-      <div className="no-grid max-w-6xl space-y-4 px-4 py-4 sm:px-6 lg:px-8 lg:pt-2">
+      <div className="no-grid mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
         {area ? <Detail area={area} /> : <Overview />}
       </div>
     </>
