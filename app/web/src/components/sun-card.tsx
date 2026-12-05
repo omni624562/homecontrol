@@ -129,7 +129,7 @@ export function SunCard() {
 
         <p className="text-xs leading-relaxed text-muted-foreground">
           {S?.sunrise != null && S?.sunset != null && <>日出 {mm(S.sunrise)}・日落 {mm(S.sunset)}。</>}
-          長條：橘色是攝影機看到陽光直射（畫面 2% 以上比平常亮很多），每 5 分鐘看一次亮度，只記數字、不存照片。
+          長條：橘色是攝影機看到陽光直射（畫面 2% 以上又亮、又有窗框影子那種明暗條紋；整面牆被照亮或開燈不算），每 5 分鐘看一次亮度，只記數字、不存照片。
           {O?.station && <>「外面」是氣象署{O.station}站，橘色是那 10 分鐘有出太陽{oLast?.text ? `，現在${oLast.text}` : ""}{oLast?.uv != null ? `、紫外線 ${oLast.uv}` : ""}；今天出太陽約 {dur(sunnyMin)}。</>}
           {ir && <>「夜視燈」是攝影機覺得太暗、打開紅外線的時段（現在{ir.on ? "開著" : "關著"}）。</>}
           這兩條先記下來對照，還不會拿來開關燈。
