@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, ShieldCheck, AlertCircle, Archive, Stethoscope, MonitorSmartphone, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Search, Wifi, WifiOff } from "lucide-react";
+import { Activity, ShieldCheck, AlertCircle, Archive, Stethoscope, MonitorSmartphone, BarChart3, ListChecks, Bell, Cctv, Download, Lock, Plus, CheckCircle2, CloudSun, KeyRound, MessageCircle, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Link2, Loader2, Zap, MessageSquareText, Mic, Palette, Plug, Search, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -1362,10 +1362,10 @@ const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType 
   { key: "devices", title: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機", icon: MonitorSmartphone },
   { key: "notify", title: "通知", hint: "什麼事、送到哪：LINE、手機推播、每週摘要", icon: Bell },
   { key: "cam", title: "攝影機與錄影", hint: "錄影留多久、夜間增強、看畫面", icon: Cctv },
-  { key: "home", title: "插座與用電", hint: "找新插座、Wi-Fi 感測、TP-Link 雲端", icon: Search },
+  { key: "home", title: "插座與用電", hint: "插座連線、找新插座、Wi-Fi 感測、TP-Link 雲端", icon: Plug },
   { key: "services", title: "外部服務與隱私", hint: "Claude、Google Home、天氣；哪些資料會離開家裡", icon: EyeOff },
   { key: "look", title: "畫面", hint: "風格、手機選單、待機畫面、小動畫", icon: Palette },
-  { key: "net", title: "網路", hint: "網路監測、外網品質、AdGuard、插座連線、斷線紀錄", icon: Wifi },
+  { key: "net", title: "網路", hint: "網路監測、外網品質、AdGuard、斷線紀錄", icon: Wifi },
   { key: "security", title: "安全", hint: "外面的連線、HTTPS 憑證", icon: ShieldCheck },
   { key: "system", title: "系統", hint: "備份、Jetson、功能使用統計", icon: Archive },
 ];
@@ -1377,7 +1377,7 @@ const CARD_CAT: Record<string, string> = {
   "s-power": "home", "s-dev": "home",
   "s-privacy": "services", "s-ask": "services", "s-google": "services", "s-life": "services",
   "s-look": "look",
-  "s-sys": "system", "s-usage": "system", "s-net": "net", "s-netlog": "net", "s-plughealth": "net", "s-guard": "security", "s-setup": "setup",
+  "s-sys": "system", "s-usage": "system", "s-net": "net", "s-netlog": "net", "s-plughealth": "home", "s-guard": "security", "s-setup": "setup",
 };
 // 以前的分類網址（#settings/link 之類）：帶到現在的分類
 const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", other: "look" };
@@ -1399,7 +1399,7 @@ const SEARCH: [string, string, string][] = [
   ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置 指紋多久", "devices", "s-remote"],
   ["裝置 配對 加一台 QR code 權限 誰可以看攝影機 通行金鑰 指紋 FIDO passkey", "devices", "s-devices"],
   ["配對碼 存取碼 自動認得", "devices", "s-pair"], ["HTTPS 憑證 安全連線", "security", "s-tls"],
-  ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "net", "s-net"], ["AdGuard 擋廣告 DNS", "net", "s-net"], ["斷線紀錄 外網斷線", "net", "s-netlog"], ["插座連線 常斷線 訊號", "net", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "system", "s-usage"],
+  ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "net", "s-net"], ["AdGuard 擋廣告 DNS", "net", "s-net"], ["斷線紀錄 外網斷線", "net", "s-netlog"], ["插座連線 常斷線 訊號", "home", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "system", "s-usage"],
   ["畫面風格 科技感", "look", "s-look"], ["手機選單 下方分頁", "look", "s-look"], ["待機畫面 平板", "look", "s-look"], ["趣味小動畫", "look", "s-look"],
   ["隱私 資料 Anthropic 離開家裡", "services", "s-privacy"], ["設定進度 還沒設定", "setup", ""],
 ];
@@ -1704,15 +1704,12 @@ export function SettingsPage() {
     devices: <><DevicesCard /><RemoteCard /><Advanced hint="備用配對碼、自動認得的裝置" ids={["s-pair"]}><AccessCard /></Advanced></>,
     notify: notifyCard,
     cam: <CameraLinkCard />,
-    home: <>{powerCard}{devCard}</>,
+    home: <><SCard id="s-plughealth" icon={Stethoscope} title="插座連線"><PlugHealth /></SCard>{powerCard}{devCard}</>,
     services: <><PrivacyView go={go} /><AskCard /><GoogleCard />{lifeCard}</>,
     look: lookCard,
     net: (
       <div id="s-net" className="scroll-mt-20">
-        <NetWatch side={<>
-          <SCard id="s-plughealth" icon={Stethoscope} title="插座連線"><PlugHealth /></SCard>
-          <SCard id="s-netlog" icon={Activity} title="斷線紀錄"><NetLog /></SCard>
-        </>} />
+        <NetWatch side={<SCard id="s-netlog" icon={Activity} title="斷線紀錄"><NetLog /></SCard>} />
       </div>
     ),
     security: (
