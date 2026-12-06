@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { ZoomPan } from "@/components/zoom-pan";
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const hms = (t: number) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; };
@@ -35,6 +36,7 @@ export function ClipPlayer({ target, onClose }: { target: ClipTarget | null; onC
   const [photo, setPhoto] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [pos, setPos] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
   const vid = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (!target) return;
@@ -44,6 +46,7 @@ export function ClipPlayer({ target, onClose }: { target: ClipTarget | null; onC
     const fresh = target.t + (target.replay ? REPLAY_LEN : EVENT_AFTER) > Date.now() / 1000 - 5;
     setTab(fresh && target.photos ? "photo" : "video"); // 剛發生：錄影還沒寫好，先看照片
   }, [target]);
+  useEffect(() => { setZoomed(false); }, [t, target]); // 換一段影片：放大會還原，內建控制列要回來
   if (!target) return null;
   const before = target.replay ? 0 : EVENT_BEFORE, after = target.replay ? REPLAY_LEN : EVENT_AFTER;
   const src = `/api/cameras/${target.cam}/clip.mp4?t=${Math.round(t)}&before=${before}&after=${after}`;
@@ -69,10 +72,14 @@ export function ClipPlayer({ target, onClose }: { target: ClipTarget | null; onC
             ) : err ? (
               <div className="flex aspect-video items-center justify-center rounded-md bg-muted px-6 text-center text-sm text-muted-foreground">{err}</div>
             ) : (
-              <video key={src} ref={vid} src={src} controls autoPlay muted playsInline className="aspect-video w-full rounded-md bg-black"
+              <ZoomPan key={src} className="aspect-video w-full rounded-md bg-black" onZoom={setZoomed}>
+              {/* 放大時拿掉內建控制列（會跟著被放大、跑出畫面）：點一下畫面就暫停／播放 */}
+              <video key={src} ref={vid} src={src} controls={!zoomed} autoPlay muted playsInline className="size-full"
+                onClick={(e) => { if (zoomed) { const el = e.currentTarget; if (el.paused) el.play(); else el.pause(); } }}
                 onTimeUpdate={(e) => setPos(e.currentTarget.currentTime / Math.max(1, e.currentTarget.duration || before + after))}
                 onError={() => setErr("這段時間沒有錄到（沒事的錄影只留幾天，有事的片段留比較久）")}
                 onEnded={() => { if (target.replay && t + 2 * REPLAY_LEN < Date.now() / 1000) setT(t + REPLAY_LEN); }} />
+              </ZoomPan>
             )}
             <div className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
               <span>{hms(t - before)}</span>
@@ -89,10 +96,11 @@ export function ClipPlayer({ target, onClose }: { target: ClipTarget | null; onC
               {target.replay && <Button variant="outline" size="sm" onClick={() => shift(300)}>＋5 分鐘</Button>}
             </div>
             {!target.replay && <p className="text-xs text-muted-foreground">播發生前 {EVENT_BEFORE} 秒到後 {EVENT_AFTER} 秒，紅線是發生的那一刻。沒有聲音。</p>}
+            <p className="text-xs text-muted-foreground">兩指或滑鼠滾輪放大、拖曳移動，右上角按鈕還原{zoomed ? "；放大時點一下畫面暫停／播放" : ""}。</p>
           </>
         ) : target.photos && (
           <>
-            <img src={`/api/faces/log/${target.photos.id}${photo ? `_${photo}` : ""}.jpg`} alt={`第 ${photo + 1} 張`} className="w-full rounded-md bg-muted" />
+            <ZoomPan className="rounded-md bg-muted"><img src={`/api/faces/log/${target.photos.id}${photo ? `_${photo}` : ""}.jpg`} alt={`第 ${photo + 1} 張`} className="w-full" draggable={false} /></ZoomPan>
             {n > 1 && (
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="icon" aria-label="上一張" disabled={photo === 0} onClick={() => setPhoto(photo - 1)}><ChevronLeft /></Button>
