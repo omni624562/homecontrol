@@ -363,9 +363,9 @@ export function NetPage() {
               <PresenceLog log={state.presence_log || []} now={net.now} />
               <div className="border-t"><Foot icon={ShieldCheck}>只看裝置有沒有連著家裡的 Wi-Fi，紀錄只留在樹莓派上；請先讓家人知道。</Foot></div>
             </NCard>
-            <a href="#status" className="flex items-center gap-3 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <a href="#settings/system" className="flex items-center gap-3 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Stethoscope className="size-5 shrink-0" />
-              <span className="min-w-0 flex-1">網路監測、外網品質、AdGuard、斷線紀錄、插座連線在主選單「家裡狀況」；出門時要做什麼在「自動化 → 出門時」</span>
+              <span className="min-w-0 flex-1">網路監測、外網品質、AdGuard、斷線紀錄、插座連線在「設定 → 系統 → 家裡狀況」；出門時要做什麼在「自動化 → 出門時」</span>
               <ChevronRight className="size-4 shrink-0" />
             </a>
           </div>

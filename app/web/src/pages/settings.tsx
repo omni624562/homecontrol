@@ -36,6 +36,8 @@ import { previewStandby, setStandbyMin, useStandbyMin } from "@/components/stand
 import { Segmented } from "@/components/schedule-bits";
 import type { HubState } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { StatusSummary } from "@/pages/status";
+import { NotifyOverview } from "@/components/notify-overview";
 
 // 點了會打開別的畫面的一列
 function LinkRow({ label, hint, onClick, href }: { label: ReactNode; hint?: ReactNode; onClick?: () => void; href?: string }) {
@@ -1074,7 +1076,7 @@ function RemoteCard() {
           <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("try", async () => { const x = await verifyPasskey(); await load(); toast.success(`「${x.key}」可以用`); })}>試按</Button>
         </SRow>
       )}
-      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在主選單「家裡狀況」" href="#status/guard" />
+      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在系統 → 家裡狀況 → 安全" href="#status/guard" />
       <div className="px-4 py-3.5 sm:px-5">
         <button type="button" aria-expanded={linkOpen} onClick={() => setShowLink(!linkOpen)} className="flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="flex-1 font-medium">連線狀態、VPN</span>
@@ -1343,29 +1345,29 @@ const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType 
   { key: "home", title: "插座與用電", hint: "找新插座、待機門檻、Wi-Fi 感測、TP-Link 雲端", icon: Plug },
   { key: "services", title: "外部服務與隱私", hint: "Claude、Google Home、天氣；哪些資料會離開家裡", icon: EyeOff },
   { key: "look", title: "畫面", hint: "風格、手機選單、待機畫面、小動畫", icon: Palette },
-  { key: "system", title: "系統", hint: "備份、HTTPS 憑證、誰可以從外面進來", icon: Archive },
+  { key: "system", title: "系統", hint: "家裡狀況（安全、插座、網路、主機）、備份、HTTPS", icon: Archive },
 ];
 // 一張卡片只屬於一個分類（一件事只有一個家；別的分類要提到它，只放連結）
 const CARD_CAT: Record<string, string> = {
   "s-devices": "devices", "s-remote": "devices", "s-pair": "devices", "s-tls": "system",
-  "s-notify": "notify", "s-remind": "notify", "s-report": "notify",
+  "s-notify": "notify", "s-remind": "notify", "s-report": "notify", "s-notify-all": "notify",
   "s-cam": "cam",
   "s-power": "home", "s-dev": "home",
   "s-privacy": "services", "s-ask": "services", "s-google": "services", "s-life": "services",
   "s-look": "look",
-  "s-sys": "system", "s-setup": "setup",
+  "s-sys": "system", "s-status": "system", "s-setup": "setup",
 };
 // 以前的分類網址（#settings/link 之類）：帶到現在的分類
 const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", other: "look", security: "system" };
 // 搬到主選單「自動化」的：舊連結帶過去
 const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule",
-  // 會回來看的狀況搬到主選單「家裡狀況」
+  // 會回來看的狀況：細節頁在 #status/…，總覽在設定 → 系統
   net: "status", "s-net": "status/net", "s-netlog": "status/net", "s-plughealth": "status/plugs", "s-guard": "status/guard", "s-jetson": "status/host", "s-usage": "status/host" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
   ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析 Claude 判讀", "status", "s-guard"],
   ["LINE 手機通知", "notify", "s-notify"], ["手機推播 推播通知 push", "notify", "s-notify"],
-  ["使用時間異常", "notify", "s-remind"],
+  ["使用時間異常", "notify", "s-remind"], ["所有通知 通知總表 會通知什麼", "notify", "s-notify-all"],
   ["每週摘要", "notify", "s-report"], ["每月報告", "notify", "s-report"],
   ["功率過高 瓦數", "notify", "s-remind"], ["待機門檻 瓦數", "home", "s-power"],
   ["錄影 保留 硬碟", "cam", "s-cam"], ["夜間畫面增強", "cam", "s-cam"], ["Jetson GPU 錄影機", "status", "s-jetson"],
@@ -1377,7 +1379,7 @@ const SEARCH: [string, string, string][] = [
   ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置 指紋多久", "devices", "s-remote"],
   ["裝置 配對 加一台 QR code 權限 誰可以看攝影機 通行金鑰 指紋 FIDO passkey", "devices", "s-devices"],
   ["配對碼 存取碼 自動認得", "devices", "s-pair"], ["HTTPS 憑證 安全連線", "system", "s-tls"],
-  ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "status", "s-net"], ["AdGuard 擋廣告 DNS", "status", "s-net"], ["斷線紀錄 外網斷線", "status", "s-netlog"], ["插座連線 常斷線 訊號", "status", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "status", "s-usage"],
+  ["家裡狀況 安全 主機 樹莓派 Jetson", "system", "s-status"], ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "status", "s-net"], ["AdGuard 擋廣告 DNS", "status", "s-net"], ["斷線紀錄 外網斷線", "status", "s-netlog"], ["插座連線 常斷線 訊號", "status", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "status", "s-usage"],
   ["畫面風格 科技感", "look", "s-look"], ["手機選單 下方分頁", "look", "s-look"], ["待機畫面 平板", "look", "s-look"], ["趣味小動畫", "look", "s-look"],
   ["隱私 資料 Anthropic 離開家裡", "services", "s-privacy"], ["設定進度 還沒設定", "setup", ""],
 ];
@@ -1439,7 +1441,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
         <Card className="gap-0 py-1">
           {hits.length ? hits.map(([k, cat, id]) => (
             <button key={k} type="button" onClick={() => { setQ(""); go(id || cat); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-muted/60">
-              <span className="flex-1">{k.split(" ")[0]}</span><span className="text-xs text-muted-foreground">{CATS.find((c) => c.key === cat)?.title || (cat === "auto" ? "自動化頁" : cat === "status" ? "家裡狀況頁" : "設定進度")}</span><ChevronRight className="size-4 text-muted-foreground" />
+              <span className="flex-1">{k.split(" ")[0]}</span><span className="text-xs text-muted-foreground">{CATS.find((c) => c.key === cat)?.title || (cat === "auto" ? "自動化頁" : cat === "status" ? "系統・家裡狀況" : "設定進度")}</span><ChevronRight className="size-4 text-muted-foreground" />
             </button>
           )) : <p className="px-4 py-3 text-sm text-muted-foreground">找不到「{q}」</p>}
         </Card>
@@ -1580,6 +1582,7 @@ export function SettingsPage() {
               </div>
             </SRow>
           </SCard>
+          <NotifyOverview state={state} />
         </>);
   const lifeCard = (
           <SCard id="s-life" icon={CloudSun} title="天氣與生活資訊">
@@ -1685,10 +1688,11 @@ export function SettingsPage() {
     look: lookCard,
     system: (
       <>
+        <StatusSummary />
         <SystemCard s={state} />
         <SCard icon={Link2} title="誰可以從外面進來">
           <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
-          <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀：在主選單「家裡狀況」" href="#status/guard" />
+          <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀：在上面「家裡狀況 → 安全」" href="#status/guard" />
         </SCard>
         <TlsCard />
       </>
