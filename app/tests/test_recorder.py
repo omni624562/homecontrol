@@ -503,6 +503,31 @@ def test_still_check_alerts(app_module, monkeypatch):
     assert hub.cameras.state["r"]["still_info"]["gap"] == 0
 
 
+def test_plug_back_online_only_after_notified(app_module, monkeypatch):
+    """整個 Wi-Fi 斷掉時沒有一台一台通知「連不上」，恢復時也不要一台一台講「恢復連線」。"""
+    hub = app_module.hub
+    sent = []
+    monkeypatch.setattr(hub.notifier, "send", lambda *a, **k: sent.append(a[0]))
+    monkeypatch.setattr(hub, "_check_net", lambda now: None)
+    Plug = __import__("sys").modules["plughub.hub"].Plug
+    import time
+
+    hub.plugs.clear()
+    a = hub.plugs["a"] = Plug("a", "AA", "A", "HS103", "10.0.2.5", online=False, offline_since=time.time() - 3600)
+    b = hub.plugs["b"] = Plug("b", "BB", "B", "HS103", "10.0.2.6", online=False, offline_since=time.time() - 3600)
+    hub.dev_info["AA"] = {"ssid": "MyHome"}  # a 在斷掉的 Wi-Fi 上
+    hub.dev_info["BB"] = {"ssid": "Other"}
+    hub._outage = {"MyHome": time.time() - 3600}
+    hub._check_alerts()
+    assert sent == ["插座連不上"]  # 只有 b 單獨斷線才通知
+    hub._outage = {}
+    a.online = b.online = True
+    a.offline_since = b.offline_since = None
+    hub._check_alerts()
+    assert sent == ["插座連不上", "插座恢復連線"]  # 只補 b 的恢復
+    assert not hub._offline_notified
+
+
 def _stream_mod():
     spec = importlib.util.spec_from_file_location("stream_svc", Path(__file__).parent.parent / "vision" / "stream.py")
     m = importlib.util.module_from_spec(spec)
@@ -643,6 +668,27 @@ def test_sound_events_hub(app_module, monkeypatch):
     hub.cameras.state["r"]["sounds"] = [[t0, "alarm", 0.8], [t0 + 30, "glass", 0.9]]
     hub._sound_events(cam)
     assert len(sent) == 2 and "玻璃" in sent[1][0]
+
+
+def test_sound_events_notify_gap(app_module, monkeypatch):
+    """警報器一直響：每一聲都記紀錄，但同一台、同一種聲音 5 分鐘內只通知一次。"""
+    hub = app_module.hub
+    sent = []
+    monkeypatch.setattr(hub.notifier, "send", lambda *a, **k: sent.append(a))
+    import time
+
+    hub._sound_seen = {}
+    hub._sound_notified = {}
+    t0 = round(time.time() - 600, 1)
+    cam = {"id": "r", "name": "IN_HOUSE", "sound": {"on": True, "alarm": "urgent", "glass": "urgent"}}
+    n = len(hub.face_log.items)
+    hub.cameras.state["r"] = {"sounds": [[t0, "alarm", 0.8], [t0 + 20, "alarm", 0.8], [t0 + 60, "alarm", 0.9], [t0 + 70, "glass", 0.9]]}
+    hub._sound_events(cam)
+    assert len(hub.face_log.items) == n + 4  # 紀錄照記
+    assert [x[0] for x in sent] == ["🔥 IN_HOUSE：聽到煙霧／火災警報聲", "⚠️ IN_HOUSE：聽到玻璃破掉的聲音"]  # 別種聲音不受影響
+    hub.cameras.state["r"]["sounds"] = [[t0 + 301, "alarm", 0.8]]  # 超過 5 分鐘還在響：再通知一次
+    hub._sound_events(cam)
+    assert len(sent) == 3
 
 
 def test_sound_events_ignore_stale_after_restart(app_module, monkeypatch):

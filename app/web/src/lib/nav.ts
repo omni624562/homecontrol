@@ -40,7 +40,7 @@ export function useNavStyle(): NavStyle {
 // 下方分頁要直接放哪幾頁（最多 4 個，其他放進「更多」）；照主選單的順序排
 const BAR_KEY = "mobile-tabs";
 export const BAR_MAX = 4;
-export const BAR_DEFAULT = ["plugs", "life", "map", "energy"];
+export const BAR_DEFAULT = ["plugs", "life", "map", "cameras"]; // 攝影機是第二常用的頁（使用統計 2026-12）
 let barMem: string | null = null;
 let barCache: { raw: string | null; val: string[] } = { raw: null, val: BAR_DEFAULT };
 
