@@ -1,6 +1,6 @@
 import { logout, useOutside } from "@/lib/logout";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { Activity, BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
+import { BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { useLook } from "@/lib/look";
 import { useAsk } from "@/components/ask-sheet";
@@ -11,14 +11,14 @@ import { cn } from "@/lib/utils";
 // 主選單
 // 電腦：左側選單；手機、平板：標題列左上角「☰」打開的側邊選單，或下方分頁（設定裡選）
 export const TABS = [
+  // 常用的排前面（使用統計 2026-12：首頁、攝影機最常用）；「家裡狀況」收進設定 → 系統
   { key: "plugs", label: "首頁", icon: Home },
+  { key: "cameras", label: "攝影機", icon: Cctv },
   { key: "life", label: "生活", icon: Sun },
   { key: "map", label: "家中地圖", icon: MapIcon },
-  { key: "cameras", label: "攝影機", icon: Cctv },
   { key: "schedule", label: "自動化", icon: Zap },
   { key: "energy", label: "使用時間", icon: BarChart3 },
   { key: "net", label: "網路裝置", icon: Wifi },
-  { key: "status", label: "家裡狀況", icon: Activity },
   { key: "settings", label: "設定", icon: Settings },
 ] as const;
 
@@ -185,7 +185,7 @@ function BottomTabs({ tab }: { tab: string }) {
 }
 
 export function AppShell({ tab: raw, children }: { tab: string; children: ReactNode }) {
-  const tab = raw === "edit" ? "plugs" : raw;
+  const tab = raw === "edit" ? "plugs" : raw === "status" ? "settings" : raw; // 家裡狀況的細節頁屬於設定 → 系統
   const { connected, state } = useHub();
   const mini = useRail();
   const nav = useNavStyle();

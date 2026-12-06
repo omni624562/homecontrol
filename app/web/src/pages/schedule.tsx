@@ -558,7 +558,8 @@ export function SchedulePage() {
       <Sec>看到、偵測到</Sec>
       <Card className="gap-0 divide-y overflow-hidden py-0">
         <Item href="#cameras" title="攝影機" sub={cams === null ? "每台攝影機各自設，在「攝影機」頁" : camLines.length ? camLines.join("；") : "還沒有設定要偵測什麼"} />
-        <Item href="#map" title="房間動靜" sub={motion === null ? "有人走動就開、沒動靜就關，在「家中地圖」的動靜" : motion ? `${motion} 條規則，在「家中地圖」的動靜` : "還沒有規則・在「家中地圖」的動靜新增"} />
+        {/* 只有一套規則：Wi-Fi 感測到走動、攝影機看到人都算這一區有人；家中地圖的動靜和攝影機的「有人就開燈」改的是同一條 */}
+        <Item href="#map" title="有人就開燈（房間動靜）" sub={motion === null ? "Wi-Fi 感測到走動、攝影機看到人都算；沒動靜幾分鐘就關" : `${motion ? `${motion} 條規則` : "還沒有規則"}・Wi-Fi 感測和攝影機看到人都算；在「家中地圖」的動靜或攝影機的「有人就開燈」設，兩邊是同一條`} />
       </Card>
       <Sec>出狀況時</Sec>
       <Card className="gap-0 divide-y overflow-hidden py-0">

@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Activity, AlertCircle, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, Plug, Server, ShieldCheck, Wifi } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
-import { PanelHead } from "@/components/panel-head";
 import { GuardStatsView } from "@/components/guard-stats";
 import { JetsonCard } from "@/components/jetson-card";
 import { NetLog, type NetEvent } from "@/components/net-log";
@@ -15,8 +14,9 @@ import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
 import { cn } from "@/lib/utils";
 
-// 家裡狀況：四張一樣大的卡（安全、插座、網路、主機），每張三行重點；點進去才看細節
-// 網址：#status、#status/guard、#status/plugs、#status/net、#status/host（舊的 #status/guard 之類也認得）
+// 家裡狀況：總覽放在「設定 → 系統」最上面（StatusSummary：一句結論＋安全、插座、網路、主機四列，每列三個重點）；
+// 點進去的細節頁還在這裡：#status/guard、#status/plugs、#status/net、#status/host（舊的 #status/s-guard 之類也認得）。
+// 只打 #status 的舊連結直接帶到設定 → 系統。
 
 type Area = "guard" | "plugs" | "net" | "host";
 type Tone = "ok" | "warn" | "bad" | "wait";
@@ -55,33 +55,12 @@ function useArea(): Area | null {
   return a;
 }
 
-// 一張區塊卡：標題＋狀態、固定三行重點、底下「看細節」
-function AreaCard({ area, tone, rows }: { area: Area; tone: Tone; rows: Row[] }) {
-  const { title, icon: I } = AREAS[area];
-  const [word, cls] = PILL[tone];
-  return (
-    <a href={`#status/${area}`} className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      {/* 跟其他頁的卡片同一個標題列 */}
-      <PanelHead icon={<I />} title={title} end={<span className={cn("rounded-full px-2.5 py-1 text-sm font-medium", cls)}>{word}</span>} />
-      <dl className="flex-1 divide-y px-4 sm:px-5">
-        {rows.map(([k, v, t]) => (
-          <div key={k} className="flex items-baseline justify-between gap-4 py-3 text-sm">
-            <dt className="shrink-0 text-muted-foreground">{k}</dt>
-            <dd className={cn("min-w-0 truncate text-right font-medium", t === "warn" && "text-amber-700 dark:text-amber-300", t === "bad" && "text-red-700 dark:text-red-300")}>{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <span className="flex items-center justify-end gap-0.5 border-t px-4 py-2.5 text-sm font-medium text-primary group-hover:bg-muted/40 sm:px-5">看細節<ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden /></span>
-    </a>
-  );
-}
-
 interface Guard { blocked: number; orgs: number; strong: number; alerts: unknown[]; active: unknown[] }
 interface PlugH { name: string; drops: number; level: string }
 interface Vis { configured: boolean; ok?: boolean }
 interface Rec { configured: boolean; ok?: boolean; disk?: { free_gb: number } }
 
-function Overview() {
+function useStatusCards() {
   const { state } = useHub();
   const [g, setG] = useState<Guard | null>(null);
   const [w, setW] = useState<WatchData | null>(null);
@@ -148,16 +127,35 @@ function Overview() {
   const cards: [Area, Tone, Row[]][] = [["guard", gTone, guardRows], ["plugs", pTone, plugRows], ["net", nTone, netRows], ["host", hTone, hostRows]];
   const ready = cards.every(([, t]) => t !== "wait");
   const issues = cards.flatMap(([a, , rows]) => rows.filter(([, , t]) => t === "warn" || t === "bad").map(([k, v, t]) => ({ text: `${AREAS[a].title}・${k}：${typeof v === "string" ? v : ""}`, t })));
+  return { cards, ready, issues };
+}
+
+// 設定 → 系統最上面的「家裡狀況」：一句結論，加四列（每列三個重點，點進去看細節）
+export function StatusSummary() {
+  const { cards, ready, issues } = useStatusCards();
   return (
-    <>
+    <SCard id="s-status" icon={Activity} title="家裡狀況">
       {ready && <Verdict issues={issues} />}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <AreaCard area="guard" tone={gTone} rows={guardRows} />
-      <AreaCard area="plugs" tone={pTone} rows={plugRows} />
-      <AreaCard area="net" tone={nTone} rows={netRows} />
-      <AreaCard area="host" tone={hTone} rows={hostRows} />
-      </div>
-    </>
+      {cards.map(([area, tone, rows]) => {
+        const { title, icon: I } = AREAS[area];
+        const [word, cls] = PILL[tone];
+        return (
+          <a key={area} href={`#status/${area}`} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5">
+            <I className="size-5 shrink-0 text-primary" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium leading-snug">{title}</span>
+              <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">
+                {rows.map(([k, v, t], i) => (
+                  <span key={k}>{i > 0 && "・"}{k} <span className={cn(t === "warn" && "text-amber-700 dark:text-amber-300", t === "bad" && "text-red-700 dark:text-red-300")}>{v}</span></span>
+                ))}
+              </span>
+            </span>
+            <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-sm font-medium", cls)}>{word}</span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </a>
+        );
+      })}
+    </SCard>
   );
 }
 
@@ -166,7 +164,7 @@ function Verdict({ issues }: { issues: { text: string; t?: Tone }[] }) {
   const n = issues.length;
   const bad = issues.some((x) => x.t === "bad");
   return (
-    <div className={cn("flex items-start gap-3 rounded-xl px-4 py-3.5 sm:px-5",
+    <div className={cn("flex items-start gap-3 px-4 py-3.5 sm:px-5",
       bad ? "bg-red-50 text-red-950 dark:bg-red-500/15 dark:text-red-100" : n ? "bg-amber-50 text-amber-950 dark:bg-amber-500/15 dark:text-amber-100" : "bg-emerald-50 text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100")}>
       {n ? <AlertCircle className="mt-0.5 size-5 shrink-0" aria-hidden /> : <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden />}
       <p className="min-w-0 flex-1 leading-relaxed">
@@ -201,14 +199,16 @@ function Detail({ area }: { area: Area }) {
 
 export function StatusPage() {
   const area = useArea();
-  const a = area ? AREAS[area] : null;
+  useEffect(() => { if (!area) location.replace("#settings/system"); }, [area]);
+  if (!area) return <></>;
+  const a = AREAS[area];
   return (
     <>
-      <PageHeader title={a ? a.title : "家裡狀況"}
-        sub={a ? <a href="#status" className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />回家裡狀況</a> : "點卡片看細節"}
-        actions={a ? <Button variant="outline" size="sm" asChild><a href={`#settings/${a.set}`}>相關設定</a></Button> : undefined} />
+      <PageHeader title={a.title}
+        sub={<a href="#settings/system" className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />設定・系統</a>}
+        actions={<Button variant="outline" size="sm" asChild><a href={`#settings/${a.set}`}>相關設定</a></Button>} />
       <div className="no-grid mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
-        {area ? <Detail area={area} /> : <Overview />}
+        <Detail area={area} />
       </div>
     </>
   );
