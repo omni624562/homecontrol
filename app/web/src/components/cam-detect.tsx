@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { hhmm, type Act, type Cam, type Line, type Zone } from "@/components/camera-bits";
+import { FollowChip, hhmm, useCamFeed, useFollow, zoomStyle, type Act, type Cam, type Line, type Zone } from "@/components/camera-bits";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -64,7 +64,6 @@ interface Props { cam: Cam; scenes: { id: string; name: string }[]; setCams: (c:
 
 export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
   const zones = cam.zones || [], lines = cam.lines || [], ignore = cam.ignore || [];
-  const [t, setT] = useState(() => Date.now());
   const [sel, setSel] = useState<Sel | null>(null);
   const [draft, setDraft] = useState<P[] | null>(null); // 選到的形狀，拖過圓點之後的樣子（還沒存）
   const [wiz, setWiz] = useState<{ step: number; kind: Kind; pts: P[]; name: string; id?: string; manual?: boolean } | null>(null);
@@ -73,11 +72,9 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
   const [hover, setHover] = useState<P | null>(null);
   const [busy, setBusy] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
+  const feed = useCamFeed(cam.id, 2000);
+  const [follow, toggleFollow] = useFollow();
   const dragging = useRef<number | null>(null);
-  useEffect(() => {
-    const id = setInterval(() => setT(Date.now()), 2000);
-    return () => clearInterval(id);
-  }, []);
   useEffect(() => { setDraft(null); }, [sel?.t, sel?.i]);
 
   const pos = (e: { clientX: number; clientY: number }): P => {
@@ -226,7 +223,9 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
         )}
         {hint && <div className="rounded-lg bg-primary/10 px-3 py-2 text-center text-sm font-medium text-primary" aria-live="polite">{hint}</div>}
         <div className="relative aspect-video w-full select-none overflow-hidden rounded-lg bg-muted">
-          <img src={`/api/cameras/${cam.id}/snapshot.jpg?t=${t}`} alt={`${cam.name} 現在的畫面`} className="pointer-events-none size-full object-fill" draggable={false} />
+          {/* 看到人會放大：只在沒有在畫、沒有選取形狀的時候（畫面和形狀一起放大，點的位置還是對的） */}
+          <div className="absolute inset-0" style={zoomStyle(follow && !wiz && !sel ? feed.crop : null)}>
+          {feed.src && <img src={feed.src} alt={`${cam.name} 現在的畫面`} className="pointer-events-none size-full object-fill" draggable={false} />}
           <svg ref={svgRef} viewBox="0 0 1 1" preserveAspectRatio="none" className={cn("absolute inset-0 size-full", (drawing || sel) && "touch-none", drawing && "cursor-crosshair")}
             onClick={onTap}
             onPointerMove={(e) => {
@@ -295,6 +294,8 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
                 onPointerDown={(e) => { e.stopPropagation(); (e.currentTarget.ownerSVGElement as SVGSVGElement).setPointerCapture(e.pointerId); dragging.current = i; }} />
             ))}
           </svg>
+          </div>
+          {!wiz && <FollowChip follow={follow} zoomed={!!(follow && !sel && feed.crop)} onToggle={toggleFollow} />}
           {segBusy && <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/30"><span className="flex items-center gap-2 rounded-full bg-card px-4 py-2 text-sm font-medium shadow"><Loader2 className="size-4 animate-spin" />找邊中</span></div>}
         </div>
 
