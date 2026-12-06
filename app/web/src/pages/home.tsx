@@ -5,7 +5,7 @@ import { SummaryCard } from "@/components/clip-player";
 import { DndContext, KeyboardSensor, PointerSensor, closestCorners, useDroppable, useSensor, useSensors, type DragEndEvent, type DragOverEvent, MeasuringStrategy } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Bus, DoorOpen, Moon, MessageSquareText, Droplets, Gauge, Home as HomeIcon, Loader2, Pencil, Power, Truck, WifiOff, Zap } from "lucide-react";
+import { Bus, DoorOpen, Moon, MessageSquareText, Droplets, Gauge, Home as HomeIcon, Loader2, MoreHorizontal, Pencil, Power, Truck, WifiOff, Zap } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -19,7 +19,8 @@ import { DeviceSheet, needsConfirm } from "@/components/device-sheet";
 import { WalkIn, playFx, useFun } from "@/components/fx";
 import { mdiIcon, weatherIcon } from "@/components/icons";
 import { AskPanel, NextPanel, PeoplePanel } from "@/components/home-side";
-import { LeaveSheet, MorningCard, NightSheet, useMorningShown } from "@/components/leave-check";
+import { LeaveSheet, MorningCard, NightSheet } from "@/components/leave-check";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { alertItems } from "@/components/alerts";
 import { LifeSheet, type LifeTopic } from "@/components/life-sheet";
 import { RoomCard, type DragHandle, type Group } from "@/components/room-card";
@@ -139,7 +140,6 @@ export function HomePage() {
   const todos = useTodos();
   const [todoOpen, setTodoOpen] = useState(false);
   const [leave, setLeave] = useState(false);
-  const morning = useMorningShown(); // 早安卡上已經有「出門前檢查」
   const [night, setNight] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
   // 使用統計：出門前檢查、晚安、天氣生活小卡有沒有人在用
@@ -481,19 +481,21 @@ export function HomePage() {
         chipsClassName={compact ? "xl:justify-start" : look === "tech" ? "xl:justify-start xl:[&>:first-child]:ml-auto" : undefined}
         actions={<>
           <TodoBell t={todos} open={todoOpen} onOpenChange={setTodoOpen} />
-          {isEvening && (
-            <Button variant="outline" className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0" onClick={() => setNight(true)} title="晚安：睡前還開著的電器、明天的天氣">
-              <Moon /><span className="max-sm:sr-only">晚安</span>
-            </Button>
-          )}
-          {!morning && (
-            <Button variant="outline" className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0" onClick={() => setLeave(true)} title="出門前檢查：還開著的電器、要不要帶傘、垃圾車、停水停電">
-              <DoorOpen /><span className="max-sm:sr-only">出門前檢查</span>
-            </Button>
-          )}
-          <Button variant="outline" asChild className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0">
-            <a href="#edit" title="排順序、換區域、改情境" aria-label="編輯"><Pencil /><span className="max-sm:sr-only">編輯</span></a>
-          </Button>
+          {/* 出門前檢查、晚安、編輯收進「⋯」（使用統計：11/23 起出門前檢查、晚安都沒人從這裡開過）；
+              早上的早安卡還是有一顆大的「出門前檢查」，晚上會排在第一個 */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="icon" className="size-9 rounded-full bg-background" aria-label="更多：出門前檢查、晚安、編輯" title="出門前檢查、晚安、編輯">
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {isEvening && <DropdownMenuItem onSelect={() => setNight(true)}><Moon />晚安：睡前還開著的電器</DropdownMenuItem>}
+              <DropdownMenuItem onSelect={() => setLeave(true)}><DoorOpen />出門前檢查</DropdownMenuItem>
+              {!isEvening && <DropdownMenuItem onSelect={() => setNight(true)}><Moon />晚安：睡前還開著的電器</DropdownMenuItem>}
+              <DropdownMenuItem onSelect={() => { location.hash = "edit"; }}><Pencil />編輯：排順序、換區域、改情境</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </>}
       />
       <div className="mx-auto max-w-[112rem] px-4 pt-2 sm:px-6 lg:px-8">

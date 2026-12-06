@@ -50,6 +50,17 @@ const Note = ({ children, icon: I, tone }: { children: ReactNode; icon?: React.E
   </p>
 );
 
+// 側欄裡次要的內容：預設收起來，點標題才展開（有事才講）
+const Fold = ({ title, children }: { title: string; children: ReactNode }) => (
+  <details className="group rounded-lg border">
+    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-sm font-medium select-none [&::-webkit-details-marker]:hidden">
+      <span className="flex-1">{title}</span>
+      <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+    </summary>
+    <div className="space-y-3 border-t px-3 py-3">{children}</div>
+  </details>
+);
+
 // 高度選單（公尺）；目前的值不在選項裡就多一個
 // 高度：先挑常見的，挑「自己填」就出現公分欄位。same 有給的話多一個「跟本體一樣」（值是 null）
 function HeightSelect({ value, opts, onChange, same, label = "高度" }: { value: number | null; opts: [number, string][]; onChange: (v: number | null) => void; same?: string; label?: string }) {
@@ -1100,25 +1111,24 @@ export function MapPage() {
                 {layer === "motion" && (
                   <RoomMotionList rooms={fp.rooms} heat={roomHeat} covered={past != null ? replay!.rooms : roomCover} past={past != null} cams={past != null ? {} : roomCover} />
                 )}
-                {layer === "motion" && past == null && <WeekHeat rooms={fp.rooms} />}
-                {layer === "motion" && past == null && (
-                  <MotionRules rooms={fp.rooms.filter((r) => r.id in roomCover)} plugs={(state?.plugs || []).filter((p) => p.online)} />
+                {layer === "motion" && hot.length > 0 && (
+                  <Note tone="warn"><b className="text-foreground">現在有動靜</b>：{hot.map((l) => `${l.dev.name}${l.rooms.length ? `（${l.rooms.join("、")}）` : ""}`).join("；")}</Note>
                 )}
-                {layer === "motion" ? (
-                  links.length ? (
-                    <>
-                      {hot.length > 0 && (
-                        <Note tone="warn"><b className="text-foreground">現在有動靜</b>：{hot.map((l) => `${l.dev.name}${l.rooms.length ? `（${l.rooms.join("、")}）` : ""}`).join("；")}</Note>
-                      )}
+                {layer === "motion" && (
+                  <Fold title={past == null ? "這週的走動、有人就開燈、訊號線說明" : "訊號線說明"}>
+                    {past == null && <WeekHeat rooms={fp.rooms} />}
+                    {past == null && <MotionRules rooms={fp.rooms.filter((r) => r.id in roomCover)} plugs={(state?.plugs || []).filter((p) => p.online)} />}
+                    {links.length ? (
                       <Note><b className="text-foreground">{good.length} 條線適合偵測走動</b>{good.length ? `：${good.map((l) => l.dev.name).join("、")}` : ""}。實線穿過人的腰到胸的高度，有人走過去訊號會明顯跳動；虛線大多貼著地面、太短，或隔了兩道以上的牆{(fp.walls || []).length ? "" : "（畫上實牆會算得更準）"}。</Note>
-                    </>
-                  ) : (
-                    <Note>在「編輯」裡加上 Wi-Fi 基地台、選它是哪一台和放的高度，就會畫出每台裝置到基地台的訊號線，看得出哪幾條適合偵測走動。電視、電腦也能當感測器：到「設定 → 網路裝置」點它、打開「放到訊號地圖」。</Note>
-                  )
-                ) : (
-                  !fp.aps.length && <Note>按右上角「編輯」可以把你的 Wi-Fi 基地台也擺上去，比較容易看出哪裡離基地台太遠。</Note>
+                    ) : (
+                      <Note>在「編輯」裡加上 Wi-Fi 基地台、選它是哪一台和放的高度，就會畫出每台裝置到基地台的訊號線，看得出哪幾條適合偵測走動。電視、電腦也能當感測器：到「設定 → 網路裝置」點它、打開「放到訊號地圖」。</Note>
+                    )}
+                  </Fold>
                 )}
-                <Note>點一下插座就開關（實心是開著）；長按（電腦按右鍵）看詳細、設定放的高度。圓點外圈的顏色是 Wi-Fi 訊號：藍色強、淡藍普通、橘色弱（低於 -70，容易斷線），訊號弱的會直接標出數字。多孔插座每一孔各有一個點，編輯時可以拖到電器的位置；地圖可以兩指放大、拖曳，或按右下角的 ＋／－。</Note>
+                {layer !== "motion" && !fp.aps.length && <Note>按右上角「編輯」可以把你的 Wi-Fi 基地台也擺上去，比較容易看出哪裡離基地台太遠。</Note>}
+                <Fold title="怎麼操作這張地圖">
+                  <Note>點一下插座就開關（實心是開著）；長按（電腦按右鍵）看詳細、設定放的高度。圓點外圈的顏色是 Wi-Fi 訊號：藍色強、淡藍普通、橘色弱（低於 -70，容易斷線），訊號弱的會直接標出數字。多孔插座每一孔各有一個點，編輯時可以拖到電器的位置；地圖可以兩指放大、拖曳，或按右下角的 ＋／－。</Note>
+                </Fold>
               </SideCard>
             </>
           )}
