@@ -4,6 +4,7 @@ import { HomePage } from "@/pages/home";
 import { AskProvider } from "@/components/ask-sheet";
 import { FxLayer } from "@/components/fx";
 import { Standby } from "@/components/standby";
+import { DoorToast } from "@/components/door-toast";
 import { PageMenu } from "@/components/context-menu";
 import { useLook } from "@/lib/look";
 import { track } from "@/lib/usage";
@@ -56,6 +57,7 @@ export default function App() {
       </AppShell>
       <FxLayer />
       <Standby />
+      <DoorToast />
       <PageMenu />
     </AskProvider>
   );
