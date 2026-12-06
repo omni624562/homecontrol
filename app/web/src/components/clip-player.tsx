@@ -138,7 +138,25 @@ export function SummaryCard() {
       if (r.story_pending && n++ < 6) t = setTimeout(load, 15000); // Claude 正在寫一段話：等一下再拿
     }).catch(() => setS(null));
     load();
-    return () => clearTimeout(t);
+    // 頁面一直開著（電腦、平板）：過了半夜要換成新的「昨天」；半夜錄影分析做完也要換上去。每 30 分鐘、切回這個畫面時重拿
+    let day = new Date().toDateString();
+    let at = Date.now();
+    const again = () => {
+      if (new Date().toDateString() === day && Date.now() - at < 30 * 60_000) return;
+      day = new Date().toDateString();
+      at = Date.now();
+      n = 0;
+      clearTimeout(t);
+      load();
+    };
+    const iv = setInterval(again, 5 * 60_000);
+    const onVis = () => document.visibilityState === "visible" && again();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearTimeout(t);
+      clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
   const cams = (s?.cams || []).filter((c) => c.role === "entry" && Object.keys(c.counts).length);
   if (!cams.length) return null;
