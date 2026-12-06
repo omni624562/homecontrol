@@ -7,7 +7,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any
 
-NIGHT = (0, 5)  # 0:00～5:59 算半夜
+NIGHT = (0, 4)  # 0:00～4:59 算半夜（5 點多常是鄰居出門上班）
+MERGE_S = 180  # 半夜經過：跟上一次相隔不到 3 分鐘算同一次（同一個人來回、追蹤斷掉又接上）
 LINGER_S = 120  # 待超過 2 分鐘才列出來
 MAX_ITEMS = 10
 
@@ -47,12 +48,17 @@ def build_summary(d: date, cams: list[dict[str, Any]], log: list[dict[str, Any]]
         if v is not None:
             visits = v.get("visits") or []
             counts["有人來"] = len(visits)
-            for vi in visits:
+            last_night: dict[str, Any] | None = None
+            for vi in sorted(visits, key=lambda x: x["start"]):
                 hour = datetime.fromtimestamp(vi["start"]).hour
                 hours[hour] += 1
                 dur = vi["end"] - vi["start"]
                 if NIGHT[0] <= hour <= NIGHT[1]:
-                    highlights.append({"t": vi["start"], "kind": "night", "text": "半夜有人經過", "end": vi["end"]})
+                    if last_night and vi["start"] - last_night["end"] < MERGE_S:
+                        last_night["end"] = max(last_night["end"], vi["end"])
+                        continue
+                    last_night = {"t": vi["start"], "kind": "night", "text": "半夜有人經過", "end": vi["end"]}
+                    highlights.append(last_night)
                 elif dur >= LINGER_S:
                     highlights.append({"t": vi["start"], "kind": "linger", "text": f"有人待了 {round(dur / 60)} 分鐘", "end": vi["end"]})
             for cls, n in (v.get("counts") or {}).items():

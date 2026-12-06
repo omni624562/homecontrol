@@ -258,6 +258,12 @@ def test_build_summary():
     assert [h["kind"] for h in c["highlights"]] == ["night", "object", "stranger", "linger"]
     assert s["indexed"] and build_summary(d, cams, log, None)["cams"][0]["indexed"] is False
     assert sum(c["hours"]) == 7 and c["hours"][9] == 2 and c["hours"][3] == 1
+    # 5 點多不算半夜；半夜相隔不到 3 分鐘的經過合成一筆
+    vis2 = {"cams": {"g": {"visits": [{"start": ts(5, 8), "end": ts(5, 8)}, {"start": ts(4, 10), "end": ts(4, 11)}, {"start": ts(4, 13), "end": ts(4, 14)},
+                                      {"start": ts(4, 30), "end": ts(4, 30)}]}}}
+    c2 = build_summary(d, cams, [], vis2)["cams"][0]
+    assert [(h["kind"], h["t"]) for h in c2["highlights"]] == [("night", ts(4, 10)), ("night", ts(4, 30))]
+    assert c2["highlights"][0]["end"] == ts(4, 14) and c2["counts"]["有人來"] == 4
 
 
 def test_summary_and_search_api(app_module, monkeypatch):

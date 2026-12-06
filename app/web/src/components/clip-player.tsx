@@ -125,11 +125,17 @@ function tiles(c: CamSummary): [string, number][] {
 
 const short = (label: string, cam: string) => label.replace(new RegExp(`^${cam}`), "").replace(/^：/, "") || label;
 
+const SEEN_KEY = "summary-seen";
+
 /** 首頁：昨天門口（門口的攝影機；有看攝影機權限才看得到） */
 export function SummaryCard() {
   const [s, setS] = useState<Summary | null>(null);
   const [play, setPlay] = useState<ClipTarget | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  // 每台門口攝影機上次看過哪一天的摘要（只記在這台裝置；剛載入時讀一次，這次畫面不變，下次才收起來）
+  const [seen] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem(SEEN_KEY) || "{}"); } catch { return {}; }
+  });
   useEffect(() => {
     let n = 0;
     let t: ReturnType<typeof setTimeout>;
@@ -159,9 +165,19 @@ export function SummaryCard() {
     };
   }, []);
   const cams = (s?.cams || []).filter((c) => c.role === "entry" && Object.keys(c.counts).length);
+  useEffect(() => {
+    if (!s?.day) return;
+    try {
+      const m = JSON.parse(localStorage.getItem(SEEN_KEY) || "{}");
+      for (const c of s.cams || []) m[c.id] = s.day;
+      localStorage.setItem(SEEN_KEY, JSON.stringify(m));
+    } catch { /* 無痕模式：每次都會打開 */ }
+  }, [s?.day, s?.cams]);
   if (!cams.length) return null;
-  // 平常收成一行；有陌生人、跌倒、半夜有人這類要注意的才自動打開
-  const urgent = (c: CamSummary) => c.highlights.some((h) => h.kind === "stranger" || h.kind === "fall" || h.kind === "night");
+  // 平常收成一行；有陌生人、跌倒、半夜有人這類要注意的才自動打開。
+  // 同一天的摘要在這台看過一次（自動打開過）就不再打開、也不再標紅：不然整天一打開首頁都是同一件舊事
+  const hot = (c: CamSummary) => c.highlights.some((h) => h.kind === "stranger" || h.kind === "fall" || h.kind === "night");
+  const urgent = (c: CamSummary) => hot(c) && seen[c.id] !== s?.day;
   const isOpen = (c: CamSummary) => open[c.id] ?? urgent(c);
   return (
     <>
