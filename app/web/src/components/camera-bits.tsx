@@ -91,7 +91,10 @@ export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: 
 // 攝影機現在的畫面：上一張載完再過 1 秒拿下一張（不會越積越多）；看不到就顯示原因
 type Box = [number, number, number, number]; // 0～1 的 x, y, w, h
 const FOLLOW_KEY = "cam-follow";
-const HOLD_MS = 4000; // 人走出畫面後，再等一下才拉回全畫面（免得一直跳）
+const HOLD_MS = 10000; // 人走出畫面（或偵測漏了幾張）後，等 10 秒才拉回全畫面
+const NEED_HITS = 2; // 連續幾張都看到人才放大（偶爾誤認一張不算）
+// 已經放大時，新的框跟現在的差不多就不動（移動不到放大區塊的 1/4、倍數差不到 25%）：免得每張都微微跳
+const close = (a: Crop, b: Crop) => Math.abs(a.x - b.x) < 0.25 / a.s && Math.abs(a.y - b.y) < 0.25 / a.s && Math.abs(Math.log(a.s / b.s)) < 0.22;
 
 // 看到人的時候要放大到哪一塊：把所有人框起來、四周留一點，正方形（畫面跟框都是 16:9，正方形的比例才一樣），最多放大 3 倍
 function cropFor(boxes: Box[]): { x: number; y: number; s: number } | null {
@@ -112,6 +115,8 @@ export function useCamFeed(id: string, every = 1000, on = true) {
   const [err, setErr] = useState(false);
   const [crop, setCrop] = useState<Crop | null>(null);
   const lastSeen = useRef(0);
+  const hits = useRef(0);
+  const cur = useRef<Crop | null>(null);
   useEffect(() => {
     if (!on) return;
     let stop = false;
@@ -131,10 +136,14 @@ export function useCamFeed(id: string, every = 1000, on = true) {
         if (url) URL.revokeObjectURL(url);
         url = next;
         const c = cropFor(boxes);
-        if (c) {
-          lastSeen.current = Date.now();
-          setCrop(c);
-        } else if (Date.now() - lastSeen.current > HOLD_MS) setCrop(null);
+        hits.current = boxes.length ? hits.current + 1 : 0;
+        if (boxes.length) lastSeen.current = Date.now();
+        if (c && hits.current >= NEED_HITS) {
+          if (!cur.current || !close(cur.current, c)) { cur.current = c; setCrop(c); }
+        } else if (cur.current && ((boxes.length && hits.current >= NEED_HITS) || Date.now() - lastSeen.current > HOLD_MS)) {
+          cur.current = null; // 人走了一陣子，或人走近、已經佔了大半個畫面：拉回全畫面
+          setCrop(null);
+        }
       } catch {
         bad = true;
       }
@@ -173,7 +182,7 @@ export function useFollow(): [boolean, () => void] {
 export const zoomStyle = (z: Crop | null): React.CSSProperties => ({
   transform: z ? `scale(${z.s}) translate(${-z.x * 100}%, ${-z.y * 100}%)` : undefined,
   transformOrigin: "0 0",
-  transition: "transform 700ms ease-out",
+  transition: "transform 1200ms ease-in-out",
 });
 
 export function FollowChip({ follow, zoomed, onToggle, className }: { follow: boolean; zoomed: boolean; onToggle: () => void; className?: string }) {
