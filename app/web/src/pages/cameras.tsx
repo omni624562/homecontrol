@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { JumpChips } from "@/components/jump-chips";
 import { PageHeader } from "@/components/app-shell";
 import { DetectEditor } from "@/components/cam-detect";
-import { CamAccessBox, CamLive, hhmm, type Cam, type CamAccess, type EmptyOff, type FacePerson, type Sound, type SoundLevel, type Still, type FaceRep } from "@/components/camera-bits";
+import { CamAccessBox, CamLive, FollowChip, hhmm, useCamFeed, useFollow, zoomStyle, type Cam, type CamAccess, type EmptyOff, type FacePerson, type Sound, type SoundLevel, type Still, type FaceRep } from "@/components/camera-bits";
 import { ClipPlayer, ReplayCard, type ClipTarget } from "@/components/clip-player";
 import type { MotionRule } from "@/components/motion-rules";
 import { api } from "@/lib/api";
@@ -43,17 +43,15 @@ async function call<T>(method: string, path: string, body?: unknown, ok?: string
 }
 
 // 攝影機現在的一張畫面（列表的縮圖）：幾秒換一張
-function Thumb({ cam, every = 5000, children }: { cam: Cam; every?: number; children?: ReactNode }) {
-  const [t, setT] = useState(() => Date.now());
-  const [bad, setBad] = useState(false);
-  useEffect(() => {
-    const id = setInterval(() => setT(Date.now()), every);
-    return () => clearInterval(id);
-  }, [every]);
+function Thumb({ cam, every = 3000, children }: { cam: Cam; every?: number; children?: ReactNode }) {
+  const { src, err, crop } = useCamFeed(cam.id, every, cam.enabled);
+  const [follow, toggle] = useFollow();
+  const z = follow ? crop : null;
   return (
     <div className="relative aspect-video overflow-hidden rounded-lg bg-muted">
-      {cam.enabled && !bad && <img src={`/api/cameras/${cam.id}/snapshot.jpg?t=${t}`} alt={`${cam.name} 現在的畫面`} className="size-full object-cover" onError={() => setBad(true)} onLoad={() => setBad(false)} />}
-      {(bad || !cam.enabled) && <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">{cam.enabled ? "讀不到畫面" : "已停用"}</div>}
+      {cam.enabled && src && !err && <img src={src} alt={`${cam.name} 現在的畫面`} className="size-full object-cover" style={zoomStyle(z)} />}
+      {((cam.enabled && err) || !cam.enabled) && <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">{cam.enabled ? "讀不到畫面" : "已停用"}</div>}
+      {cam.enabled && !err && <FollowChip follow={follow} zoomed={!!z} onToggle={toggle} />}
       {children}
     </div>
   );

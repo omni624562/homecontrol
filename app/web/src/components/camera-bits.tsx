@@ -104,15 +104,16 @@ function cropFor(boxes: Box[]): { x: number; y: number; s: number } | null {
   return { x: clamp((x0 + x1) / 2 - c / 2), y: clamp((y0 + y1) / 2 - c / 2), s: 1 / c };
 }
 
-export function CamLive({ id, name }: { id: string; name: string }) {
+export type Crop = { x: number; y: number; s: number };
+
+// 一直抓即時畫面（fetch，讀得到 X-People 人框）；看到人算出要放大的那一塊，人走了 HOLD_MS 才拉回
+export function useCamFeed(id: string, every = 1000, on = true) {
   const [src, setSrc] = useState<string | null>(null);
   const [err, setErr] = useState(false);
-  const [follow, setFollow] = useState(() => {
-    try { return localStorage.getItem(FOLLOW_KEY) !== "0"; } catch { return true; }
-  });
-  const [crop, setCrop] = useState<{ x: number; y: number; s: number } | null>(null);
+  const [crop, setCrop] = useState<Crop | null>(null);
   const lastSeen = useRef(0);
   useEffect(() => {
+    if (!on) return;
     let stop = false;
     let timer: number | undefined;
     let url: string | null = null;
@@ -139,7 +140,7 @@ export function CamLive({ id, name }: { id: string; name: string }) {
       }
       if (stop) return;
       setErr(bad);
-      timer = window.setTimeout(tick, bad ? 5000 : 1000);
+      timer = window.setTimeout(tick, bad ? 5000 : every);
     };
     tick();
     return () => {
@@ -147,25 +148,54 @@ export function CamLive({ id, name }: { id: string; name: string }) {
       window.clearTimeout(timer);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [id]);
+  }, [id, every, on]);
+  return { src, err, crop };
+}
+
+// 「看到人會放大」開不開：記在這台裝置（每個畫面共用同一個設定）
+export function useFollow(): [boolean, () => void] {
+  const [follow, setFollow] = useState(() => {
+    try { return localStorage.getItem(FOLLOW_KEY) !== "0"; } catch { return true; }
+  });
+  useEffect(() => {
+    const on = () => { try { setFollow(localStorage.getItem(FOLLOW_KEY) !== "0"); } catch { /* 無痕模式 */ } };
+    addEventListener("cam-follow", on);
+    return () => removeEventListener("cam-follow", on);
+  }, []);
   const toggle = () => {
-    setFollow((v) => {
-      try { localStorage.setItem(FOLLOW_KEY, v ? "0" : "1"); } catch { /* 無痕模式 */ }
-      return !v;
-    });
+    try { localStorage.setItem(FOLLOW_KEY, follow ? "0" : "1"); } catch { /* 無痕模式 */ }
+    setFollow(!follow);
+    dispatchEvent(new Event("cam-follow"));
   };
+  return [follow, toggle];
+}
+
+export const zoomStyle = (z: Crop | null): React.CSSProperties => ({
+  transform: z ? `scale(${z.s}) translate(${-z.x * 100}%, ${-z.y * 100}%)` : undefined,
+  transformOrigin: "0 0",
+  transition: "transform 700ms ease-out",
+});
+
+export function FollowChip({ follow, zoomed, onToggle, className }: { follow: boolean; zoomed: boolean; onToggle: () => void; className?: string }) {
+  return (
+    <span role="button" tabIndex={0} aria-pressed={follow}
+      onClick={(e) => { e.stopPropagation(); e.preventDefault(); onToggle(); }}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); onToggle(); } }}
+      className={cn("absolute right-2 bottom-2 z-10 cursor-pointer rounded-full px-2.5 py-1 text-xs font-semibold backdrop-blur transition-colors",
+        follow ? "bg-primary/90 text-primary-foreground" : "bg-background/85 text-foreground", className)}>
+      {follow ? (zoomed ? "跟著人・放大中" : "看到人會放大") : "全畫面"}
+    </span>
+  );
+}
+
+export function CamLive({ id, name }: { id: string; name: string }) {
+  const { src, err, crop } = useCamFeed(id);
+  const [follow, toggle] = useFollow();
   const z = follow ? crop : null;
   return (
     <div className="relative aspect-video w-full max-w-xl overflow-hidden rounded-lg border bg-muted">
-      {src && (
-        <img src={src} alt={`${name} 現在的畫面`} className="size-full origin-top-left object-contain transition-transform duration-700 ease-out"
-          style={{ transform: z ? `scale(${z.s}) translate(${-z.x * 100}%, ${-z.y * 100}%)` : undefined }} />
-      )}
-      <button type="button" onClick={toggle} aria-pressed={follow}
-        className={cn("absolute right-2 bottom-2 rounded-full px-2.5 py-1 text-xs font-semibold backdrop-blur transition-colors",
-          follow ? "bg-primary/90 text-primary-foreground" : "bg-background/85 text-foreground")}>
-        {follow ? (z ? "跟著人・放大中" : "看到人會放大") : "全畫面"}
-      </button>
+      {src && <img src={src} alt={`${name} 現在的畫面`} className="size-full object-contain" style={zoomStyle(z)} />}
+      <FollowChip follow={follow} zoomed={!!z} onToggle={toggle} />
       {err && <div className="absolute inset-0 flex items-center justify-center bg-muted/90 text-sm text-muted-foreground">讀不到畫面，5 秒後再試</div>}
     </div>
   );
