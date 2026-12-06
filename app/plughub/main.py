@@ -91,6 +91,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from . import sun as sunpos
 from . import guard as guardmod
 from . import auth as authmod
+from . import gpu as gpu_mod
 from . import devices as devmod
 from .codes import OneTimeCodes
 from . import devkey as devkeymod
@@ -2064,7 +2065,19 @@ async def cameras_snapshot(cam_id: str, request: Request) -> Response:
         data = await asyncio.to_thread(camera_mod.snapshot, cam)
     except Exception as err:  # noqa: BLE001
         raise HTTPException(502, f"讀不到畫面：{err}") from None
-    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-People": json.dumps(_people_boxes(cam_id))})
+
+
+def _people_boxes(cam_id: str) -> list[list[float]]:
+    """這台攝影機最近看到的人的框（0～1 的 x, y, w, h）；即時畫面「跟著人放大」用。超過 5 秒沒更新就當沒有。"""
+    st = hub.cameras.state.get(cam_id) or {}
+    if time.time() - float(st.get("at") or 0) > 5:
+        return []
+    if st.get("engine") == "stream":
+        raw = [t.get("box") for t in st.get("tracks") or []]
+    else:
+        raw = [o.get("box") for o in st.get("objects") or [] if o.get("name") == "person" and float(o.get("score") or 0) >= gpu_mod.GPU_PERSON_ON]
+    return [[round(float(v), 4) for v in b] for b in raw if b and len(b) == 4]
 
 
 @app.put("/api/cameras/{cam_id}")

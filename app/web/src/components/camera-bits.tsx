@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { pad2 } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 // 網路攝影機：樹莓派每秒看一張快照認人；看到人 → 那間算有動靜（動靜自動開關、地圖），沒人在家時看到人就通知
 export interface CamAccess { can_view: boolean; me: string | null; count: number; viewers?: { id: string; name: string }[]; candidates?: { id: string; name: string; kind: string }[] }
@@ -88,19 +89,83 @@ export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: 
 }
 
 // 攝影機現在的畫面：上一張載完再過 1 秒拿下一張（不會越積越多）；看不到就顯示原因
+type Box = [number, number, number, number]; // 0～1 的 x, y, w, h
+const FOLLOW_KEY = "cam-follow";
+const HOLD_MS = 4000; // 人走出畫面後，再等一下才拉回全畫面（免得一直跳）
+
+// 看到人的時候要放大到哪一塊：把所有人框起來、四周留一點，正方形（畫面跟框都是 16:9，正方形的比例才一樣），最多放大 3 倍
+function cropFor(boxes: Box[]): { x: number; y: number; s: number } | null {
+  if (!boxes.length) return null;
+  const x0 = Math.min(...boxes.map((b) => b[0])), y0 = Math.min(...boxes.map((b) => b[1]));
+  const x1 = Math.max(...boxes.map((b) => b[0] + b[2])), y1 = Math.max(...boxes.map((b) => b[1] + b[3]));
+  const c = Math.min(1, Math.max((x1 - x0) * 1.6, (y1 - y0) * 1.3, 1 / 3));
+  if (c > 0.8) return null; // 人已經佔了大半個畫面：不用放大
+  const clamp = (v: number) => Math.min(1 - c, Math.max(0, v));
+  return { x: clamp((x0 + x1) / 2 - c / 2), y: clamp((y0 + y1) / 2 - c / 2), s: 1 / c };
+}
+
 export function CamLive({ id, name }: { id: string; name: string }) {
-  const [t, setT] = useState(() => Date.now());
+  const [src, setSrc] = useState<string | null>(null);
   const [err, setErr] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const next = (bad: boolean) => {
-    setErr(bad);
-    timer.current = window.setTimeout(() => setT(Date.now()), bad ? 5000 : 1000);
+  const [follow, setFollow] = useState(() => {
+    try { return localStorage.getItem(FOLLOW_KEY) !== "0"; } catch { return true; }
+  });
+  const [crop, setCrop] = useState<{ x: number; y: number; s: number } | null>(null);
+  const lastSeen = useRef(0);
+  useEffect(() => {
+    let stop = false;
+    let timer: number | undefined;
+    let url: string | null = null;
+    const tick = async () => {
+      let bad = false;
+      try {
+        const r = await fetch(`/api/cameras/${id}/snapshot.jpg?t=${Date.now()}`, { cache: "no-store" });
+        if (!r.ok) throw new Error(String(r.status));
+        let boxes: Box[] = [];
+        try { boxes = JSON.parse(r.headers.get("X-People") || "[]"); } catch { /* 舊版沒有 */ }
+        const blob = await r.blob();
+        if (stop) return;
+        const next = URL.createObjectURL(blob);
+        setSrc(next);
+        if (url) URL.revokeObjectURL(url);
+        url = next;
+        const c = cropFor(boxes);
+        if (c) {
+          lastSeen.current = Date.now();
+          setCrop(c);
+        } else if (Date.now() - lastSeen.current > HOLD_MS) setCrop(null);
+      } catch {
+        bad = true;
+      }
+      if (stop) return;
+      setErr(bad);
+      timer = window.setTimeout(tick, bad ? 5000 : 1000);
+    };
+    tick();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id]);
+  const toggle = () => {
+    setFollow((v) => {
+      try { localStorage.setItem(FOLLOW_KEY, v ? "0" : "1"); } catch { /* 無痕模式 */ }
+      return !v;
+    });
   };
+  const z = follow ? crop : null;
   return (
     <div className="relative aspect-video w-full max-w-xl overflow-hidden rounded-lg border bg-muted">
-      <img src={`/api/cameras/${id}/snapshot.jpg?t=${t}`} alt={`${name} 現在的畫面`} className="size-full object-contain"
-        onLoad={() => next(false)} onError={() => next(true)} />
+      {src && (
+        <img src={src} alt={`${name} 現在的畫面`} className="size-full origin-top-left object-contain transition-transform duration-700 ease-out"
+          style={{ transform: z ? `scale(${z.s}) translate(${-z.x * 100}%, ${-z.y * 100}%)` : undefined }} />
+      )}
+      <button type="button" onClick={toggle} aria-pressed={follow}
+        className={cn("absolute right-2 bottom-2 rounded-full px-2.5 py-1 text-xs font-semibold backdrop-blur transition-colors",
+          follow ? "bg-primary/90 text-primary-foreground" : "bg-background/85 text-foreground")}>
+        {follow ? (z ? "跟著人・放大中" : "看到人會放大") : "全畫面"}
+      </button>
       {err && <div className="absolute inset-0 flex items-center justify-center bg-muted/90 text-sm text-muted-foreground">讀不到畫面，5 秒後再試</div>}
     </div>
   );
