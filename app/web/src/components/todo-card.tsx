@@ -19,6 +19,22 @@ type Tone = "bad" | "warn" | "info";
 export interface Todo { key: string; tone: Tone; title: string; why: string; act: ReactNode; n?: number; snoozable?: boolean }
 interface PlugHealth { id: string; name: string; drops: number; level: string; tip?: string }
 interface Snooze { tone: Tone; n: number; until: number }
+interface StuckCam { id: string; name: string; stuck?: { box: [number, number, number, number]; since: number }[] }
+
+// 一直沒動的「人」那一塊的小圖：從現在的畫面裁出正方形（畫面是 16:9，寬高比例要換算）
+function StuckThumb({ cam, box }: { cam: string; box: [number, number, number, number] }) {
+  const [x, y, w, h] = box;
+  const rw = Math.min(1, Math.max(w * 1.6, h * 1.6 * 9 / 16, 0.08)), rh = Math.min(1, rw * 16 / 9);
+  const left = Math.min(1 - rw, Math.max(0, x + w / 2 - rw / 2)), top = Math.min(1 - rh, Math.max(0, y + h / 2 - rh / 2));
+  return (
+    <span className="relative block size-16 shrink-0 overflow-hidden rounded-md bg-muted">
+      <img src={`/api/cameras/${cam}/snapshot.jpg`} alt="一直沒動的那一塊" className="absolute max-w-none"
+        style={{ width: `${100 / rw}%`, height: `${100 / rh}%`, left: `${(-left / rw) * 100}%`, top: `${(-top / rh) * 100}%` }}
+        onError={(e) => { e.currentTarget.style.display = "none"; }} />
+      <i className="absolute border-2 border-amber-500" style={{ left: `${((x - left) / rw) * 100}%`, top: `${((y - top) / rh) * 100}%`, width: `${(w / rw) * 100}%`, height: `${(h / rh) * 100}%` }} />
+    </span>
+  );
+}
 
 const RANK: Record<Tone, number> = { info: 0, warn: 1, bad: 2 };
 
@@ -34,12 +50,14 @@ export function useTodos() {
   const [snooze, setSnooze] = useState<Record<string, Snooze>>({});
   const [guard, setGuard] = useState<GuardStats["alerts"]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [cams, setCams] = useState<StuckCam[]>([]);
   const configured = !!state?.router?.configured;
   const load = useCallback(() => {
     api<WatchData>("GET", "/api/netwatch").then(setW).catch(() => {});
     api<{ plugs: PlugHealth[] }>("GET", "/api/net/plug-health").then((d) => setPlugs(d.plugs || [])).catch(() => {});
     api<GuardStats>("GET", "/api/guard/stats?days=1").then((d) => setGuard(d.alerts || [])).catch(() => {});
     api<{ items: Record<string, Snooze> }>("GET", "/api/todo/snooze").then((d) => setSnooze(d.items || {})).catch(() => {});
+    api<{ cameras: StuckCam[] }>("GET", "/api/cameras").then((d) => setCams(d.cameras || [])).catch(() => {});
     if (configured) api<NetData>("GET", "/api/net").then(setNet).catch(() => {});
   }, [configured]);
   useEffect(() => {
@@ -53,6 +71,18 @@ export function useTodos() {
     try {
       setW(await api<WatchData>("POST", "/api/netwatch/accept", { id }));
       toast.success("好，以後用現在的設定為準");
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const ignoreStuck = async (cam: StuckCam, box: [number, number, number, number]) => {
+    setBusy(`stuck-${cam.id}`);
+    try {
+      await api("POST", `/api/cameras/${cam.id}/ignore-stuck`, { box });
+      toast.success(`好，${cam.name} 不再看那一塊`, { description: "要改回來：攝影機 → 畫面，點那塊灰色的「不要看」刪掉" });
+      load();
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
     } finally {
@@ -86,6 +116,21 @@ export function useTodos() {
       all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href="#status/guard">看分析</Go> });
     for (const p of plugs.filter((x) => x.level === "bad"))
       all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/plugs">看建議</Go> });
+    for (const c of cams)
+      for (const k of c.stuck || []) {
+        const min = Math.round((Date.now() / 1000 - k.since) / 60);
+        all.push({
+          key: `stuck-${c.id}-${k.box.map((v) => Math.round(v * 100)).join("-")}`, tone: "warn", snoozable: true,
+          title: `${c.name} 有個「人」${min >= 90 ? `${Math.round(min / 60)} 小時` : `${min} 分鐘`}都沒動`,
+          why: "多半是東西被認成人（娃娃、掛著的衣服），會讓房間一直算「有人」，影響有人就開燈、沒人自動關。按「不要看這裡」就把框起來那塊加進「不要看的地方」；真的有人一直在那裡就按「先不用提醒」。",
+          act: (
+            <span className="flex items-center gap-2">
+              <StuckThumb cam={c.id} box={k.box} />
+              <Button size="sm" variant="outline" className="shrink-0 bg-background" disabled={busy === `stuck-${c.id}`} onClick={() => ignoreStuck(c, k.box)}>不要看這裡</Button>
+            </span>
+          ),
+        });
+      }
     const fresh = (net?.clients || []).filter((c) => c.online && !c.plug && !c.label && isRawName(c.name) && c.first && net!.now - c.first < 86400);
     if (fresh.length) all.push({ key: "fresh", tone: "info", n: fresh.length, snoozable: true, title: `${fresh.length} 台新裝置還沒取名字`, why: `第一次連上家裡的網路：${fresh.slice(0, 3).map((c) => netName(c)).join("、")}`, act: <Go href="#net">取名字</Go> });
   }

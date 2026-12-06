@@ -90,8 +90,8 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import sun as sunpos
 from . import guard as guardmod
+from . import stuck as stuck_mod
 from . import auth as authmod
-from . import gpu as gpu_mod
 from . import devices as devmod
 from .codes import OneTimeCodes
 from . import devkey as devkeymod
@@ -1982,7 +1982,26 @@ _cam_code_sent: float | None = None
 @app.get("/api/cameras")
 def cameras_list(request: Request) -> dict[str, Any]:
     """攝影機清單和現在有沒有看到人（不含帳密）；access：這台裝置能不能看畫面、誰可以看。"""
-    return {"cameras": hub.cameras.public(), "access": _camera_access(request)}
+    cams = [{**c, "stuck": hub.stuck_report(c["id"])} for c in hub.cameras.public()]
+    return {"cameras": cams, "access": _camera_access(request)}
+
+
+@app.post("/api/cameras/{cam_id}/ignore-stuck")
+async def cameras_ignore_stuck(cam_id: str, request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """把一直沒動的「人」那一塊加進「不要看的地方」：{"box": [x, y, w, h]}（用 /api/cameras 給的 stuck 框）。"""
+    _need_view(request)
+    cam = hub.cameras.get(cam_id)
+    if not cam:
+        raise HTTPException(404, "找不到這台攝影機")
+    box = body.get("box")
+    if not (isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in box)):
+        raise HTTPException(400, "box 要是 0～1 的 [x, y, w, h]")
+    if len(cam.get("ignore") or []) >= 6:
+        raise HTTPException(409, "不要看的地方最多 6 塊：先到攝影機的「畫面」刪掉用不到的")
+    cam["ignore"] = [*(cam.get("ignore") or []), stuck_mod.ignore_poly([float(v) for v in box])]
+    hub.drop_stuck(cam_id, box)
+    hub.cameras.save()
+    return {"ok": True, "ignore": cam["ignore"]}
 
 
 @app.put("/api/cameras/access")
@@ -2069,15 +2088,7 @@ async def cameras_snapshot(cam_id: str, request: Request) -> Response:
 
 
 def _people_boxes(cam_id: str) -> list[list[float]]:
-    """這台攝影機最近看到的人的框（0～1 的 x, y, w, h）；即時畫面「跟著人放大」用。超過 5 秒沒更新就當沒有。"""
-    st = hub.cameras.state.get(cam_id) or {}
-    if time.time() - float(st.get("at") or 0) > 5:
-        return []
-    if st.get("engine") == "stream":
-        raw = [t.get("box") for t in st.get("tracks") or []]
-    else:
-        raw = [o.get("box") for o in st.get("objects") or [] if o.get("name") == "person" and float(o.get("score") or 0) >= gpu_mod.GPU_PERSON_ON]
-    return [[round(float(v), 4) for v in b] for b in raw if b and len(b) == 4]
+    return hub.people_boxes(cam_id)
 
 
 @app.put("/api/cameras/{cam_id}")

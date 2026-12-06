@@ -26,7 +26,7 @@ from kasa import AuthenticationError, Device, Discover, Module
 
 from . import sunlog as sunloglib
 from . import cast as castlib
-from . import anomaly, arpprobe, camera, doorcount, faces, habits, reid, stillness, vision, zones as zonelib, locate, native, netlog, netprobe, roommotion, routine, sun, tariff
+from . import anomaly, arpprobe, camera, doorcount, stuck, faces, habits, reid, stillness, vision, zones as zonelib, locate, native, netlog, netprobe, roommotion, routine, sun, tariff
 from .sensing import INTERVAL as SENSE_INTERVAL, SAVE_EVERY as SENSE_SAVE_EVERY, Sensing
 from .notify import Notifier
 from .presence import (ARRIVE_LOOK, ARRIVE_SOURCES, DOOR_BEFORE, DOOR_FAR, DOOR_LIVE, DOOR_NEAR, DOOR_WAIT, PRESENCE_LOG_DAYS,  # noqa: F401
@@ -219,6 +219,7 @@ class Hub(PresenceMixin, OwedMixin):
         self._door_live = 0.0  # 門口的攝影機上次有在追蹤的時間
         self._door_cover = 0.0  # 門口的攝影機從什麼時候開始一直有在追蹤（中間斷過就重算）
         self._door_ins: list[tuple[float, str]] = []  # 大門口看到有人進來：(時間, 攝影機)
+        self._stuck: dict[str, list[dict[str, Any]]] = {}  # 攝影機 → 一直沒動的「人」框（多半是東西被認成人，stuck.py）
         self._door_in_pending: dict[str, Any] | None = None  # 沒人在家時有人進了家門：{"t","cam","out","sent"}
         self._door_out = 0.0  # 上次看到有人從大門出去的時間
         self._door_outs: list[tuple[float, str]] = []  # 大門口看到有人出去：(時間, 攝影機)，一筆一個人；配給一個手機斷線的家人就拿掉
@@ -351,7 +352,7 @@ class Hub(PresenceMixin, OwedMixin):
             # 攝影機看到的事：重開（更新程式）之後還要記得，不然「誰出門了」「家裡有沒有人在動」又要從頭等
             "seen": {"door_ins": self._door_ins, "door_live": self._door_live, "door_cover": self._door_cover,
                      "door_in_pending": self._door_in_pending, "door_outs": self._door_outs, "room_seen": list(self._room_seen), "cam_moved": self._cam_moved,
-                     "cam_pending": self._cam_pending, "cam_alert": self._cam_alert, "cam_quiet": self._cam_quiet},
+                     "cam_pending": self._cam_pending, "cam_alert": self._cam_alert, "cam_quiet": self._cam_quiet, "stuck": self._stuck},
         }
 
     def _load_runtime(self) -> None:
@@ -401,6 +402,7 @@ class Hub(PresenceMixin, OwedMixin):
             self._door_live = float(seen.get("door_live") or 0)  # 重開不到一分鐘：大門口算沒斷過
             self._door_cover = float(seen.get("door_cover") or 0)
             self._door_in_pending = seen.get("door_in_pending") or None
+            self._stuck = {str(k): list(v) for k, v in (seen.get("stuck") or {}).items() if isinstance(v, list)}
             if seen.get("room_seen"):
                 self._room_seen = (float(seen["room_seen"][0]), str(seen["room_seen"][1]))
             for name in ("cam_moved", "cam_pending", "cam_alert", "cam_quiet"):
@@ -1567,6 +1569,7 @@ class Hub(PresenceMixin, OwedMixin):
             if self.cameras.state.get(c["id"], {}).get("sounds"):
                 self._sound_events(c)
             self._activity_feed(c, now)
+            self._stuck[c["id"]] = stuck.feed(self._stuck.get(c["id"], []), self.people_boxes(c["id"]), now)
             st = self.cameras.state.get(c["id"], {})
             if c.get("role", "room") == "room":
                 if self._room_people(c["id"], st):
@@ -1653,6 +1656,25 @@ class Hub(PresenceMixin, OwedMixin):
             people.append({"score": float(o["score"]), "torso": None, "aspect": (h * H) / max(1e-6, w * W),
                            "box": (int(x * W), int(y * H), int(w * W), int(h * H)), "foot": (min(1.0, x + w / 2), min(1.0, y + h)), "from": "box"})
         return people
+
+    def people_boxes(self, cam_id: str) -> list[list[float]]:
+        """這台攝影機最近看到的人的框（0～1 的 x, y, w, h）：跟著人放大、找一直沒動的「人」用。超過 5 秒沒更新就當沒有。"""
+        st = self.cameras.state.get(cam_id) or {}
+        if time.time() - float(st.get("at") or 0) > 5:
+            return []
+        if st.get("engine") == "stream":
+            raw = [t.get("box") for t in st.get("tracks") or []]
+        else:
+            raw = [o.get("box") for o in st.get("objects") or [] if o.get("name") == "person" and float(o.get("score") or 0) >= GPU_PERSON_ON]
+        return [[round(float(v), 4) for v in b] for b in raw if b and len(b) == 4]
+
+    def stuck_report(self, cam_id: str) -> list[dict[str, Any]]:
+        """一直沒動的「人」：[{"box", "since"}]（首頁鈴鐺問要不要不要看這裡）。"""
+        return [{"box": c["box"], "since": round(c["since"])} for c in stuck.stuck(self._stuck.get(cam_id, []), time.time())]
+
+    def drop_stuck(self, cam_id: str, box: list[float]) -> None:
+        """那一塊已經加進「不要看的地方」：從候選名單拿掉。"""
+        self._stuck[cam_id] = [c for c in self._stuck.get(cam_id, []) if c["box"] != [round(float(v), 4) for v in box]]
 
     @staticmethod
     def _track_people(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
