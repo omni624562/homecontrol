@@ -18,8 +18,8 @@ import { useAsk } from "@/components/ask-sheet";
 import { DeviceSheet, needsConfirm } from "@/components/device-sheet";
 import { WalkIn, playFx, useFun } from "@/components/fx";
 import { mdiIcon, weatherIcon } from "@/components/icons";
-import { AskPanel, EnergyPanel, NextPanel, PeoplePanel } from "@/components/home-side";
-import { LeaveSheet, MorningCard, NightSheet } from "@/components/leave-check";
+import { AskPanel, NextPanel, PeoplePanel } from "@/components/home-side";
+import { LeaveSheet, MorningCard, NightSheet, useMorningShown } from "@/components/leave-check";
 import { alertItems } from "@/components/alerts";
 import { LifeSheet, type LifeTopic } from "@/components/life-sheet";
 import { RoomCard, type DragHandle, type Group } from "@/components/room-card";
@@ -78,9 +78,9 @@ function SortRoom({ g, onOpen, onToggle }: { g: Group; onOpen: (p: Plug) => void
 }
 
 // 右邊那一欄：抓標題列上下換順序
-type SideId = "ask" | "people" | "energy" | "next";
-const SIDE_DEFAULT: SideId[] = ["ask", "people", "energy", "next"];
-const SIDE_NAMES: Record<SideId, string> = { ask: "問家裡", people: "誰在家", energy: "今天使用時間", next: "接下來" };
+type SideId = "ask" | "people" | "next";
+const SIDE_DEFAULT: SideId[] = ["ask", "people", "next"];
+const SIDE_NAMES: Record<SideId, string> = { ask: "問家裡", people: "誰在家", next: "接下來" };
 
 function SortSide({ id, children }: { id: SideId; children: (handle: DragHandle, dragging: boolean) => React.ReactNode }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
@@ -139,6 +139,7 @@ export function HomePage() {
   const todos = useTodos();
   const [todoOpen, setTodoOpen] = useState(false);
   const [leave, setLeave] = useState(false);
+  const morning = useMorningShown(); // 早安卡上已經有「出門前檢查」
   const [night, setNight] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
   // 使用統計：出門前檢查、晚安、天氣生活小卡有沒有人在用
@@ -485,9 +486,11 @@ export function HomePage() {
               <Moon /><span className="max-sm:sr-only">晚安</span>
             </Button>
           )}
-          <Button variant="outline" className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0" onClick={() => setLeave(true)} title="出門前檢查：還開著的電器、要不要帶傘、垃圾車、停水停電">
-            <DoorOpen /><span className="max-sm:sr-only">出門前檢查</span>
-          </Button>
+          {!morning && (
+            <Button variant="outline" className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0" onClick={() => setLeave(true)} title="出門前檢查：還開著的電器、要不要帶傘、垃圾車、停水停電">
+              <DoorOpen /><span className="max-sm:sr-only">出門前檢查</span>
+            </Button>
+          )}
           <Button variant="outline" asChild className="h-9 rounded-full bg-background max-sm:w-9 max-sm:px-0">
             <a href="#edit" title="排順序、換區域、改情境" aria-label="編輯"><Pencil /><span className="max-sm:sr-only">編輯</span></a>
           </Button>
@@ -558,11 +561,10 @@ export function HomePage() {
               const cls = cn(dragging && "shadow-xl ring-2 ring-primary");
               return id === "ask" ? <AskPanel handle={handle} className={cls} />
                 : id === "people" ? <PeoplePanel state={state} now={now()} handle={handle} className={cls} />
-                : id === "energy" ? <EnergyPanel state={state} handle={handle} className={cls} />
                 : <NextPanel state={state} now={now()} handle={handle} className={cls} />;
             };
             // 沒設定 AI 的話沒有「問家裡」；沒設定家人沒有「誰在家」；不夠寬（沒有右邊那一欄）也不放「問家裡」
-            const ids = sideOrder.filter((id) => id !== "energy" && (id !== "ask" || (side && state.assistant)) && (id !== "people" || people.length > 0));
+            const ids = sideOrder.filter((id) => SIDE_DEFAULT.includes(id) && (id !== "ask" || (side && state.assistant)) && (id !== "people" || people.length > 0));
             return side && mouse ? (
               <DndContext sensors={sensors} collisionDetection={closestCorners} onDragEnd={onSideEnd}>
                 <SortableContext items={ids} strategy={verticalListSortingStrategy}>

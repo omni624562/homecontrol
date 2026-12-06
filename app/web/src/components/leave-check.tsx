@@ -275,10 +275,17 @@ const useHidden = () => useSyncExternalStore((f) => (subs.add(f), () => subs.del
 
 export const isMorning = (d = new Date()) => d.getHours() * 60 + d.getMinutes() >= 300 && d.getHours() * 60 + d.getMinutes() < 630;
 
-export function MorningCard({ onLeave, onSheet }: { onLeave: () => void; onSheet: (s: "weather" | "garbage" | "bus" | "outage") => void }) {
-  const { state, isOn, now } = useHub();
+// 早安卡現在有沒有顯示（顯示時首頁標題列就不再放一顆「出門前檢查」，免得同一個按鈕出現兩次）
+export function useMorningShown(): boolean {
+  const { state, now } = useHub();
   const hidden = useHidden();
-  if (!state || hidden || !isMorning(new Date(now() * 1000))) return null;
+  return !!state && !hidden && isMorning(new Date(now() * 1000));
+}
+
+export function MorningCard({ onLeave, onSheet }: { onLeave: () => void; onSheet: (s: "weather" | "garbage" | "bus" | "outage") => void }) {
+  const { state, isOn } = useHub();
+  const shown = useMorningShown();
+  if (!state || !shown) return null;
   const w = state.calendar.weather_show !== false ? state.calendar.weather : null;
   const today = w?.daily[0];
   const rain = rainSoon(state);

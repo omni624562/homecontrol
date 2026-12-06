@@ -66,6 +66,7 @@ PROBE_FAST = 5  # 門口剛看到人、又有家人不在家：這幾分鐘改�
 PROBE_FAST_FOR = 180
 PROBE_MAX_AGE = 24 * 3600  # 超過一天沒看到的就不問了
 SOUND_STALE_S = 15 * 60  # 剛啟動時，比這更早的聲音事件不再通知（已經是舊聞了）
+SOUND_NOTIFY_GAP_S = 5 * 60  # 同一台攝影機、同一種聲音，這段時間內只通知一次（警報器一直響不會連發；紀錄照記）
 SOUNDS = {"alarm": "聽到煙霧／火災警報聲", "glass": "聽到玻璃破掉的聲音", "scream": "聽到有人大叫、呼救", "dog": "狗一直叫（超過 2 分鐘）"}
 SOUND_DEFAULT = {"alarm": "urgent", "glass": "urgent", "scream": "urgent", "dog": "normal"}
 FEET_KEEP = 10  # 一次來訪留最前面、最後面各幾筆腳的位置（每秒 5 筆）
@@ -223,6 +224,7 @@ class Hub(PresenceMixin, OwedMixin):
         self._door_outs: list[tuple[float, str]] = []  # 大門口看到有人出去：(時間, 攝影機)，一筆一個人；配給一個手機斷線的家人就拿掉
         self.store.data.pop("home_count", None)  # 舊版的「家裡估計幾個人」：不準，拿掉了
         self._sound_seen: dict[str, float] = {}  # 攝影機 → 已經處理過的最後一個聲音事件
+        self._sound_notified: dict[tuple[str, str], float] = {}  # (攝影機, 聲音種類) → 上次通知的事件時間
         self.activity = Activity(self.store.dir)  # 活動熱圖
         self._act_seen: dict[str, float] = {}  # 很久沒動靜：攝影機 → {last 上次有動, prev 上次的框, alerted}
         self._cam_alert: dict[str, float] = {}  # 攝影機 ID → 上次「沒人在家卻看到人」通知的時間
@@ -953,9 +955,9 @@ class Hub(PresenceMixin, OwedMixin):
             elif plug.online and plug.id in self._offline_notified:
                 self._offline_notified.discard(plug.id)
                 start = self._plug_out.pop(plug.id, None)
-                if start:
+                if start:  # 只有之前送過「插座連不上」才補一則恢復（整個 Wi-Fi 斷掉時沒有一台一台通知，恢復也不用一台一台講）
                     self._net_event({"kind": "plug", "name": name, "start": start, "end": now})
-                self.notifier.send("插座恢復連線", f"{name} 又連得上了{f'，斷了大約 {netlog.fmt_dur(now - start)}' if start else ''}")
+                    self.notifier.send("插座恢復連線", f"{name} 又連得上了，斷了大約 {netlog.fmt_dur(now - start)}")
             # 功率過高持續 1 分鐘
             if plug.power is not None and plug.power > settings["overload_watts"]:
                 plug.overload_since = plug.overload_since or now
@@ -2409,7 +2411,9 @@ class Hub(PresenceMixin, OwedMixin):
             name = cam.get("name") or cam["id"]
             self.face_log.add({"camera": name, "kind": "sound", "name": label, "sim": None, "sound_t": int(t), "score": score})
             level = cfg.get(kind, SOUND_DEFAULT.get(kind, "normal"))
-            if level != "off":
+            last = self._sound_notified.get((cam["id"], kind))
+            if level != "off" and (last is None or t - last >= SOUND_NOTIFY_GAP_S):
+                self._sound_notified[(cam["id"], kind)] = t
                 icon = "🔥 " if kind == "alarm" else "⚠️ " if level == "urgent" else ""
                 self.notifier.mark("door", self.clip_link(cam["id"], t))
                 self.notifier.send(f"{icon}{name}：{label}", f"{datetime.fromtimestamp(t).strftime('%H:%M')}・打開 App 的攝影機紀錄可以聽前後 10 秒",

@@ -241,6 +241,11 @@ def test_api_outside_flow(mod):
     assert new and new != token and "secure" in r.headers["set-cookie"].lower()
     assert "在外面用通行金鑰登入" in mod.sent
 
+    # 同一台、同一把金鑰之後在外面再按：記在安全紀錄就好，不再每次通知
+    opts = out.post("/api/passkeys/auth/options").json()
+    assert out.post("/api/passkeys/auth", json={"credential": k.get(opts)}).status_code == 200
+    assert mod.sent.count("在外面用通行金鑰登入") == 1
+
     # 之後這台在外面能用；被偷的舊通行證當場失效
     devices = out.get("/api/auth/devices").json()
     assert devices["passkey"] is True and 86000 < devices["devices"][0]["pk_left"] <= 86400

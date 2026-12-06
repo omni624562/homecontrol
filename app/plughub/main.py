@@ -1236,8 +1236,13 @@ def passkeys_auth(request: Request, body: dict = Body(...)) -> Response:
     device = getattr(request.state, "device", None)
     response = JSONResponse({"ok": True, "key": key["name"], "left": passkeys.minutes * 60})
     if device and "hash" in device:  # 配對過的裝置（Wi-Fi 自動認得的、樹莓派本機只是試按，不用記）
+        first_out = not device.get("pk_out_at")
+        new_key = device.get("pk_key") not in (None, key["id"])
         device["pk_at"] = round(time.time())
         device["pk_key"] = key["id"]
+        outside = bool(request.client and remotemod.is_outside(request.client.host))
+        if outside:
+            device["pk_out_at"] = device["pk_at"]
         if _bind_key(device, body.get("pub")):  # 剛按過指紋：順便綁（或換）這個瀏覽器的裝置金鑰
             _set_proof(response, request, device)
         cookie = request.cookies.get(authmod.COOKIE)
@@ -1245,8 +1250,10 @@ def passkeys_auth(request: Request, body: dict = Body(...)) -> Response:
             _set_token(response, request, auth.rotate(device, grace=0))
         else:
             auth.save()
-        if request.client and remotemod.is_outside(request.client.host):
-            guard.event(request.client.host, "login", device["name"])
+        if outside:
+            guard.event(request.client.host, "login", device["name"])  # 每一次都記在家裡狀況 → 安全
+        # 自己天天在外面按指紋不用每次通知：只有這台第一次從外面登入、或改用另一把通行金鑰時才通知
+        if outside and (first_out or new_key):
             hub.notifier.send("在外面用通行金鑰登入", f"「{device['name']}」在外面用「{key['name']}」確認了身分。不是你的話到設定 → 裝置與權限 按「讓所有裝置重新驗證」")
     return response
 
