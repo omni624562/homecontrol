@@ -375,7 +375,7 @@ class PresenceMixin:
         name = cam.get("name") or cam["id"]
         for way, k in (("in", n_in), ("out", n_out)):
             if k:
-                self._presence_log({"door": way, "k": k, "why": name})
+                self._presence_log({"door": way, "k": k, "why": name, "cam": cam["id"]})
         _LOGGER.info("%s：進來 %d 人、出去 %d 人", name, n_in, n_out)
 
     def door_covered(self, since: float, now: float) -> bool:
