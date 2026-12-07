@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 // 包住影片、照片或地圖：兩指縮放、滑鼠滾輪縮放、放大後拖曳移動、點兩下放大／還原（預設最多 4 倍）
 const MAX = 4;
-type V = { s: number; x: number; y: number }; // 放大倍數，以及往左上移了多少（佔框的比例）
+export type V = { s: number; x: number; y: number }; // 放大倍數，以及往左上移了多少（佔框的比例）
 
 const clampV = (v: V, max = MAX): V => {
   const s = Math.min(max, Math.max(1, v.s));
@@ -18,7 +18,10 @@ const zoomAt = (v: V, s: number, px: number, py: number, max = MAX): V => {
   return clampV({ s, x: cx - px / s, y: cy - py / s }, max);
 };
 
-export function ZoomPan({ children, className, onZoom, onScale, max = MAX }: { children: ReactNode; className?: string; onZoom?: (zoomed: boolean) => void; onScale?: (s: number) => void; max?: number }) {
+// onView＋apply={false}：不用 CSS 放大，只把倍數和位置交給裡面自己畫（例如地圖改 SVG 的 viewBox，放很大也清楚）
+export function ZoomPan({ children, className, onZoom, onScale, onView, apply = true, max = MAX }: {
+  children: ReactNode; className?: string; onZoom?: (zoomed: boolean) => void; onScale?: (s: number) => void; onView?: (v: V) => void; apply?: boolean; max?: number;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [v, setRaw] = useState<V>({ s: 1, x: 0, y: 0 });
   const was = useRef(false);
@@ -27,6 +30,7 @@ export function ZoomPan({ children, className, onZoom, onScale, max = MAX }: { c
     const z = n.s > 1.01;
     if (z !== was.current) { was.current = z; queueMicrotask(() => onZoom?.(z)); }
     if (n.s !== o.s) queueMicrotask(() => onScale?.(n.s));
+    if (n !== o) queueMicrotask(() => onView?.(n));
     return n;
   });
   const pts = useRef(new Map<number, { x: number; y: number }>());
@@ -90,11 +94,11 @@ export function ZoomPan({ children, className, onZoom, onScale, max = MAX }: { c
       }}
       onPointerCancel={(e) => { pts.current.delete(e.pointerId); start.current = null; }}
       onClickCapture={(e) => { if (moved.current) { e.preventDefault(); e.stopPropagation(); moved.current = false; } }}>
-      <div className="size-full" style={{ transform: `scale(${v.s}) translate(${-v.x * 100}%, ${-v.y * 100}%)`, transformOrigin: "0 0", transition: start.current ? undefined : "transform 150ms ease-out" }}>
+      <div className="size-full" style={!apply ? undefined : { transform: `scale(${v.s}) translate(${-v.x * 100}%, ${-v.y * 100}%)`, transformOrigin: "0 0", transition: start.current ? undefined : "transform 150ms ease-out" }}>
         {children}
       </div>
       <div className="absolute top-2 right-2 flex gap-1">
-        {zoomed && <span className="rounded-full bg-background/85 px-2 py-1 text-xs font-semibold tabular-nums backdrop-blur">{v.s.toFixed(1)}×</span>}
+        {zoomed && <span className="rounded-full bg-background/85 px-2 py-1 text-xs font-semibold tabular-nums backdrop-blur">{v.s >= 10 ? Math.round(v.s) : v.s.toFixed(1)}×</span>}
         <button type="button" aria-label={zoomed ? "還原" : "放大"} onClick={(e) => { e.stopPropagation(); setV((o) => (o.s > 1.01 ? { s: 1, x: 0, y: 0 } : zoomAt(o, 2, 0.5, 0.5, max))); }}
           className="flex size-8 items-center justify-center rounded-full bg-background/85 text-foreground backdrop-blur hover:bg-background">
           {zoomed ? <ZoomOut className="size-4" /> : <ZoomIn className="size-4" />}
