@@ -56,6 +56,7 @@ GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證�
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
 GET  /api/netwatch          網路監測（健康、設定被改、外網品質、AdGuard）；POST /api/netwatch/check 重新檢查、
                             POST /api/netwatch/accept {"id"} 這是我改的、GET/POST /api/todo/snooze 首頁鈴鐺先不用提醒、POST /api/netwatch/speedtest 現在測速
+GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/run {"what": scan/cve} 現在掃
 POST /api/backup            立刻備份 data/
 
 除了 /api/auth*、/api/health、/api/tls/ca.crt，所有 /api/ 都要先配對（樹莓派本機除外）。
@@ -3215,6 +3216,41 @@ async def netwatch_speedtest() -> dict[str, Any]:
     except RuntimeError as err:
         raise HTTPException(502, str(err)) from err
     return hub.netwatch.status()
+
+
+@app.get("/api/secwatch")
+async def secwatch_get() -> dict[str, Any]:
+    """安全巡查（試用中）：掃埠、韌體和漏洞、被擋的裝置、半夜進門、門口徘徊、好幾個晚上出現的陌生人。"""
+    return hub.secwatch.status()
+
+
+@app.post("/api/secwatch/notify")
+async def secwatch_notify(body: dict = Body(...)) -> dict[str, Any]:
+    """某一項要不要發通知：{"kind", "on"}。"""
+    try:
+        hub.secwatch.set_notify(str(body.get("kind") or ""), bool(body.get("on")))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    return hub.secwatch.status()
+
+
+@app.post("/api/secwatch/run")
+async def secwatch_run(body: dict = Body(...)) -> dict[str, Any]:
+    """現在掃（{"what": "scan"}，在背景跑，幾分鐘到半小時）或現在查韌體和漏洞（{"what": "cve"}）。"""
+    what = body.get("what")
+    sw = hub.secwatch
+    if what == "scan":
+        if sw.scan_busy:
+            raise HTTPException(409, "正在掃")
+        hub._spawn(sw.scan())
+    elif what == "cve":
+        if sw.cve_busy:
+            raise HTTPException(409, "正在查")
+        hub._spawn(sw.check_versions())
+    else:
+        raise HTTPException(400, "what 要是 scan 或 cve")
+    await asyncio.sleep(0.2)
+    return sw.status()
 
 
 @app.get("/api/ideas")

@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useState } from "react";
+import { Bug, Loader2, Radar, ShieldAlert, Unplug } from "lucide-react";
+import { toast } from "sonner";
+import { SCard, SRow } from "@/components/settings-rows";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+// 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
+
+interface Finding { t: number; kind: string; title: string; detail: string; link?: string }
+interface SecData {
+  since: number;
+  kinds: { id: string; label: string; notify: boolean; n: number }[];
+  findings: Finding[];
+  ports: { at?: number; count?: number; busy: boolean; error?: string | null; hosts: { ip: string; name: string; ports: [number, string, boolean][] }[] };
+  versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
+  cve: { id: string; score: number | null; desc: string; published: string; model: string }[];
+  blocked: { name: string; n: number }[];
+}
+
+const when = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const day = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
+const Note = ({ children }: { children: React.ReactNode }) => <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-5">{children}</p>;
+
+export function SecWatchView() {
+  const [d, setD] = useState<SecData | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = useCallback(() => api<SecData>("GET", "/api/secwatch").then(setD).catch(() => {}), []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 30000);
+    return () => clearInterval(t);
+  }, [load]);
+  if (!d) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
+
+  const post = async (key: string, path: string, body: object, ok: string) => {
+    setBusy(key);
+    try {
+      setD(await api<SecData>("POST", path, body));
+      toast.success(ok);
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const label = Object.fromEntries(d.kinds.map((k) => [k.id, k.label]));
+  const p = d.ports, v = d.versions;
+  const high = d.cve.filter((c) => (c.score || 0) >= 7);
+
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="min-w-0 space-y-4">
+        <SCard icon={ShieldAlert} title="安全巡查（試用中）">
+          <div className="px-4 pt-3 text-sm text-muted-foreground sm:px-5">{day(d.since)} 開始只記錄、不通知。看一週誤報多不多，再把要的那幾項打開。</div>
+          <div className="divide-y">
+            {d.kinds.map((k) => (
+              <SRow key={k.id} label={k.label} hint={k.n ? `${k.n} 筆紀錄` : "還沒有紀錄"}>
+                <Switch checked={k.notify} disabled={busy === k.id} aria-label={`${k.label}發通知`}
+                  onCheckedChange={(on) => post(k.id, "/api/secwatch/notify", { kind: k.id, on }, on ? "好，之後會發通知" : "好，只記錄")} />
+              </SRow>
+            ))}
+          </div>
+          <div className="border-t px-4 pt-3 pb-1 text-sm font-semibold text-muted-foreground sm:px-5">最近的紀錄</div>
+          {d.findings.length ? (
+            <ul className="divide-y">
+              {d.findings.slice(0, 8).map((f, i) => (
+                <li key={`${f.t}-${i}`} className="px-4 py-2.5 sm:px-5">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-medium">{f.title}</span>
+                    <span className="text-xs text-muted-foreground">{when(f.t)}・{label[f.kind]}</span>
+                  </div>
+                  <div className="text-sm leading-relaxed text-muted-foreground">{f.detail}</div>
+                  {f.link && <a href={f.link.replace(/^\//, "")} className="text-sm text-primary hover:underline">看錄影</a>}
+                </li>
+              ))}
+            </ul>
+          ) : <p className="px-4 pb-3 text-sm text-muted-foreground sm:px-5">還沒有。</p>}
+          <Note>半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
+        </SCard>
+
+        <SCard icon={Unplug} title="被擋上網的裝置・今天">
+          {d.blocked.length ? (
+            <ul className="divide-y">
+              {d.blocked.map((b) => (
+                <li key={b.name} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
+                  <span className="min-w-0 flex-1 truncate">{b.name}</span>
+                  <span className="tabular-nums text-muted-foreground">{b.n.toLocaleString()} 次</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">一小時讀一次，還沒有資料。</p>}
+          <Note>攝影機和插座在路由器被擋上網，這裡是它們今天試著往外連、被擋掉的次數。某台比平常多 5 倍以上會記一筆。</Note>
+        </SCard>
+      </div>
+
+      <div className="min-w-0 space-y-4">
+        <SCard icon={Radar} title="家裡裝置開的埠"
+          badge={<Button variant="outline" size="sm" className="bg-background" disabled={p.busy || busy === "scan"} onClick={() => post("scan", "/api/secwatch/run", { what: "scan" }, "開始掃，大約要 10～30 分鐘")}>
+            {p.busy ? <><Loader2 className="animate-spin" />掃描中</> : "現在掃"}
+          </Button>}>
+          <div className="px-4 py-3 text-sm text-muted-foreground sm:px-5">
+            {p.error ? `上次沒掃成功：${p.error}` : p.at ? `${when(p.at)} 掃了 ${p.count} 台・每週日凌晨 3 點` : p.busy ? "第一次掃描中，大約 10～30 分鐘" : "還沒掃過"}
+          </div>
+          {p.hosts.length > 0 && (
+            <ul className="divide-y border-t">
+              {p.hosts.map((h) => (
+                <li key={h.ip} className="px-4 py-2.5 sm:px-5">
+                  <div className="flex items-baseline gap-2"><span className="min-w-0 truncate font-medium">{h.name}</span><span className="text-xs tabular-nums text-muted-foreground">{h.ip}</span></div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {h.ports.map(([port, what, risky]) => (
+                      <span key={port} className={cn("rounded-md px-1.5 py-0.5 text-xs tabular-nums", risky ? "bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-300" : "bg-muted text-muted-foreground")}>
+                        {port} {what}
+                      </span>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Note>從樹莓派慢慢掃每台裝置最常見的 200 個埠，只看有沒有開、不會登入。插座不掃（大量掃描會讓 Kasa 插座卡住）。黃色是要注意的（Telnet、VNC、網路芳鄰…）；之後多開了埠會記一筆。</Note>
+        </SCard>
+
+        <SCard icon={Bug} title="韌體和已知漏洞"
+          badge={<Button variant="outline" size="sm" className="bg-background" disabled={v.busy || busy === "cve"} onClick={() => post("cve", "/api/secwatch/run", { what: "cve" }, "開始查，大約 1～2 分鐘")}>
+            {v.busy ? <><Loader2 className="animate-spin" />查詢中</> : "現在查"}
+          </Button>}>
+          <div className="px-4 py-3 text-sm text-muted-foreground sm:px-5">{v.at ? `${when(v.at)} 查過・每月一次` : v.busy ? "查詢中" : "還沒查過"}</div>
+          {(v.items || []).length > 0 && (
+            <ul className="divide-y border-t">
+              {(v.items || []).map((x) => (
+                <li key={x.what} className="flex flex-wrap items-baseline gap-x-3 px-4 py-2 text-sm sm:px-5">
+                  <span className="min-w-0 flex-1 font-medium">{x.what}</span>
+                  <span className="tabular-nums text-muted-foreground">{x.ver}</span>
+                  {x.newer && <span className="text-xs font-semibold text-sky-700 dark:text-sky-400">可更新到 {x.newer}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {d.cve.length > 0 && (
+            <details className="border-t">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">最近公布的漏洞 {d.cve.length} 個{high.length ? `・7 分以上 ${high.length} 個` : ""}</summary>
+              <ul className="divide-y">
+                {d.cve.slice(0, 20).map((c) => (
+                  <li key={c.id} className="px-4 py-2 text-sm sm:px-5">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <a href={`https://nvd.nist.gov/vuln/detail/${c.id}`} target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">{c.id}</a>
+                      <span className={cn("text-xs tabular-nums", (c.score || 0) >= 7 ? "font-semibold text-red-700 dark:text-red-400" : "text-muted-foreground")}>{c.score ?? "未評分"}</span>
+                      <span className="text-xs text-muted-foreground">{c.model}・{c.published}</span>
+                    </div>
+                    <div className="line-clamp-2 text-xs text-muted-foreground" title={c.desc}>{c.desc}</div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <Note>路由器自己查到新韌體會記一筆。漏洞是拿型號名稱問美國 NVD 漏洞資料庫（只送型號，不送家裡的任何資料），用關鍵字比對，可能有不相干的；7 分以上才記一筆。攝影機型號太短查不準，沒有列。</Note>
+        </SCard>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,481 @@
+"""安全巡查（試用中）：網路掃描和更深入的攝影機追蹤，六項各自記下發現，先不通知，每一項都可以在畫面上打開通知。
+
+網路
+- ports：每週日凌晨 3 點多，樹莓派慢慢掃家裡每台裝置常見的 200 個埠（插座不掃，大量掃描會讓 Kasa 插座卡住）。
+  第一次的結果當基準，之後多開了埠才記；第一次就開著高風險的埠（Telnet、VNC、SMB…）也記一筆。
+- cve：每月一次，列出路由器、節點、插座的韌體版本，路由器自己查到新韌體就記；
+  再拿型號問美國 NVD 漏洞資料庫最近新公布的漏洞（只送型號名稱，不送任何家裡的資料），7 分以上的記下來。
+- callout：每小時讀路由器「家長控制」擋掉的封包數（攝影機、插座被擋上網），某台今天比平常多 5 倍以上就記。
+
+攝影機
+- night_in：凌晨 0～5 點有人從大門進來，前 30 分鐘沒人出去、前後 15 分鐘沒有家人的手機回家、前後 3 分鐘門口也沒認出家人。
+- loiter：晚上 10 點到早上 6 點，大門口有不認得的人待超過 90 秒，這段時間也沒有人開門進出。
+- nights：7 天內同一個不認得的人（用穿著、身形比）在 2 個以上不同的晚上出現。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import statistics
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .hub import Hub
+
+_LOGGER = logging.getLogger(__name__)
+
+KINDS = {
+    "ports": "家裡裝置開的埠",
+    "cve": "韌體和已知漏洞",
+    "callout": "被擋的裝置一直想上網",
+    "night_in": "半夜有人進門沒認出來",
+    "loiter": "晚上門口有人徘徊",
+    "nights": "同一個陌生人好幾個晚上出現",
+}
+FIND_KEEP = 300
+LAN = "10.0.2."
+SCAN_WEEKDAY, SCAN_HOUR = 6, 3  # 週日凌晨 3 點多
+NMAP = ["nmap", "-sS", "-Pn", "-n", "-T3", "--max-rate", "40", "--top-ports", "200", "--host-timeout", "180s", "-oX", "-"]
+RISKY = {21: "FTP", 23: "Telnet", 2323: "Telnet", 139: "NetBIOS", 445: "SMB（網路芳鄰）", 3389: "遠端桌面", 5900: "VNC 遠端畫面", 5901: "VNC 遠端畫面", 1883: "MQTT（沒加密）"}
+CVE_EVERY = 30 * 86400
+CVE_MIN = 7.0
+NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+EXTRA_MODELS = ["Jetson Linux", "GS1200", "DiskStation Manager"]  # 型號從設定讀不到的：Jetson、Zyxel 交換器、Synology NAS
+PC_CMD = "iptables -L PControls -v -x -n"
+PC_EVERY = 3600
+PC_KEEP_DAYS = 21
+PC_TIMES, PC_MIN = 5, 200  # 今天比平常（前 7 天中位數）多 5 倍以上、而且超過 200 個封包
+NIGHT_IN = (0, 5)
+NIGHT = (22, 6)
+OUT_GAP, PHONE_GAP, FACE_GAP = 1800, 900, 180
+LOITER_S = 90
+NIGHTS_MIN = 2
+
+
+def in_window(t: float, win: tuple[int, int]) -> bool:
+    h = datetime.fromtimestamp(t).hour
+    a, b = win
+    return a <= h < b if a < b else (h >= a or h < b)
+
+
+def night_of(t: float) -> str:
+    """晚上 10 點到隔天早上 6 點算同一個晚上（用開始那天當名字）。"""
+    d = datetime.fromtimestamp(t)
+    return (d.date() - timedelta(days=1) if d.hour < 12 else d.date()).isoformat()
+
+
+# ---------- 網路：掃描 ----------
+
+def parse_nmap(xml: str) -> dict[str, dict[str, Any]]:
+    """nmap -oX 的輸出 → {ip: {mac, vendor, ports: [[port, proto, service]]}}（只留開著的）。"""
+    out: dict[str, dict[str, Any]] = {}
+    root = ET.fromstring(xml)
+    for h in root.findall("host"):
+        ip = mac = vendor = None
+        for a in h.findall("address"):
+            if a.get("addrtype") == "ipv4":
+                ip = a.get("addr")
+            elif a.get("addrtype") == "mac":
+                mac, vendor = (a.get("addr") or "").lower(), a.get("vendor")
+        if not ip:
+            continue
+        ports = []
+        for p in h.findall("ports/port"):
+            st = p.find("state")
+            if st is None or st.get("state") != "open":
+                continue
+            svc = p.find("service")
+            ports.append([int(p.get("portid") or 0), p.get("protocol") or "tcp", (svc.get("name") if svc is not None else "") or ""])
+        out[ip] = {"mac": mac, "vendor": vendor, "ports": sorted(ports)}
+    return out
+
+
+def port_diff(base: dict[str, list[str]], hosts: dict[str, dict[str, Any]]) -> tuple[list[tuple[str, list[list[Any]]]], list[tuple[str, list[list[Any]]]]]:
+    """跟基準比：(多開的埠, 第一次看到就開著的高風險埠)，每項是 (裝置的 key, 埠清單)。"""
+    new, risky = [], []
+    for key, h in hosts.items():
+        if key not in base:
+            r = [x for x in h["ports"] if x[0] in RISKY]
+            if r:
+                risky.append((key, r))
+            continue
+        added = [x for x in h["ports"] if f"{x[0]}/{x[1]}" not in base[key]]
+        if added:
+            new.append((key, added))
+    return new, risky
+
+
+def port_text(ports: list[list[Any]]) -> str:
+    return "、".join(f"{p}（{RISKY.get(p) or svc or proto}）" for p, proto, svc in ports)
+
+
+# ---------- 網路：被擋的裝置 ----------
+
+def parse_pcontrols(txt: str) -> dict[str, int]:
+    """iptables -L PControls -v -x -n → {來源 IP 或 MAC: 擋掉的封包數}（只看 DROP）。"""
+    out: dict[str, int] = {}
+    for line in txt.splitlines():
+        f = line.split()
+        if len(f) < 9 or f[2] != "DROP" or not f[0].isdigit():
+            continue
+        key = f[f.index("MAC") + 1].lower() if "MAC" in f else f[7]
+        if key == "0.0.0.0/0":
+            continue
+        out[key] = out.get(key, 0) + int(f[0])
+    return out
+
+
+def pc_add(s: dict[str, Any], counts: dict[str, int], today: str) -> None:
+    """把這次讀到的累計數，加成今天的增加量（路由器重開防火牆時累計會歸零：變小就當作從 0 開始）。"""
+    last = s.setdefault("last", {})
+    day = s.setdefault("days", {}).setdefault(today, {})
+    for k, v in counts.items():
+        prev = last.get(k)
+        inc = v - prev if prev is not None and v >= prev else (v if prev is not None else 0)
+        day[k] = day.get(k, 0) + inc
+        last[k] = v
+    keep = sorted(s["days"])[-PC_KEEP_DAYS:]
+    s["days"] = {d: s["days"][d] for d in keep}
+
+
+def pc_spikes(days: dict[str, dict[str, int]], today: str) -> list[tuple[str, int, float]]:
+    """今天比前 7 天中位數多 PC_TIMES 倍（而且超過 PC_MIN）的：(key, 今天, 平常)。要有 3 天以上的紀錄才判斷。"""
+    prev = [days[d] for d in sorted(days) if d < today][-7:]
+    if len(prev) < 3:
+        return []
+    out = []
+    for k, n in (days.get(today) or {}).items():
+        usual = statistics.median(p.get(k, 0) for p in prev)
+        if n >= PC_MIN and n >= PC_TIMES * max(usual, 1):
+            out.append((k, n, usual))
+    return out
+
+
+# ---------- 攝影機 ----------
+
+def night_entries(log: list[dict[str, Any]], faces: list[dict[str, Any]], now: float, done: set[float]) -> list[dict[str, Any]]:
+    """凌晨進門、又找不到家人的線索的那幾筆（進門後等 PHONE_GAP 秒，手機有時間連上 Wi-Fi 才判斷）。"""
+    out = []
+    for e in log:
+        t = e.get("t") or 0
+        if e.get("door") != "in" or t in done or not in_window(t, NIGHT_IN) or now - t < PHONE_GAP or now - t > 6 * 3600:
+            continue
+        went_out = any(x.get("door") == "out" and t - OUT_GAP <= (x.get("t") or 0) <= t for x in log)
+        phone = any(x.get("home") is True and x.get("name") and abs((x.get("t") or 0) - t) <= PHONE_GAP for x in log)
+        face = any(f.get("kind") == "family" and abs((f.get("t") or 0) - t) <= FACE_GAP for f in faces)
+        if not (went_out or phone or face):
+            out.append(e)
+    return out
+
+
+def night_groups(visits: list[dict[str, Any]], same: float, now: float) -> list[list[dict[str, Any]]]:
+    """7 天內晚上來的不認得的人，外觀像的分一群；出現在 NIGHTS_MIN 個以上不同晚上的群才回傳。"""
+    import numpy as np
+
+    from .reid import _unit
+
+    groups: list[dict[str, Any]] = []
+    for v in sorted(visits, key=lambda x: x["t"]):
+        if now - v["t"] > 7 * 86400 or not in_window(v["t"], NIGHT) or v.get("emb") is None:
+            continue
+        e = _unit(v["emb"])
+        best = max(groups, key=lambda g: float(e @ g["emb"]), default=None)
+        if best is not None and float(e @ best["emb"]) >= same:
+            best["visits"].append(v)
+            best["emb"] = _unit(np.mean([_unit(x["emb"]) for x in best["visits"]], axis=0))
+        else:
+            groups.append({"emb": e, "visits": [v]})
+    return [g["visits"] for g in groups if len({night_of(v["t"]) for v in g["visits"]}) >= NIGHTS_MIN]
+
+
+class SecWatch:
+    def __init__(self, hub: "Hub", data_dir: Path) -> None:
+        self.hub = hub
+        self.path = data_dir / "secwatch.json"
+        self.s: dict[str, Any] = {"since": time.time(), "notify": {}, "findings": [], "keys": [], "ports": {}, "port_base": {},
+                                  "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": []}
+        try:
+            self.s.update(json.loads(self.path.read_text("utf-8")))
+        except FileNotFoundError:
+            pass
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("讀 secwatch.json 失敗，重新開始")
+        self.scan_busy = False
+        self.cve_busy = False
+        self.scan_error: str | None = None
+        self._pc_at = 0.0
+        self._started = time.time()
+
+    def save(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.s, ensure_ascii=False), "utf-8")
+        tmp.replace(self.path)
+
+    # ---- 記一筆 ----
+    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high") -> bool:
+        if key in self.s["keys"]:
+            return False
+        self.s["keys"] = (self.s["keys"] + [key])[-2000:]
+        f = {"t": round(time.time()), "kind": kind, "title": title, "detail": detail}
+        if link:
+            f["link"] = link
+        self.s["findings"] = (self.s["findings"] + [f])[-FIND_KEEP:]
+        _LOGGER.info("安全巡查：%s・%s", title, detail)
+        if self.s["notify"].get(kind):
+            if link:
+                self.hub.notifier.mark("door", link)
+            self.hub.notifier.send(title, detail, priority)
+        self.save()
+        return True
+
+    def set_notify(self, kind: str, on: bool) -> None:
+        if kind not in KINDS:
+            raise ValueError("沒有這一項")
+        self.s["notify"][kind] = bool(on)
+        self.save()
+
+    # ---- 每分鐘 ----
+    async def tick(self) -> None:
+        now = time.time()
+        self._night_in(now)
+        self._loiter(now)
+        if int(now) // 60 % 30 == 0:
+            self._nights(now)
+        if now - self._pc_at >= PC_EVERY:
+            self._pc_at = now
+            await self._pcontrols()
+        up = now - self._started
+        last_scan = (self.s["ports"] or {}).get("at") or 0
+        dt = datetime.now()
+        if not self.scan_busy and up > 300 and (not last_scan or (dt.weekday() == SCAN_WEEKDAY and dt.hour == SCAN_HOUR and now - last_scan > 6 * 86400)):
+            self.hub._spawn(self.scan())
+        if not self.cve_busy and up > 600 and now - ((self.s["cve"] or {}).get("at") or 0) > CVE_EVERY:
+            self.hub._spawn(self.check_versions())
+
+    # ---- 網路：掃描 ----
+    def _targets(self) -> dict[str, str]:
+        plugs = {p.host for p in self.hub.plugs.values() if getattr(p, "host", None)}
+        names = self.hub.netwatch.ip_names()
+        return {ip: n for ip, n in names.items() if ip.startswith(LAN) and ip not in plugs}
+
+    async def scan(self) -> dict[str, Any]:
+        if self.scan_busy:
+            raise RuntimeError("正在掃")
+        self.scan_busy = True
+        try:
+            targets = self._targets()
+            if not targets:
+                raise RuntimeError("還不知道家裡有哪些裝置（路由器沒連上）")
+            proc = await asyncio.create_subprocess_exec(*NMAP, *sorted(targets), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            out, err = await asyncio.wait_for(proc.communicate(), 3600)
+            if proc.returncode != 0:
+                raise RuntimeError((err.decode(errors="replace").strip().splitlines() or ["nmap 失敗"])[-1])
+            found = parse_nmap(out.decode(errors="replace"))
+            hosts: dict[str, dict[str, Any]] = {}
+            for ip, h in found.items():
+                key = h["mac"] or ip
+                hosts[key] = {**h, "ip": ip, "name": targets.get(ip) or h.get("vendor") or ip}
+            base = self.s["port_base"]
+            new, risky = port_diff(base, hosts)
+            day = date.today().isoformat()
+            for key, ports in risky:
+                h = hosts[key]
+                self.add("ports", f"ports-risky-{key}-{'-'.join(str(p[0]) for p in ports)}", f"{h['name']} 開著要注意的埠",
+                         f"{h['ip']}：{port_text(ports)}。如果用不到，最好關掉或只讓特定電腦連")
+            for key, ports in new:
+                h = hosts[key]
+                self.add("ports", f"ports-new-{key}-{day}", f"{h['name']} 多開了埠", f"{h['ip']}：{port_text(ports)}。是你裝了新東西就沒關係")
+            for key, h in hosts.items():
+                base[key] = [f"{p}/{proto}" for p, proto, _ in h["ports"]]
+            self.s["ports"] = {"at": time.time(), "count": len(targets), "hosts": hosts}
+            self.scan_error = None
+            self.save()
+            return self.s["ports"]
+        except Exception as err:
+            self.scan_error = str(err) or type(err).__name__
+            raise
+        finally:
+            self.scan_busy = False
+
+    # ---- 網路：韌體和漏洞 ----
+    async def check_versions(self) -> dict[str, Any]:
+        if self.cve_busy:
+            raise RuntimeError("正在查")
+        self.cve_busy = True
+        try:
+            items: list[dict[str, Any]] = []
+            models: list[str] = []
+            r = self.hub.router
+            nw = self.hub.netwatch
+            for raw, what, host in ((nw.router_raw, "路由器", None),
+                                    (nw.node_raw, "節點", next((n.get("ip") for n in r.nodes if not n.get("main") and n.get("ip")), None))):
+                if not raw or (what == "節點" and not host):
+                    continue
+                model = raw.get("productid") or what
+                ver = f"{raw.get('buildno', '')}.{raw.get('extendno', '')}".strip(".")
+                newer = None
+                try:
+                    flag = (await r.run_cmd("nvram get webs_state_flag; nvram get webs_state_info", host=host)).split()
+                    if flag and flag[0] not in ("0", ""):
+                        newer = flag[1] if len(flag) > 1 else "有"
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.info("讀%s新韌體失敗：%s", what, err)
+                items.append({"what": f"{what} {model}", "ver": ver, "newer": newer})
+                models.append(model)
+                if newer:
+                    self.add("cve", f"fw-{model}-{newer}", f"{what}有新韌體", f"{model} 現在 {ver}，可以更新到 {newer}（到路由器管理頁更新）", priority="default")
+            plug_fw: dict[str, set[str]] = {}
+            for info in self.hub.dev_info.values():
+                if info.get("model"):
+                    plug_fw.setdefault(info["model"], set()).add(info.get("fw") or "?")
+            for m, vs in sorted(plug_fw.items()):
+                items.append({"what": f"插座 {m}", "ver": "、".join(sorted(vs)), "newer": None})
+                models.append(m)
+            models += EXTRA_MODELS
+            cve = self.s["cve"]
+            seen = set(cve.get("seen") or [])
+            since = cve.get("at") or time.time() - 119 * 86400
+            hits: list[dict[str, Any]] = list(cve.get("items") or [])
+            for i, m in enumerate(dict.fromkeys(models)):
+                if i:
+                    await asyncio.sleep(7)  # NVD 沒有金鑰時每 30 秒最多 5 次
+                try:
+                    got = await asyncio.to_thread(nvd_search, m, since)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.info("查 NVD（%s）失敗：%s", m, err)
+                    continue
+                for c in got:
+                    if c["id"] in seen:
+                        continue
+                    seen.add(c["id"])
+                    c["model"] = m
+                    hits.append(c)
+                    if (c.get("score") or 0) >= CVE_MIN:
+                        self.add("cve", f"cve-{c['id']}", f"{m} 有新公布的漏洞（{c['score']} 分）", f"{c['id']}：{c['desc'][:160]}", priority="default")
+            hits = sorted(hits, key=lambda c: c.get("published") or "", reverse=True)[:60]
+            self.s["versions"] = {"at": time.time(), "items": items}
+            self.s["cve"] = {"at": time.time(), "seen": sorted(seen)[-3000:], "items": hits, "models": list(dict.fromkeys(models))}
+            self.save()
+            return {"versions": self.s["versions"], "cve": hits}
+        finally:
+            self.cve_busy = False
+
+    # ---- 網路：被擋的裝置 ----
+    async def _pcontrols(self) -> None:
+        r = self.hub.router
+        if not r.configured:
+            return
+        try:
+            counts = parse_pcontrols(await r.run_cmd(PC_CMD))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.info("讀路由器擋掉的封包失敗：%s", err)
+            return
+        today = date.today().isoformat()
+        pc = self.s["pc"]
+        pc_add(pc, counts, today)
+        names = self.hub.netwatch.ip_names()
+        for k, n, usual in pc_spikes(pc["days"], today):
+            name = names.get(k) or (r.name_of(r.canon(k)) if ":" in k else k)
+            self.add("callout", f"callout-{k}-{today}", f"{name} 今天一直想上網",
+                     f"被路由器擋掉 {n} 次，平常一天大約 {round(usual)} 次。可能是韌體在找雲端，也可能是被入侵在往外連")
+        self.save()
+
+    # ---- 攝影機：半夜進門 ----
+    def _night_in(self, now: float) -> None:
+        log = self.hub.store.data.get("presence_log") or []
+        for e in night_entries(log, self.hub.face_log.items, now, set(self.s["night_done"])):
+            t = e["t"]
+            self.s["night_done"] = (self.s["night_done"] + [t])[-200:]
+            cam = e.get("cam")
+            self.add("night_in", f"night-{t}", "半夜有人進門，沒認出是家人",
+                     f"{datetime.fromtimestamp(t).strftime('%m/%d %H:%M')} {e.get('why') or '大門'}有人進來，前後沒有家人的手機回家、也沒認出臉",
+                     self.hub.clip_link(cam, t - 5) if cam else None, "urgent")
+
+    # ---- 攝影機：晚上門口徘徊 ----
+    def _loiter(self, now: float) -> None:
+        if not in_window(now, NIGHT):
+            return
+        log = self.hub.store.data.get("presence_log") or []
+        for cid, v in list(self.hub._visits.items()):
+            cam = self.hub.cameras.get(cid) or {}
+            start = v.get("start") or now
+            if cam.get("role") != "entry" or v.get("known") or v.get("maybe") or now - start < LOITER_S or start in self.s["loiter_done"]:
+                continue
+            if any(x.get("door") and start - 30 <= (x.get("t") or 0) <= now for x in log):
+                continue
+            self.s["loiter_done"] = (self.s["loiter_done"] + [start])[-200:]
+            self.add("loiter", f"loiter-{cid}-{round(start)}", f"{cam.get('name') or cid}：有不認得的人待了 {round((now - start) / 60, 1)} 分鐘",
+                     f"{datetime.fromtimestamp(start).strftime('%H:%M')} 開始，沒有開門進出", self.hub.clip_link(cid, start))
+
+    # ---- 攝影機：好幾個晚上 ----
+    def _nights(self, now: float) -> None:
+        from .reid import SAME
+
+        try:
+            groups = night_groups(self.hub.visitors.visits, SAME, now)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.info("比對晚上來的人失敗：%s", err)
+            return
+        for vs in groups:
+            gid = vs[0]["id"]
+            nights = sorted({night_of(v["t"]) for v in vs})
+            key = f"nights-{gid}-{len(nights)}"
+            times = "、".join(datetime.fromtimestamp(v["t"]).strftime("%m/%d %H:%M") for v in vs[-4:])
+            self.add("nights", key, f"同一個不認得的人 {len(nights)} 個晚上都出現在門口",
+                     f"{times}；是用穿著、身形比的，可能是鄰居或送貨的人", self.hub.clip_link(vs[-1].get("cam"), vs[-1]["t"]))
+
+    # ---- 給畫面、給巡家 ----
+    def status(self) -> dict[str, Any]:
+        ports = self.s["ports"] or {}
+        hosts = sorted((ports.get("hosts") or {}).values(), key=lambda h: [int(x) for x in h["ip"].split(".")])
+        pc = self.s["pc"].get("days") or {}
+        names = self.hub.netwatch.ip_names()
+        r = self.hub.router
+        today = date.today().isoformat()
+        blocked = sorted(((k, n) for k, n in (pc.get(today) or {}).items()), key=lambda x: -x[1])
+        return {
+            "since": self.s["since"],
+            "kinds": [{"id": k, "label": v, "notify": bool(self.s["notify"].get(k)), "n": sum(1 for f in self.s["findings"] if f["kind"] == k)} for k, v in KINDS.items()],
+            "findings": list(reversed(self.s["findings"][-60:])),
+            "ports": {"at": ports.get("at"), "count": ports.get("count"), "busy": self.scan_busy, "error": self.scan_error,
+                      "hosts": [{"ip": h["ip"], "name": h["name"], "ports": [[p, RISKY.get(p) or svc or proto, p in RISKY] for p, proto, svc in h["ports"]]} for h in hosts if h["ports"]]},
+            "versions": {**(self.s["versions"] or {}), "busy": self.cve_busy},
+            "cve": (self.s["cve"] or {}).get("items") or [],
+            "blocked": [{"name": names.get(k) or (r.name_of(r.canon(k)) if ":" in k else k), "n": n} for k, n in blocked[:15]],
+        }
+
+    def summary(self) -> dict[str, Any]:
+        day = time.time() - 86400
+        recent = [f"{KINDS[f['kind']]}：{f['title']}（{f['detail']}）" for f in self.s["findings"] if f["t"] >= day]
+        return {"last_24h": recent or "沒有", "trial": "試用中，只記錄，通知要家人打開"}
+
+
+def nvd_search(keyword: str, since: float) -> list[dict[str, Any]]:
+    """NVD 最近公布、描述裡有這個型號的漏洞 → [{id, score, desc, published}]。只送型號名稱。"""
+    fmt = "%Y-%m-%dT%H:%M:%S.000"
+    start = datetime.fromtimestamp(max(since, time.time() - 119 * 86400), timezone.utc).strftime(fmt)
+    end = datetime.now(timezone.utc).strftime(fmt)
+    q = urllib.parse.urlencode({"keywordSearch": keyword, "pubStartDate": start, "pubEndDate": end, "resultsPerPage": 50})
+    req = urllib.request.Request(f"{NVD}?{q}", headers={"User-Agent": "home-hub"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        d = json.loads(resp.read())
+    out = []
+    for v in d.get("vulnerabilities") or []:
+        c = v.get("cve") or {}
+        score = None
+        for k in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30"):
+            m = (c.get("metrics") or {}).get(k)
+            if m:
+                score = m[0].get("cvssData", {}).get("baseScore")
+                break
+        desc = next((x["value"] for x in c.get("descriptions") or [] if x.get("lang") == "en"), "")
+        out.append({"id": c.get("id"), "score": score, "desc": desc, "published": (c.get("published") or "")[:10]})
+    return out
