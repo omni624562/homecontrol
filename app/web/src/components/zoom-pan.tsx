@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -43,13 +43,24 @@ export function ZoomPan({ children, className, onZoom, onScale, max = MAX }: { c
     return { d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), mid: rel((a[0].x + a[1].x) / 2, (a[0].y + a[1].y) / 2) };
   };
 
+  // 滾輪：React 的 onWheel 是被動的，擋不住頁面一起捲，所以直接掛在元素上。
+  // 會改變倍數時才擋頁面；沒放大時往下滾就讓頁面照常捲（不會卡在地圖上）。
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const on = (e: WheelEvent) => {
+      if (e.deltaY === 0 || (e.deltaY > 0 && v.s <= 1.01)) return;
+      e.preventDefault();
+      const p = rel(e.clientX, e.clientY);
+      setV((o) => zoomAt(o, o.s * (e.deltaY < 0 ? 1.25 : 0.8), p.x, p.y, max));
+    };
+    el.addEventListener("wheel", on, { passive: false });
+    return () => el.removeEventListener("wheel", on);
+  });
+
   const zoomed = v.s > 1.01;
   return (
     <div ref={box} className={cn("relative touch-none overflow-hidden", className)}
-      onWheel={(e) => {
-        const p = rel(e.clientX, e.clientY);
-        setV((o) => zoomAt(o, o.s * (e.deltaY < 0 ? 1.25 : 0.8), p.x, p.y, max));
-      }}
       onDoubleClick={(e) => {
         const p = rel(e.clientX, e.clientY);
         setV((o) => (o.s > 1.01 ? { s: 1, x: 0, y: 0 } : zoomAt(o, 2.5, p.x, p.y, max)));
