@@ -3,7 +3,7 @@ import { geoNaturalEarth1, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import land110 from "world-atlas/land-110m.json";
-import { ZoomPan } from "@/components/zoom-pan";
+import { ZoomPan, type V } from "@/components/zoom-pan";
 import { api } from "@/lib/api";
 
 // 安全頁：敲門的來源大概在世界哪裡（後端用樹莓派上的 DB-IP 離線資料庫查，IP 不送出去）
@@ -19,12 +19,29 @@ const topo = land110 as unknown as Topology<{ land: GeometryCollection }>;
 const proj = geoNaturalEarth1().fitExtent([[4, 4], [W - 4, H - 4]], { type: "Sphere" });
 const path = geoPath(proj);
 const LAND = path(feature(topo, topo.objects.land)) || "";
+const MAX_ZOOM = 60;
+// 放大後換更細的海岸線：4 倍以上用 1:5000 萬（約 150 kB），15 倍以上用 1:1000 萬（約 900 kB），要用到才下載
+const toPath = (m: { default: unknown }) => { const t = m.default as Topology<{ land: GeometryCollection }>; return path(feature(t, t.objects.land)) || ""; };
+const FINE: [number, () => Promise<string>][] = [
+  [15, () => import("world-atlas/land-10m.json").then(toPath)],
+  [4, () => import("world-atlas/land-50m.json").then(toPath)],
+];
 const SPHERE = path({ type: "Sphere" }) || "";
 
 export default function GuardMap({ days }: { days: number }) {
   const [d, setD] = useState<MapData | null>(null);
   const [sel, setSel] = useState<Pt | null>(null);
-  const [k, setK] = useState(1); // 放大幾倍：圓點、線跟著縮小，放大後不會糊成一團
+  const [view, setView] = useState<V>({ s: 1, x: 0, y: 0 });
+  const k = view.s; // 放大幾倍：圓點、線跟著縮小，放大後不會糊成一團
+  const [land, setLand] = useState<Record<number, string>>({});
+  const level = FINE.find(([z]) => k >= z)?.[0];
+  useEffect(() => {
+    if (level === undefined || land[level]) return;
+    let live = true;
+    FINE.find(([z]) => z === level)![1]().then((d) => { if (live) setLand((o) => ({ ...o, [level]: d })); }).catch(() => {});
+    return () => { live = false; };
+  }, [level, land]);
+  const landPath = (level !== undefined && land[level]) || (level === 15 && land[4]) || LAND;
   useEffect(() => { api<MapData>("GET", `/api/guard/map?days=${days}`).then(setD).catch(() => {}); }, [days]);
   const max = useMemo(() => Math.max(1, ...(d?.points || []).map((p) => p.n)), [d]);
   const home = proj(HOME);
@@ -34,10 +51,10 @@ export default function GuardMap({ days }: { days: number }) {
   const top = sel ? [sel] : d.points.slice(0, 5);
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
-      <ZoomPan className="aspect-[960/470] w-full" max={10} onScale={setK}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label="敲門的來源在世界地圖上的位置">
+      <ZoomPan className="aspect-[960/470] w-full" max={MAX_ZOOM} apply={false} onView={setView}>
+      <svg viewBox={`${view.x * W} ${view.y * H} ${W / k} ${H / k}`} className="block h-auto w-full" role="img" aria-label="敲門的來源在世界地圖上的位置">
         <path d={SPHERE} className="fill-sky-50 dark:fill-sky-950/30" />
-        <path d={LAND} className="fill-muted stroke-border" strokeWidth={0.5 / k} />
+        <path d={landPath} className="fill-muted stroke-border" strokeWidth={0.5 / k} />
         {home && (
           <g transform={`translate(${home[0]},${home[1]}) scale(${1 / k})`}>
             <circle r={5} className="fill-emerald-600" />
@@ -63,7 +80,7 @@ export default function GuardMap({ days }: { days: number }) {
           <ul className="space-y-1">
             {top.map((p) => (
               <li key={`${p.lat},${p.lon}`} className="flex gap-3">
-                <span className="w-32 shrink-0 truncate font-medium">{[p.city, p.country].filter(Boolean).join("・") || "不知道"}</span>
+                <span className="w-44 shrink-0 truncate font-medium">{[p.city, p.country].filter(Boolean).join("・") || "不知道"}</span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.orgs.join("、")}{p.ips > 1 ? `（${p.ips} 個 IP）` : ""}</span>
                 <span className="tabular-nums">{p.n} 次</span>
               </li>
@@ -72,7 +89,7 @@ export default function GuardMap({ days }: { days: number }) {
         ) : <p className="text-muted-foreground">這段時間沒有外面的來源。</p>}
       </div>
       <p className="border-t px-4 py-2.5 text-xs leading-relaxed text-muted-foreground sm:px-5">
-        綠點是家裡；點圓點看是誰。兩指、滑鼠滾輪或點兩下放大（最多 10 倍），放大後拖曳移動。只到城市，大多是租來的雲端主機，位置是機房，不是人在哪裡。
+        綠點是家裡；點圓點看是誰。兩指、滑鼠滾輪或點兩下放大（最多 60 倍，放大後海岸線會變細），放大後拖曳移動。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。
         IP 位置在樹莓派上查，不會送出去・<a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline">IP Geolocation by DB-IP</a>
       </p>
     </div>
