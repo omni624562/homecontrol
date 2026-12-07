@@ -56,6 +56,7 @@ GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證�
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
 GET  /api/netwatch          網路監測（健康、設定被改、外網品質、AdGuard）；POST /api/netwatch/check 重新檢查、
                             POST /api/netwatch/accept {"id"} 這是我改的、GET/POST /api/todo/snooze 首頁鈴鐺先不用提醒、POST /api/netwatch/speedtest 現在測速
+GET  /api/trap              陷阱（外面直接敲 IP 的進假網站）：同一夥、試的帳密、病毒位址、假密碼被用；GET /api/trap/report/{ip} 檢舉信草稿
 GET  /api/guard/map?days=   敲門的來源在世界地圖上的位置（離線 IP 位置資料庫）
 GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/run {"what": scan/cve} 現在掃
 POST /api/backup            立刻備份 data/
@@ -92,6 +93,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import sun as sunpos
 from . import guard as guardmod
+from . import honeypot as honeypotmod
 from . import stuck as stuck_mod
 from . import auth as authmod
 from . import devices as devmod
@@ -197,6 +199,15 @@ guard = guardmod.Guard(DATA_DIR, _guard_notify)  # 外面來的：紀錄、試�
 guard.want = _guard_want
 remote = remotemod.Remote(hub, auth, HTTPS_PORT, tlsmod.local_ips)  # 在外面用（不用 VPN）
 _sni = tlsmod.SniSwitch()
+trap = honeypotmod.Trap(DATA_DIR)  # 外面直接敲 IP 的：送進假網站、記下他們做什麼
+trap.on_visit = guard.note
+trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
+
+
+def _public_names() -> set[str]:
+    """家裡網址（外面的家人用這個連）；不知道就是空的，那就不設陷阱。"""
+    host = remote.sync_host()
+    return ({host.lower()} if host else set()) | set(_sni.names)
 
 
 def _tls_names() -> list[str]:
@@ -373,6 +384,9 @@ def _token(request: Request) -> str | None:
 @app.middleware("http")
 async def require_pairing(request: Request, call_next):
     path = request.url.path
+    if request.client and remotemod.is_outside(request.client.host) and honeypotmod.wants(request.headers.get("host"), _public_names()):
+        # 從外面直接敲 IP（不是用家裡網址）：一定不是家人，送進陷阱，真的 App 完全不給看
+        return await trap.respond(request)
     guarded = path.startswith("/api/") or path == "/matterbridge"
     if guarded and request.method not in ("GET", "HEAD", "OPTIONS"):
         # 別的網站不能借瀏覽器的通行證來按開關
@@ -1167,6 +1181,26 @@ def guard_map(days: int = 7) -> dict[str, Any]:
     st = guard.stats(days)
     return {"ready": hub.geo.ready, "busy": hub.geo.busy, "error": hub.geo.error,
             "points": geoip.points(st.get("sources") or [], hub.geo) if hub.geo.ready else []}
+
+
+@app.get("/api/trap")
+def trap_status() -> dict[str, Any]:
+    """陷阱：最近一週掉進來的、換了 IP 的同一夥、他們試的帳號密碼、病毒位址、假密碼被用。"""
+    return trap.status(lambda ip: guard.info.get(ip), guardmod.source_tag)
+
+
+@app.get("/api/trap/report/{ip}")
+async def trap_report(ip: str) -> dict[str, Any]:
+    """給這個來源網路業者的英文檢舉信（收件人是登記的檢舉信箱）。只準備，不會寄；屋主自己寄。"""
+    if not guard.known(ip):
+        try:
+            await asyncio.wait_for(_guard_lookup(ip), 12)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        return trap.report(ip, guard.info.get(ip))
+    except KeyError:
+        raise HTTPException(404, "陷阱裡沒有這個來源") from None
 
 
 @app.post("/api/guard/mine")
