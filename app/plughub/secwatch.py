@@ -304,6 +304,15 @@ class SecWatch:
         probe = (self.hub.store.data.get("net_probe") or {}).get(self.hub.router.canon(key)) or {}
         return probe.get("guess") or h.get("vendor") or name
 
+    def _dev_name(self, key: str) -> str:
+        """被擋的裝置（IP 或 MAC）的名字：插座用 App 裡取的名字，其他用網路頁的名字或猜的。"""
+        plugs = [self.hub.name(p) for p in self.hub.plugs.values() if getattr(p, "host", None) == key]
+        if plugs:
+            return "、".join(dict.fromkeys(plugs))
+        if ":" in key:
+            return self._name(key, {"name": self.hub.router.name_of(self.hub.router.canon(key))})
+        return self.hub.netwatch.ip_names().get(key) or key
+
     # ---- 網路：掃描 ----
     def _targets(self) -> dict[str, str]:
         plugs = {p.host for p in self.hub.plugs.values() if getattr(p, "host", None)}
@@ -426,9 +435,8 @@ class SecWatch:
         today = date.today().isoformat()
         pc = self.s["pc"]
         pc_add(pc, counts, today)
-        names = self.hub.netwatch.ip_names()
         for k, n, usual in pc_spikes(pc["days"], today):
-            name = names.get(k) or (r.name_of(r.canon(k)) if ":" in k else k)
+            name = self._dev_name(k)
             self.add("callout", f"callout-{k}-{today}", f"{name} 今天一直想上網",
                      f"被路由器擋掉 {n} 次，平常一天大約 {round(usual)} 次。可能是韌體在找雲端，也可能是被入侵在往外連", where=self.where(k))
         self.save()
@@ -482,8 +490,6 @@ class SecWatch:
         ports = self.s["ports"] or {}
         hosts = sorted((ports.get("hosts") or {}).items(), key=lambda kv: [int(x) for x in kv[1]["ip"].split(".")])
         pc = self.s["pc"].get("days") or {}
-        names = self.hub.netwatch.ip_names()
-        r = self.hub.router
         today = date.today().isoformat()
         blocked = sorted(((k, n) for k, n in (pc.get(today) or {}).items()), key=lambda x: -x[1])
         return {
@@ -494,7 +500,7 @@ class SecWatch:
                       "hosts": [{"ip": h["ip"], "name": self._name(key, h), "where": self.where(key), "ports": [[p, RISKY.get(p) or svc or proto, p in RISKY] for p, proto, svc in h["ports"]]} for key, h in hosts if h["ports"]]},
             "versions": {**(self.s["versions"] or {}), "busy": self.cve_busy},
             "cve": (self.s["cve"] or {}).get("items") or [],
-            "blocked": [{"name": names.get(k) or (r.name_of(r.canon(k)) if ":" in k else k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
+            "blocked": [{"name": self._dev_name(k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
         }
 
     def summary(self) -> dict[str, Any]:
