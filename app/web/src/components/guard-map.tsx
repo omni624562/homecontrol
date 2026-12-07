@@ -1,0 +1,76 @@
+import { useEffect, useMemo, useState } from "react";
+import { geoNaturalEarth1, geoPath } from "d3-geo";
+import { feature } from "topojson-client";
+import type { GeometryCollection, Topology } from "topojson-specification";
+import land110 from "world-atlas/land-110m.json";
+import { api } from "@/lib/api";
+
+// 安全頁：敲門的來源大概在世界哪裡（後端用樹莓派上的 DB-IP 離線資料庫查，IP 不送出去）
+
+interface Pt { lat: number; lon: number; city: string | null; country: string | null; n: number; ips: number; orgs: string[]; tags: string[] }
+interface MapData { ready: boolean; busy: boolean; error: string | null; points: Pt[] }
+
+const W = 960, H = 470;
+const HOME: [number, number] = [121.5, 25.05];
+const DOT: Record<string, string> = { maybe_mine: "fill-amber-500", research: "fill-blue-500", scan: "fill-orange-500", cloud: "fill-zinc-500" };
+
+const topo = land110 as unknown as Topology<{ land: GeometryCollection }>;
+const proj = geoNaturalEarth1().fitExtent([[4, 4], [W - 4, H - 4]], { type: "Sphere" });
+const path = geoPath(proj);
+const LAND = path(feature(topo, topo.objects.land)) || "";
+const SPHERE = path({ type: "Sphere" }) || "";
+
+export default function GuardMap({ days }: { days: number }) {
+  const [d, setD] = useState<MapData | null>(null);
+  const [sel, setSel] = useState<Pt | null>(null);
+  useEffect(() => { api<MapData>("GET", `/api/guard/map?days=${days}`).then(setD).catch(() => {}); }, [days]);
+  const max = useMemo(() => Math.max(1, ...(d?.points || []).map((p) => p.n)), [d]);
+  const home = proj(HOME);
+  if (!d) return <div className="h-48 animate-pulse rounded-xl bg-muted" />;
+  if (!d.ready) return <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">{d.busy ? "正在下載 IP 位置資料庫（約 60 MB），好了地圖就會出現。" : d.error ? `IP 位置資料庫還沒下載好：${d.error}` : "IP 位置資料庫幾分鐘內會下載，好了地圖就會出現。"}</p>;
+
+  const top = sel ? [sel] : d.points.slice(0, 5);
+  return (
+    <div className="overflow-hidden rounded-xl border bg-card">
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label="敲門的來源在世界地圖上的位置">
+        <path d={SPHERE} className="fill-sky-50 dark:fill-sky-950/30" />
+        <path d={LAND} className="fill-muted stroke-border" strokeWidth={0.5} />
+        {home && (
+          <g transform={`translate(${home[0]},${home[1]})`}>
+            <circle r={5} className="fill-emerald-600" />
+            <circle r={9} className="fill-none stroke-emerald-600" strokeWidth={1.5} />
+          </g>
+        )}
+        {d.points.map((p) => {
+          const xy = proj([p.lon, p.lat]);
+          if (!xy) return null;
+          const r = 3 + 11 * Math.sqrt(p.n / max);
+          const tag = p.tags.includes("maybe_mine") ? "maybe_mine" : p.tags.includes("research") && p.tags.length === 1 ? "research" : p.tags.includes("scan") ? "scan" : "cloud";
+          return (
+            <circle key={`${p.lat},${p.lon}`} cx={xy[0]} cy={xy[1]} r={r} className={`${DOT[tag]} cursor-pointer opacity-75 hover:opacity-100`}
+              stroke={sel === p ? "currentColor" : "white"} strokeWidth={sel === p ? 2 : 0.8} onClick={() => setSel(sel === p ? null : p)}>
+              <title>{`${p.city || ""} ${p.country || ""}・${p.n} 次・${p.orgs.join("、")}`}</title>
+            </circle>
+          );
+        })}
+      </svg>
+      <div className="border-t px-4 py-3 text-sm sm:px-5">
+        {d.points.length ? (
+          <ul className="space-y-1">
+            {top.map((p) => (
+              <li key={`${p.lat},${p.lon}`} className="flex gap-3">
+                <span className="w-32 shrink-0 truncate font-medium">{[p.city, p.country].filter(Boolean).join("・") || "不知道"}</span>
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.orgs.join("、")}{p.ips > 1 ? `（${p.ips} 個 IP）` : ""}</span>
+                <span className="tabular-nums">{p.n} 次</span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-muted-foreground">這段時間沒有外面的來源。</p>}
+      </div>
+      <p className="border-t px-4 py-2.5 text-xs leading-relaxed text-muted-foreground sm:px-5">
+        綠點是家裡；點圓點看是誰。只到城市，大多是租來的雲端主機，位置是機房，不是人在哪裡。
+        IP 位置在樹莓派上查，不會送出去・<a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline">IP Geolocation by DB-IP</a>
+      </p>
+    </div>
+  );
+}

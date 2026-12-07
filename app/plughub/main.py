@@ -56,6 +56,7 @@ GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證�
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
 GET  /api/netwatch          網路監測（健康、設定被改、外網品質、AdGuard）；POST /api/netwatch/check 重新檢查、
                             POST /api/netwatch/accept {"id"} 這是我改的、GET/POST /api/todo/snooze 首頁鈴鐺先不用提醒、POST /api/netwatch/speedtest 現在測速
+GET  /api/guard/map?days=   敲門的來源在世界地圖上的位置（離線 IP 位置資料庫）
 GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/run {"what": scan/cve} 現在掃
 POST /api/backup            立刻備份 data/
 
@@ -1156,6 +1157,16 @@ def guard_stats(days: int = 1) -> dict[str, Any]:
     for ip in guard.unlooked(days):
         _guard_want(ip)
     return guard.stats(days)
+
+
+@app.get("/api/guard/map")
+def guard_map(days: int = 7) -> dict[str, Any]:
+    """敲門的來源大概在哪裡（安全頁的世界地圖）：用樹莓派上的 DB-IP 離線資料庫查，不送 IP 出去。"""
+    from . import geoip
+
+    st = guard.stats(days)
+    return {"ready": hub.geo.ready, "busy": hub.geo.busy, "error": hub.geo.error,
+            "points": geoip.points(st.get("sources") or [], hub.geo) if hub.geo.ready else []}
 
 
 @app.post("/api/guard/mine")

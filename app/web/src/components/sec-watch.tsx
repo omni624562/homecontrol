@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bug, Loader2, Radar, ShieldAlert, Unplug } from "lucide-react";
+import { Bug, Loader2, MapPin, Radar, ShieldAlert, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { SCard, SRow } from "@/components/settings-rows";
 import { Button } from "@/components/ui/button";
@@ -9,15 +9,15 @@ import { cn } from "@/lib/utils";
 
 // 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
 
-interface Finding { t: number; kind: string; title: string; detail: string; link?: string }
+interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string }
 interface SecData {
   since: number;
   kinds: { id: string; label: string; notify: boolean; n: number }[];
   findings: Finding[];
-  ports: { at?: number; count?: number; busy: boolean; error?: string | null; hosts: { ip: string; name: string; ports: [number, string, boolean][] }[] };
+  ports: { at?: number; count?: number; busy: boolean; error?: string | null; hosts: { ip: string; name: string; where?: string | null; ports: [number, string, boolean][] }[] };
   versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
   cve: { id: string; score: number | null; desc: string; published: string; model: string }[];
-  blocked: { name: string; n: number }[];
+  blocked: { name: string; n: number; where?: string | null }[];
 }
 
 const when = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -73,6 +73,7 @@ export function SecWatchView() {
                     <span className="text-xs text-muted-foreground">{when(f.t)}・{label[f.kind]}</span>
                   </div>
                   <div className="text-sm leading-relaxed text-muted-foreground">{f.detail}</div>
+                  {f.where && <div className="text-sm"><MapPin className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" aria-hidden />{f.where}</div>}
                   {f.link && <a href={f.link.replace(/^\//, "")} className="text-sm text-primary hover:underline">看錄影</a>}
                 </li>
               ))}
@@ -86,7 +87,7 @@ export function SecWatchView() {
             <ul className="divide-y">
               {d.blocked.map((b) => (
                 <li key={b.name} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
-                  <span className="min-w-0 flex-1 truncate">{b.name}</span>
+                  <span className="min-w-0 flex-1"><span className="block truncate">{b.name}</span>{b.where && <span className="block truncate text-xs text-muted-foreground">{b.where}</span>}</span>
                   <span className="tabular-nums text-muted-foreground">{b.n.toLocaleString()} 次</span>
                 </li>
               ))}
@@ -108,7 +109,7 @@ export function SecWatchView() {
             <ul className="divide-y border-t">
               {p.hosts.map((h) => (
                 <li key={h.ip} className="px-4 py-2.5 sm:px-5">
-                  <div className="flex items-baseline gap-2"><span className="min-w-0 truncate font-medium">{h.name}</span><span className="text-xs tabular-nums text-muted-foreground">{h.ip}</span></div>
+                  <div className="flex flex-wrap items-baseline gap-x-2"><span className="min-w-0 truncate font-medium">{h.name}</span><span className="text-xs tabular-nums text-muted-foreground">{h.ip}</span>{h.where && <span className="text-xs text-muted-foreground">{h.where}</span>}</div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {h.ports.map(([port, what, risky]) => (
                       <span key={port} className={cn("rounded-md px-1.5 py-0.5 text-xs tabular-nums", risky ? "bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-300" : "bg-muted text-muted-foreground")}>

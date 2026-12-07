@@ -78,3 +78,39 @@ def test_night_groups():
     g = sw.night_groups(v, 0.8, now)
     assert [x["id"] for x in g[0]] == ["1", "2", "5"]
     assert sw.night_of(ts("2026-12-06 01:30")) == "2026-12-05"
+
+
+def test_geo_points_and_months():
+    from datetime import date
+
+    from plughub import geoip
+
+    class FakeGeo:
+        def lookup(self, ip):
+            return {"1.1.1.1": {"lat": 35.68, "lon": 139.69, "city": "Tokyo", "country": "JP"},
+                    "1.1.1.2": {"lat": 35.69, "lon": 139.7, "city": "Tokyo", "country": "JP"}}.get(ip)
+
+    src = [{"org": "A", "ips": ["1.1.1.1", "1.1.1.2"], "n": 10, "tag": "scan"},
+           {"org": "Me", "ips": ["1.1.1.1"], "n": 50, "tag": "mine"},  # 家人不畫
+           {"org": "B", "ips": ["9.9.9.9"], "n": 3, "tag": "cloud"}]  # 查不到
+    pts = geoip.points(src, FakeGeo())
+    assert len(pts) == 1 and pts[0]["n"] == 10 and pts[0]["ips"] == 2 and pts[0]["orgs"] == ["A"]
+    assert geoip.months_back(date(2026, 1, 3)) == ["2026-01", "2025-12"]
+
+
+def test_where_text():
+    from types import SimpleNamespace
+
+    router = SimpleNamespace(
+        canon=lambda m: m.upper(),
+        clients={"AA:BB": {"ip": "10.0.2.5", "node": "N1", "wired": False, "band": "5G", "rssi": -61},
+                 "CC:DD": {"ip": "10.0.2.6", "node": "N1", "wired": True}},
+        nodes=[{"mac": "N1", "model": "RT-BE92U", "main": True}])
+    fp = {"rooms": [{"name": "客廳", "pts": [[0, 0], [100, 0], [100, 100], [0, 100]]}, {"name": "主臥", "pts": [[200, 0], [300, 0], [300, 100], [200, 100]]}],
+          "aps": [{"id": "a1", "name": "主路由器", "node": "N1"}],
+          "items": {"ap:a1": {"x": 50, "y": 50}, "CC:DD": {"x": 250, "y": 50}}}
+    hub = SimpleNamespace(router=router, store=SimpleNamespace(data={"floorplan": fp}))
+    w = sw.SecWatch.where(SimpleNamespace(hub=hub), "aa:bb")
+    assert w == "連主路由器（客廳）・5G Wi-Fi 訊號 -61"
+    assert sw.SecWatch.where(SimpleNamespace(hub=hub), "10.0.2.6") == "地圖上放在主臥"
+    assert sw.SecWatch.where(SimpleNamespace(hub=hub), "10.0.2.99") is None
