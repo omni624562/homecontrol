@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { geoNaturalEarth1, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import land110 from "world-atlas/land-110m.json";
 import { ZoomPan, type V } from "@/components/zoom-pan";
+import { gmap } from "@/lib/gmap";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+const StreetMap = lazy(() => import("@/components/street-map"));
 
 // 安全頁：敲門的來源大概在世界哪裡（後端用樹莓派上的 DB-IP 離線資料庫查，IP 不送出去）
 
@@ -27,10 +31,16 @@ const FINE: [number, () => Promise<string>][] = [
   [4, () => import("world-atlas/land-50m.json").then(toPath)],
 ];
 const SPHERE = path({ type: "Sphere" }) || "";
+const tagOf = (p: Pt) => (p.tags.includes("maybe_mine") ? "maybe_mine" : p.tags.includes("research") && p.tags.length === 1 ? "research" : p.tags.includes("scan") ? "scan" : "cloud");
+type Mode = "world" | "street";
+const MODE_KEY = "guard-map-mode";
+const readMode = (): Mode => { try { return localStorage.getItem(MODE_KEY) === "street" ? "street" : "world"; } catch { return "world"; } };
 
 export default function GuardMap({ days }: { days: number }) {
   const [d, setD] = useState<MapData | null>(null);
   const [sel, setSel] = useState<Pt | null>(null);
+  const [mode, setModeRaw] = useState<Mode>(readMode);
+  const setMode = (m: Mode) => { setModeRaw(m); try { localStorage.setItem(MODE_KEY, m); } catch { /* 無痕模式 */ } };
   const [view, setView] = useState<V>({ s: 1, x: 0, y: 0 });
   const k = view.s; // 放大幾倍：圓點、線跟著縮小，放大後不會糊成一團
   const [land, setLand] = useState<Record<number, string>>({});
@@ -51,6 +61,15 @@ export default function GuardMap({ days }: { days: number }) {
   const top = sel ? [sel] : d.points.slice(0, 5);
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex items-center gap-1 border-b px-2 py-1.5" role="group" aria-label="地圖">
+        {([["world", "世界（不連外）"], ["street", "街道（OpenStreetMap）"]] as [Mode, string][]).map(([m, t]) => (
+          <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
+            className={cn("rounded-full px-3 py-1 text-sm", mode === m ? "bg-muted font-semibold" : "text-muted-foreground hover:text-foreground")}>{t}</button>
+        ))}
+      </div>
+      {mode === "street" ? (
+        <Suspense fallback={<div className="aspect-[960/470] w-full animate-pulse bg-muted" />}><StreetMap points={d.points} tagOf={tagOf} /></Suspense>
+      ) : (
       <ZoomPan className="aspect-[960/470] w-full" max={MAX_ZOOM} apply={false} onView={setView}>
       <svg viewBox={`${view.x * W} ${view.y * H} ${W / k} ${H / k}`} className="block h-auto w-full" role="img" aria-label="敲門的來源在世界地圖上的位置">
         <path d={SPHERE} className="fill-sky-50 dark:fill-sky-950/30" />
@@ -65,7 +84,7 @@ export default function GuardMap({ days }: { days: number }) {
           const xy = proj([p.lon, p.lat]);
           if (!xy) return null;
           const r = (3 + 11 * Math.sqrt(p.n / max)) / Math.sqrt(k);
-          const tag = p.tags.includes("maybe_mine") ? "maybe_mine" : p.tags.includes("research") && p.tags.length === 1 ? "research" : p.tags.includes("scan") ? "scan" : "cloud";
+          const tag = tagOf(p);
           return (
             <circle key={`${p.lat},${p.lon}`} cx={xy[0]} cy={xy[1]} r={r} className={`${DOT[tag]} cursor-pointer opacity-75 hover:opacity-100`}
               stroke={sel === p ? "currentColor" : "white"} strokeWidth={(sel === p ? 2 : 0.8) / k} onClick={() => setSel(sel === p ? null : p)}>
@@ -75,6 +94,7 @@ export default function GuardMap({ days }: { days: number }) {
         })}
       </svg>
       </ZoomPan>
+      )}
       <div className="border-t px-4 py-3 text-sm sm:px-5">
         {d.points.length ? (
           <ul className="space-y-1">
@@ -83,13 +103,14 @@ export default function GuardMap({ days }: { days: number }) {
                 <span className="w-44 shrink-0 truncate font-medium">{[p.city, p.country].filter(Boolean).join("・") || "不知道"}</span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.orgs.join("、")}{p.ips > 1 ? `（${p.ips} 個 IP）` : ""}</span>
                 <span className="tabular-nums">{p.n} 次</span>
+                <a href={gmap(p)} target="_blank" rel="noreferrer" className="shrink-0 text-primary hover:underline">Google 地圖</a>
               </li>
             ))}
           </ul>
         ) : <p className="text-muted-foreground">這段時間沒有外面的來源。</p>}
       </div>
       <p className="border-t px-4 py-2.5 text-xs leading-relaxed text-muted-foreground sm:px-5">
-        綠點是家裡；點圓點看是誰。兩指、滑鼠滾輪或點兩下放大（最多 60 倍，放大後海岸線會變細），放大後拖曳移動。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。
+        綠點是家裡；點圓點看是誰。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍，放大後海岸線會變細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。
         IP 位置在樹莓派上查，不會送出去・<a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline">IP Geolocation by DB-IP</a>
       </p>
     </div>
