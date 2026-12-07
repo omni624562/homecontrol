@@ -3,7 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { gmap } from "@/lib/gmap";
 
-// 安全頁的街道地圖（OpenStreetMap）：要家人選了才載入，地圖圖片從 OpenStreetMap 下載（它會知道看的是哪一區）
+// 安全頁的街道地圖（OpenStreetMap）：要家人選了才載入，地圖圖片從 OpenStreetMap 下載（它會知道看的是哪一區、和這個網站的位址）
 
 export interface StreetPt { lat: number; lon: number; city: string | null; country: string | null; n: number; ips: number; orgs: string[]; tags: string[] }
 
@@ -19,8 +19,10 @@ export default function StreetMap({ points, tagOf }: { points: StreetPt[]; tagOf
   useEffect(() => {
     if (!el.current || map.current) return;
     const m = L.map(el.current, { worldCopyJump: true, minZoom: 1, maxZoom: 18 }).setView([30, 40], 2);
+    // OpenStreetMap 規定要帶網頁來源，App 預設不送（no-referrer）會被擋成「Access blocked」：這裡只送網站位址，不送頁面路徑
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
+      referrerPolicy: "strict-origin-when-cross-origin",
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
     }).addTo(m);
     L.circleMarker(HOME, { radius: 6, color: "#fff", weight: 2, fillColor: "#059669", fillOpacity: 1 }).bindTooltip("家").addTo(m);
