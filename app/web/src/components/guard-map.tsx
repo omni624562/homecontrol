@@ -3,6 +3,7 @@ import { geoNaturalEarth1, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import land110 from "world-atlas/land-110m.json";
+import { ZoomPan } from "@/components/zoom-pan";
 import { api } from "@/lib/api";
 
 // 安全頁：敲門的來源大概在世界哪裡（後端用樹莓派上的 DB-IP 離線資料庫查，IP 不送出去）
@@ -23,6 +24,7 @@ const SPHERE = path({ type: "Sphere" }) || "";
 export default function GuardMap({ days }: { days: number }) {
   const [d, setD] = useState<MapData | null>(null);
   const [sel, setSel] = useState<Pt | null>(null);
+  const [k, setK] = useState(1); // 放大幾倍：圓點、線跟著縮小，放大後不會糊成一團
   useEffect(() => { api<MapData>("GET", `/api/guard/map?days=${days}`).then(setD).catch(() => {}); }, [days]);
   const max = useMemo(() => Math.max(1, ...(d?.points || []).map((p) => p.n)), [d]);
   const home = proj(HOME);
@@ -32,11 +34,12 @@ export default function GuardMap({ days }: { days: number }) {
   const top = sel ? [sel] : d.points.slice(0, 5);
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
+      <ZoomPan className="aspect-[960/470] w-full" max={10} onScale={setK}>
       <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label="敲門的來源在世界地圖上的位置">
         <path d={SPHERE} className="fill-sky-50 dark:fill-sky-950/30" />
-        <path d={LAND} className="fill-muted stroke-border" strokeWidth={0.5} />
+        <path d={LAND} className="fill-muted stroke-border" strokeWidth={0.5 / k} />
         {home && (
-          <g transform={`translate(${home[0]},${home[1]})`}>
+          <g transform={`translate(${home[0]},${home[1]}) scale(${1 / k})`}>
             <circle r={5} className="fill-emerald-600" />
             <circle r={9} className="fill-none stroke-emerald-600" strokeWidth={1.5} />
           </g>
@@ -44,16 +47,17 @@ export default function GuardMap({ days }: { days: number }) {
         {d.points.map((p) => {
           const xy = proj([p.lon, p.lat]);
           if (!xy) return null;
-          const r = 3 + 11 * Math.sqrt(p.n / max);
+          const r = (3 + 11 * Math.sqrt(p.n / max)) / Math.sqrt(k);
           const tag = p.tags.includes("maybe_mine") ? "maybe_mine" : p.tags.includes("research") && p.tags.length === 1 ? "research" : p.tags.includes("scan") ? "scan" : "cloud";
           return (
             <circle key={`${p.lat},${p.lon}`} cx={xy[0]} cy={xy[1]} r={r} className={`${DOT[tag]} cursor-pointer opacity-75 hover:opacity-100`}
-              stroke={sel === p ? "currentColor" : "white"} strokeWidth={sel === p ? 2 : 0.8} onClick={() => setSel(sel === p ? null : p)}>
+              stroke={sel === p ? "currentColor" : "white"} strokeWidth={(sel === p ? 2 : 0.8) / k} onClick={() => setSel(sel === p ? null : p)}>
               <title>{`${p.city || ""} ${p.country || ""}・${p.n} 次・${p.orgs.join("、")}`}</title>
             </circle>
           );
         })}
       </svg>
+      </ZoomPan>
       <div className="border-t px-4 py-3 text-sm sm:px-5">
         {d.points.length ? (
           <ul className="space-y-1">
@@ -68,7 +72,7 @@ export default function GuardMap({ days }: { days: number }) {
         ) : <p className="text-muted-foreground">這段時間沒有外面的來源。</p>}
       </div>
       <p className="border-t px-4 py-2.5 text-xs leading-relaxed text-muted-foreground sm:px-5">
-        綠點是家裡；點圓點看是誰。只到城市，大多是租來的雲端主機，位置是機房，不是人在哪裡。
+        綠點是家裡；點圓點看是誰。兩指、滑鼠滾輪或點兩下放大（最多 10 倍），放大後拖曳移動。只到城市，大多是租來的雲端主機，位置是機房，不是人在哪裡。
         IP 位置在樹莓派上查，不會送出去・<a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline">IP Geolocation by DB-IP</a>
       </p>
     </div>
