@@ -220,19 +220,21 @@ class SecWatch:
         tmp.replace(self.path)
 
     # ---- 記一筆 ----
-    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high") -> bool:
+    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high", where: str | None = None) -> bool:
         if key in self.s["keys"]:
             return False
         self.s["keys"] = (self.s["keys"] + [key])[-2000:]
         f = {"t": round(time.time()), "kind": kind, "title": title, "detail": detail}
         if link:
             f["link"] = link
+        if where:
+            f["where"] = where
         self.s["findings"] = (self.s["findings"] + [f])[-FIND_KEEP:]
         _LOGGER.info("安全巡查：%s・%s", title, detail)
         if self.s["notify"].get(kind):
             if link:
                 self.hub.notifier.mark("door", link)
-            self.hub.notifier.send(title, detail, priority)
+            self.hub.notifier.send(title, f"{detail}・位置：{where}" if where else detail, priority)
         self.save()
         return True
 
@@ -253,12 +255,54 @@ class SecWatch:
             self._pc_at = now
             await self._pcontrols()
         up = now - self._started
+        if up > 120 and not self.hub.geo.busy and not self.hub.geo.path.exists():
+            self.hub._spawn(self.hub.geo.refresh())  # 安全頁地圖用的 IP 位置資料庫：第一次開機就下載
         last_scan = (self.s["ports"] or {}).get("at") or 0
         dt = datetime.now()
         if not self.scan_busy and up > 300 and (not last_scan or (dt.weekday() == SCAN_WEEKDAY and dt.hour == SCAN_HOUR and now - last_scan > 6 * 86400)):
             self.hub._spawn(self.scan())
         if not self.cve_busy and up > 600 and now - ((self.s["cve"] or {}).get("at") or 0) > CVE_EVERY:
             self.hub._spawn(self.check_versions())
+
+    # ---- 家裡的位置：在地圖上的房間，或連在哪台基地台 ----
+    def where(self, key: str) -> str | None:
+        """裝置（MAC 或 IP）在家裡哪裡：地圖上放了就說房間；不然說連哪台基地台（基地台在哪個房間）、有線還是哪個 Wi-Fi。"""
+        from .zones import inside
+
+        r = self.hub.router
+        mac = r.canon(key) if ":" in key else next((m for m, c in r.clients.items() if c.get("ip") == key), None)
+        if mac is None:
+            return None
+        fp = self.hub.store.data.get("floorplan") or {}
+        rooms = fp.get("rooms") or []
+        items = fp.get("items") or {}
+
+        def room_at(it: dict[str, Any] | None) -> str | None:
+            if not it or it.get("x") is None:
+                return None
+            pt = (it["x"], it["y"])
+            return next((rm.get("name") for rm in rooms if rm.get("pts") and inside(pt, rm["pts"])), None)
+
+        placed = room_at(items.get(mac))
+        if placed:
+            return f"地圖上放在{placed}"
+        c = r.clients.get(mac) or {}
+        node = next((n for n in r.nodes if n["mac"] == c.get("node")), None)
+        if not node:
+            return None
+        ap = next((a for a in fp.get("aps") or [] if a.get("node") == node["mac"]), None)
+        ap_name = (ap or {}).get("name") or node.get("model") or node["mac"]
+        ap_room = room_at(items.get(f"ap:{ap['id']}")) if ap else None
+        link = "有線" if c.get("wired") else f"{c.get('band') or ''} Wi-Fi".strip() + (f" 訊號 {c['rssi']}" if c.get("rssi") else "")
+        return f"連{ap_name}{f'（{ap_room}）' if ap_room else ''}・{link}"
+
+    def _name(self, key: str, h: dict[str, Any]) -> str:
+        """掃描結果的裝置名稱：路由器只給 MAC 的，改用網路頁猜的名字（例如「Foscam 攝影機」）或網卡廠商。"""
+        name = h.get("name") or h.get("ip") or key
+        if ":" not in name:
+            return name
+        probe = (self.hub.store.data.get("net_probe") or {}).get(self.hub.router.canon(key)) or {}
+        return probe.get("guess") or h.get("vendor") or name
 
     # ---- 網路：掃描 ----
     def _targets(self) -> dict[str, str]:
@@ -283,16 +327,17 @@ class SecWatch:
             for ip, h in found.items():
                 key = h["mac"] or ip
                 hosts[key] = {**h, "ip": ip, "name": targets.get(ip) or h.get("vendor") or ip}
+                hosts[key]["name"] = self._name(key, hosts[key])
             base = self.s["port_base"]
             new, risky = port_diff(base, hosts)
             day = date.today().isoformat()
             for key, ports in risky:
                 h = hosts[key]
                 self.add("ports", f"ports-risky-{key}-{'-'.join(str(p[0]) for p in ports)}", f"{h['name']} 開著要注意的埠",
-                         f"{h['ip']}：{port_text(ports)}。如果用不到，最好關掉或只讓特定電腦連")
+                         f"{h['ip']}：{port_text(ports)}。如果用不到，最好關掉或只讓特定電腦連", where=self.where(key))
             for key, ports in new:
                 h = hosts[key]
-                self.add("ports", f"ports-new-{key}-{day}", f"{h['name']} 多開了埠", f"{h['ip']}：{port_text(ports)}。是你裝了新東西就沒關係")
+                self.add("ports", f"ports-new-{key}-{day}", f"{h['name']} 多開了埠", f"{h['ip']}：{port_text(ports)}。是你裝了新東西就沒關係", where=self.where(key))
             for key, h in hosts.items():
                 base[key] = [f"{p}/{proto}" for p, proto, _ in h["ports"]]
             self.s["ports"] = {"at": time.time(), "count": len(targets), "hosts": hosts}
@@ -385,7 +430,7 @@ class SecWatch:
         for k, n, usual in pc_spikes(pc["days"], today):
             name = names.get(k) or (r.name_of(r.canon(k)) if ":" in k else k)
             self.add("callout", f"callout-{k}-{today}", f"{name} 今天一直想上網",
-                     f"被路由器擋掉 {n} 次，平常一天大約 {round(usual)} 次。可能是韌體在找雲端，也可能是被入侵在往外連")
+                     f"被路由器擋掉 {n} 次，平常一天大約 {round(usual)} 次。可能是韌體在找雲端，也可能是被入侵在往外連", where=self.where(k))
         self.save()
 
     # ---- 攝影機：半夜進門 ----
@@ -435,7 +480,7 @@ class SecWatch:
     # ---- 給畫面、給巡家 ----
     def status(self) -> dict[str, Any]:
         ports = self.s["ports"] or {}
-        hosts = sorted((ports.get("hosts") or {}).values(), key=lambda h: [int(x) for x in h["ip"].split(".")])
+        hosts = sorted((ports.get("hosts") or {}).items(), key=lambda kv: [int(x) for x in kv[1]["ip"].split(".")])
         pc = self.s["pc"].get("days") or {}
         names = self.hub.netwatch.ip_names()
         r = self.hub.router
@@ -446,10 +491,10 @@ class SecWatch:
             "kinds": [{"id": k, "label": v, "notify": bool(self.s["notify"].get(k)), "n": sum(1 for f in self.s["findings"] if f["kind"] == k)} for k, v in KINDS.items()],
             "findings": list(reversed(self.s["findings"][-60:])),
             "ports": {"at": ports.get("at"), "count": ports.get("count"), "busy": self.scan_busy, "error": self.scan_error,
-                      "hosts": [{"ip": h["ip"], "name": h["name"], "ports": [[p, RISKY.get(p) or svc or proto, p in RISKY] for p, proto, svc in h["ports"]]} for h in hosts if h["ports"]]},
+                      "hosts": [{"ip": h["ip"], "name": self._name(key, h), "where": self.where(key), "ports": [[p, RISKY.get(p) or svc or proto, p in RISKY] for p, proto, svc in h["ports"]]} for key, h in hosts if h["ports"]]},
             "versions": {**(self.s["versions"] or {}), "busy": self.cve_busy},
             "cve": (self.s["cve"] or {}).get("items") or [],
-            "blocked": [{"name": names.get(k) or (r.name_of(r.canon(k)) if ":" in k else k), "n": n} for k, n in blocked[:15]],
+            "blocked": [{"name": names.get(k) or (r.name_of(r.canon(k)) if ":" in k else k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
         }
 
     def summary(self) -> dict[str, Any]:

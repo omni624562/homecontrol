@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { GuardRows } from "@/components/guard-rows";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+const GuardMap = lazy(() => import("@/components/guard-map"));
 
 // 設定 → 安全 → 外面的連線：先一句話結論，再看誰在敲門（依單位）、在找什麼、家人登入、什麼時候來的
 // 每一筆紀錄、封鎖中、Claude 判讀收在最下面（GuardRows）
@@ -133,6 +135,10 @@ export function GuardStatsView() {
         </Box>
 
         <div className="space-y-4">
+          <section>
+            <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
+            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} /></Suspense>
+          </section>
           <Box title="他們在找什麼" pad>
             {s.cats.length ? s.cats.map((c) => (
               <div key={c.key} className="space-y-1">
