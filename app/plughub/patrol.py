@@ -123,6 +123,7 @@ class Patrol:
                                           for e in hub.store.data.get("net_events") or [] if (e.get("start") or 0) >= day]
         if "network" in c["items"]:
             out["network_watch"] = hub.netwatch.summary()
+            out["security_watch"] = hub.secwatch.summary()
         if "weather" in c["items"]:
             w = (hub.snapshot().get("calendar") or {}).get("weather") or {}
             tomorrow = (date.today() + timedelta(days=1)).isoformat()

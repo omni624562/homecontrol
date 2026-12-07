@@ -46,6 +46,7 @@ from .localinfo import LocalInfo
 from .weather import Weather
 from .router import Router
 from .netwatch import NetWatch
+from .secwatch import SecWatch
 from .store import Store
 
 _LOGGER = logging.getLogger(__name__)
@@ -284,6 +285,7 @@ class Hub(PresenceMixin, OwedMixin):
                              str(store.dir / "router_known_hosts"), self._on_router)
         self._router_sig: Any = None
         self.netwatch = NetWatch(self, store.dir)  # 網路監測：健康、設定被改回去、外網品質、AdGuard
+        self.secwatch = SecWatch(self, store.dir)  # 安全巡查（試用中）：掃埠、漏洞、被擋的裝置、半夜進門、徘徊
         self._probe_fast = 0.0  # 在這個時間之前，手機問得比較勤（門口剛看到人）
         self._probe_at = 0.0  # 上次直接問家人手機（ARP）的時間
         self._probe_busy = False
@@ -472,6 +474,7 @@ class Hub(PresenceMixin, OwedMixin):
             asyncio.create_task(self._loop(self._recorder_tick, 60)),
             asyncio.create_task(self._loop(self._wan_tick, netlog.WAN_EVERY)),
             asyncio.create_task(self._loop(self.netwatch.tick, 60)),
+            asyncio.create_task(self._loop(self.secwatch.tick, 60)),
             asyncio.create_task(self._loop(self._cast_tick, 5)),
         ]
 

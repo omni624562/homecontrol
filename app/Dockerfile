@@ -11,8 +11,8 @@ FROM python:3.12-slim
 ARG VERSION=dev
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Taipei PLUGHUB_DATA=/data PLUGHUB_VERSION=$VERSION
 WORKDIR /app
-# 讀路由器的連線裝置清單用（SSH 金鑰登入，只讀）
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*
+# 讀路由器的連線裝置清單用（SSH 金鑰登入，只讀）；nmap：安全巡查每週掃一次家裡裝置開的埠
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client nmap && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # 攝影機用的模型（認人、找臉、認是誰），下載後核對 SHA-256
