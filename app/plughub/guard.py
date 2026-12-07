@@ -67,7 +67,8 @@ CLOUD = ("microsoft", "google", "amazon", "aws", "digitalocean", "linode", "akam
          "choopa", "m247", "datacamp", "scaleway", "cloudflare", "huawei cloud", "ucloud", "constant company")
 
 KIND_TEXT = {"bait": "踩到誘餌網址", "unknown": "沒有通行證", "probe": "亂猜網址", "denied": "裝置沒被核准", "passkey": "指紋驗證失敗", "proof": "不是原本的瀏覽器",
-             "code": "驗證碼不對", "link": "連結無效", "ban": "封鎖", "login": "按指紋登入"}
+             "code": "驗證碼不對", "link": "連結無效", "ban": "封鎖", "login": "按指紋登入",
+             "trap": "掉進陷阱", "cred": "在陷阱裡試帳號密碼", "canary": "拿陷阱的假密碼回來用"}
 
 
 JUDGE_SYSTEM = """你是家用伺服器（家庭中控）的資安助手。使用者的伺服器剛擋下外面來的可疑連線，下面是最近的紀錄（JSON）。
@@ -353,6 +354,13 @@ class Guard:
         if device:
             self._strong.pop(device, None)
         self._add(ip, kind, device)
+        self.save()
+
+    def note(self, ip: str, kind: str, path: str | None = None) -> None:
+        """陷阱裡的來訪：記到紀錄和每日統計（地圖、分析才算得到），不計分、不封鎖（讓它在假網站裡多做一點）。"""
+        self._add(ip, kind, None, path)
+        if self.want and not self.known(ip):
+            self.want(ip)
         self.save()
 
     def fail(self, ip: str, kind: str, device: str | None = None, path: str | None = None) -> None:
