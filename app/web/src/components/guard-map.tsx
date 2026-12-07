@@ -110,7 +110,7 @@ export default function GuardMap({ days }: { days: number }) {
         ) : <p className="text-muted-foreground">這段時間沒有外面的來源。</p>}
       </div>
       <p className="border-t px-4 py-2.5 text-xs leading-relaxed text-muted-foreground sm:px-5">
-        綠點是家裡；點圓點看是誰。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍，放大後海岸線會變細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。
+        綠點是家裡；點圓點看是誰。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍，放大後海岸線會變細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區和這個網站的位址（它規定要帶）。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。
         IP 位置在樹莓派上查，不會送出去・<a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline">IP Geolocation by DB-IP</a>
       </p>
     </div>
