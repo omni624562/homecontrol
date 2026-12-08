@@ -248,14 +248,24 @@ class SecWatch:
         self.save()
         return True
 
-    def mark_false(self, kind: str, words: list[str], why: str) -> int:
-        """把已經記下的某幾筆標成誤報（紀錄留著，標題前面加「誤報：」）。"""
+    def mark_false(self, kind: str, words: list[str], reword) -> int:
+        """把已經記下的某幾筆標成誤報（紀錄留著，標題前面加「誤報：」），內容用 reword(原文) 改寫成實際發生的事。
+        以前標過、內容還是舊說法的也一起改寫。reword 回 None 就不動。"""
         n = 0
         for f in self.s["findings"]:
-            if f["kind"] == kind and not f["title"].startswith("誤報：") and any(w in f["detail"] for w in words):
+            if f["kind"] != kind:
+                continue
+            was = f["title"].startswith("誤報：")
+            if not was and not any(w in f["detail"] for w in words):
+                continue
+            text = reword(f["detail"])
+            if not was:
                 f["title"] = "誤報：" + f["title"]
-                f["detail"] += f"（{why}）"
-                n += 1
+            elif not text:
+                continue
+            if text:
+                f["detail"] = text
+            n += 1
         if n:
             self.save()
         return n
