@@ -33,6 +33,7 @@ t=0; for z in /sys/class/thermal/thermal_zone*/temp; do v=$(cat $z 2>/dev/null |
 echo "reboot=$([ -e /var/run/reboot-required ] && echo 1 || echo 0)"
 echo "uptime=$(cut -d' ' -f1 /proc/uptime)"
 echo "pass=$(cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | grep -iE '^\s*PasswordAuthentication' | head -1 | awk '{print tolower($2)}')"
+echo "l4t=$(dpkg-query -W -f='${Version}' nvidia-l4t-core 2>/dev/null)"
 echo "root=$(cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | grep -iE '^\s*PermitRootLogin' | head -1 | awk '{print tolower($2)}')"
 """
 
@@ -94,6 +95,7 @@ def jetson() -> dict:
         "uptime": num("uptime"),
         "ssh_password": kv.get("pass") or None,
         "ssh_root": kv.get("root") or None,
+        "l4t": kv.get("l4t") or None,
     }
 
 

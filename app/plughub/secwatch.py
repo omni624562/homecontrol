@@ -56,7 +56,8 @@ CVE_EVERY = 30 * 86400
 CVE_MIN = 7.0
 AI_BACK = 7 * 86400  # 打開「請 Claude 看」時，最近幾天還沒看過的也補看
 NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
-EXTRA_MODELS = ["Jetson Linux", "GS1200", "DiskStation Manager"]  # 型號從設定讀不到的：Jetson、Zyxel 交換器、Synology NAS
+DSM = "DiskStation Manager"
+EXTRA_MODELS = ["Jetson Linux", "GS1200", DSM]  # 型號從設定讀不到的：Jetson、Zyxel 交換器、Synology NAS
 PC_CMD = "iptables -L PControls -v -x -n"
 PC_EVERY = 3600
 PC_KEEP_DAYS = 21
@@ -261,7 +262,7 @@ class SecWatch:
         self.path = data_dir / "secwatch.json"
         self.s: dict[str, Any] = {"since": time.time(), "notify": {}, "findings": [], "keys": [], "ports": {}, "port_base": {},
                                   "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": [],
-                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}}
+                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}, "nas": []}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -332,6 +333,84 @@ class SecWatch:
         if n:
             self.save()
         return n
+
+    # ---- NAS：登入讀 DSM 版本（nasver.py）。密碼只在 secrets.json ----
+    def _secret_file(self) -> Path:
+        return self.path.parent / "secrets.json"
+
+    def _nas_pw(self) -> dict[str, str]:
+        try:
+            return json.loads(self._secret_file().read_text("utf-8")).get("nas_pw") or {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _nas_pw_set(self, url: str, pw: str | None) -> None:
+        path = self._secret_file()
+        try:
+            data = json.loads(path.read_text("utf-8"))
+        except Exception:  # noqa: BLE001
+            data = {}
+        pws = data.setdefault("nas_pw", {})
+        if pw is None:
+            pws.pop(url, None)
+        else:
+            pws[url] = pw
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), "utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(path)
+
+    async def nas_set(self, url: str, user: str, password: str) -> None:
+        """加一台 NAS（或換帳號密碼）：先登入試一次，成功才存。"""
+        from . import nasver  # noqa: PLC0415
+
+        url, user = nasver.clean_url(url), user.strip()
+        if not user or not password:
+            raise ValueError("帳號和密碼都要填")
+        info = await asyncio.to_thread(nasver.dsm_info, url, user, password)
+        self._nas_pw_set(url, password)
+        self.s["nas"] = [n for n in self.s["nas"] if n["url"] != url] + [{"url": url, "user": user, **info, "at": time.time(), "error": None}]
+        self._nas_judge()
+        self.save()
+
+    def nas_del(self, url: str) -> None:
+        self._nas_pw_set(url, None)
+        self.s["nas"] = [n for n in self.s["nas"] if n["url"] != url]
+        self._nas_judge()
+        self.save()
+
+    async def _nas_read(self) -> None:
+        from . import nasver  # noqa: PLC0415
+
+        pws = self._nas_pw()
+        for n in self.s["nas"]:
+            try:
+                n.update(await asyncio.to_thread(nasver.dsm_info, n["url"], n["user"], pws.get(n["url"]) or ""), at=time.time(), error=None)
+            except Exception as err:  # noqa: BLE001
+                n["error"] = str(err)[:200]
+                _LOGGER.info("讀 NAS（%s）版本失敗：%s", n["url"], err)
+
+    def _nas_judge(self) -> None:
+        """有 NAS 的版本了：DSM 的每個漏洞標上哪幾台會中（mine）；還沒補的記一筆（一台、一個版本一筆）。"""
+        from . import nasver  # noqa: PLC0415
+
+        nas = [n for n in self.s["nas"] if n.get("ver")]
+        for c in (self.s["cve"] or {}).get("items") or []:
+            if c.get("model") != DSM:
+                continue
+            c.pop("mine", None)
+            if nas:
+                got = {n["url"]: nasver.affected(c.get("desc") or "", tuple(n["ver"])) for n in nas}
+                c["mine"] = "hit" if any(v is True for v in got.values()) else "unknown" if any(v is None for v in got.values()) else "fixed"
+                c["hit"] = [u for u, v in got.items() if v is True]
+        for n in nas:
+            hit = [c for c in (self.s["cve"] or {}).get("items") or [] if n["url"] in (c.get("hit") or []) and (c.get("score") or 0) >= CVE_MIN]
+            n["hits"] = len(hit)
+            if hit:
+                top = max(c.get("score") or 0 for c in hit)
+                ids = "、".join(c["id"] for c in sorted(hit, key=lambda c: -(c.get("score") or 0))[:6]) + (f" 等 {len(hit)} 個" if len(hit) > 6 else "")
+                self.add("cve", f"nas-{n['url']}-{n['version']}-{len(hit)}", f"NAS {n['model']} 有 {len(hit)} 個還沒補的漏洞（最高 {top} 分）",
+                         f"現在是 DSM {n['version']}。{ids}。到 NAS 的 控制台 → 更新和還原 更新 DSM 就會補好", priority="default")
 
     def mark(self, t: int, title: str, v: str | None) -> None:
         """家人標一筆是「真的」還是「誤報」（None＝取消）。標成誤報的收到下面，紀錄留著。"""
@@ -606,6 +685,12 @@ class SecWatch:
             for m, vs in sorted(plug_fw.items()):
                 items.append({"what": f"插座 {m}", "ver": "、".join(sorted(vs)), "newer": None})
                 models.append(m)
+            await self._nas_read()
+            for n in self.s["nas"]:
+                items.append({"what": f"NAS {n.get('model') or ''}".strip(), "ver": f"DSM {n['version']}" if n.get("version") else "讀不到", "newer": None})
+            l4t = ((self.hub.netwatch._host() or {}).get("jetson") or {}).get("l4t")
+            if l4t:
+                items.append({"what": "Jetson（NVIDIA L4T）", "ver": l4t, "newer": None})
             models += EXTRA_MODELS
             cve = self.s["cve"]
             seen = set(cve.get("seen") or [])
@@ -646,6 +731,7 @@ class SecWatch:
             hits = sorted(hits, key=lambda c: c.get("published") or "", reverse=True)[:60]
             self.s["versions"] = {"at": time.time(), "items": items}
             self.s["cve"] = {"at": time.time(), "seen": sorted(seen)[-3000:], "items": hits, "models": list(dict.fromkeys(models))}
+            self._nas_judge()
             self.save()
             return {"versions": self.s["versions"], "cve": hits}
         finally:
@@ -733,6 +819,7 @@ class SecWatch:
             "versions": {**(self.s["versions"] or {}), "busy": self.cve_busy},
             "cve": (self.s["cve"] or {}).get("items") or [],
             "deps": self.s.get("deps") or {},
+            "nas": [{k: n.get(k) for k in ("url", "user", "model", "version", "at", "error", "hits")} for n in self.s["nas"]],
             "host": {"at": self.s["host_at"] or None, "watching": bool(self.s["host_base"])},
             "blocked": [{"name": self._dev_name(k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
         }

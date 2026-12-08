@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Input } from "@/components/ui/input";
 import { More, WhatIs } from "@/components/sec-ui";
 
 // 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
@@ -20,7 +21,8 @@ interface SecData {
   background?: Finding[];
   ports: { at?: number; count?: number; busy: boolean; error?: string | null; hosts: { ip: string; name: string; where?: string | null; ports: [number, string, boolean][] }[] };
   versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
-  cve: { id: string; score: number | null; desc: string; published: string; model: string }[];
+  cve: { id: string; score: number | null; desc: string; published: string; model: string; mine?: "hit" | "fixed" | "unknown" }[];
+  nas?: { url: string; user: string; model?: string; version?: string; at?: number; error?: string | null; hits?: number }[];
   blocked: { name: string; n: number; where?: string | null }[];
   deps?: { at?: number; n?: number; error?: string; items?: { eco: string; name: string; ver: string; id: string; sev: string | null; summary: string; fixed: string | null }[] };
   host?: { at: number | null; watching: boolean };
@@ -29,6 +31,48 @@ interface SecData {
 const when = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const day = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
 const Note = ({ children }: { children: React.ReactNode }) => <WhatIs><p>{children}</p></WhatIs>;
+
+function NasLogin({ nas, busy, post }: { nas: NonNullable<SecData["nas"]>; busy: boolean; post: (body: object, ok: string) => Promise<void> }) {
+  const [url, setUrl] = useState("");
+  const [user, setUser] = useState("");
+  const [pw, setPw] = useState("");
+  return (
+    <details className="border-t">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">
+        NAS 的 DSM 版本{nas.length ? `・${nas.length} 台` : "・還沒設定"}
+        {nas.some((n) => n.hits) && <span className="ml-1 text-xs font-semibold text-red-700 dark:text-red-400">有還沒補的漏洞</span>}
+      </summary>
+      {nas.length > 0 && (
+        <ul className="divide-y border-t">
+          {nas.map((n) => (
+            <li key={n.url} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm sm:px-5">
+              <span className="min-w-0 flex-1">
+                <span className="font-medium">{n.model || "NAS"}</span> <span className="text-xs text-muted-foreground">{n.url}・{n.user}</span>
+                <span className={cn("block text-xs", n.error ? "text-red-700 dark:text-red-400" : "text-muted-foreground")}>
+                  {n.error ? `上次讀不到：${n.error}` : `DSM ${n.version}・${n.hits ? `${n.hits} 個漏洞還沒補，請更新 DSM` : "已知的漏洞都補好了"}`}
+                </span>
+              </span>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => post({ url: n.url, remove: true }, "好，拿掉了，密碼也刪了")}>拿掉</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="grid gap-2 border-t px-4 py-3 sm:grid-cols-[2fr_1fr_1fr_auto] sm:items-end sm:px-5"
+        onSubmit={(e) => { e.preventDefault(); void post({ url, user, password: pw }, "登入成功，存好了").then(() => setPw("")); }}>
+        <label className="grid gap-1 text-xs text-muted-foreground">NAS 管理頁的網址（用家裡的 IP）
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://10.0.2.42:5001" autoComplete="off" inputMode="url" />
+        </label>
+        <label className="grid gap-1 text-xs text-muted-foreground">帳號
+          <Input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" />
+        </label>
+        <label className="grid gap-1 text-xs text-muted-foreground">密碼
+          <Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" />
+        </label>
+        <Button type="submit" variant="outline" disabled={busy || !url || !user || !pw}>{busy ? "登入中" : "加這台"}</Button>
+      </form>
+    </details>
+  );
+}
 
 export function SecWatchView() {
   const [d, setD] = useState<SecData | null>(null);
@@ -172,6 +216,7 @@ export function SecWatchView() {
               ))}
             </ul>
           )}
+          <NasLogin nas={d.nas || []} busy={busy === "nas"} post={(body, ok) => post("nas", "/api/secwatch/nas", body, ok)} />
           {d.cve.length > 0 && (
             <details className="border-t">
               <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">最近公布的漏洞 {d.cve.length} 個{high.length ? `・7 分以上 ${high.length} 個` : ""}</summary>
@@ -182,6 +227,7 @@ export function SecWatchView() {
                       <a href={`https://nvd.nist.gov/vuln/detail/${c.id}`} target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">{c.id}</a>
                       <span className={cn("text-xs tabular-nums", (c.score || 0) >= 7 ? "font-semibold text-red-700 dark:text-red-400" : "text-muted-foreground")}>{c.score ?? "未評分"}</span>
                       <span className="text-xs text-muted-foreground">{c.model}・{c.published}</span>
+                      {c.mine && <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", c.mine === "hit" ? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200" : "bg-muted text-muted-foreground")}>{c.mine === "hit" ? "家裡的 NAS 會中" : c.mine === "fixed" ? "家裡的 NAS 已經補好" : "看不出來"}</span>}
                     </div>
                     <div className="line-clamp-2 text-xs text-muted-foreground" title={c.desc}>{c.desc}</div>
                   </li>
@@ -213,7 +259,7 @@ export function SecWatchView() {
           <div className="border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">
             {d.host?.watching ? `樹莓派的痕跡每 5 分鐘比對一次${d.host.at ? `・上次 ${when(d.host.at)}` : ""}：SSH 金鑰、帳號、sudo、開的埠、排程、系統服務、App 容器裡的檔案，有變就記一筆。` : "樹莓派的痕跡還沒讀到（等 5 分鐘）。"}
           </div>
-          <Note>App 自己用的套件（Python 和畫面的 npm）每月拿名稱和版本問 OSV 公開漏洞資料庫。路由器自己查到新韌體會記一筆。漏洞是拿型號名稱問美國 NVD 漏洞資料庫（只送型號，不送家裡的任何資料），用關鍵字比對，可能有不相干的；7 分以上才記一筆。攝影機型號太短查不準，沒有列。</Note>
+          <Note>NAS：樹莓派用你給的帳號登入 NAS 讀 DSM 版本（登入、讀、登出），再跟每個漏洞寫的「哪一版之前會中」比。帳號密碼只存在樹莓派上，畫面看不到、不會送出去；建議在 NAS 開一個權限最小、沒有兩步驟驗證的帳號專門給它用。App 自己用的套件（Python 和畫面的 npm）每月拿名稱和版本問 OSV 公開漏洞資料庫。路由器自己查到新韌體會記一筆。漏洞是拿型號名稱問美國 NVD 漏洞資料庫（只送型號，不送家裡的任何資料），用關鍵字比對，可能有不相干的；7 分以上才記一筆。攝影機型號太短查不準，沒有列。</Note>
         </SCard>
       </div>
     </div>
