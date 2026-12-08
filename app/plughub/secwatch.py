@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import statistics
 import time
 import urllib.parse
@@ -119,6 +120,38 @@ def port_diff(base: dict[str, list[str]], hosts: dict[str, dict[str, Any]]) -> t
     return new, risky
 
 
+def cve_text(model: str, cves: list[dict[str, Any]], first: bool) -> tuple[str, str]:
+    """一個產品的幾個漏洞 → (標題, 內容)。只知道產品名稱、不知道家裡那台的版本，所以寫明「不一定中」。"""
+    top = max(c.get("score") or 0 for c in cves)
+    ids = "、".join(c["id"] for c in sorted(cves, key=lambda c: -(c.get("score") or 0))[:6]) + (f" 等 {len(cves)} 個" if len(cves) > 6 else "")
+    title = f"{model}：{'近 4 個月公布' if first else '新公布'} {len(cves)} 個漏洞（最高 {top} 分）"
+    return title, f"{ids}。只比對產品名稱，不知道家裡這台的版本有沒有補好；更新到最新版就不用管"
+
+
+_OLD_CVE = re.compile(r"^(.+) 有新公布的漏洞（([\d.]+) 分）$")
+
+
+def tidy(findings: list[dict[str, Any]]) -> bool:
+    """整理以前記的（改了就回 True）：一個漏洞一筆的 → 一個產品一筆；第一次掃到就開著的埠、誤報 → 收到「原本就這樣」。"""
+    changed = False
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for f in findings:
+        m = _OLD_CVE.match(f["title"]) if f["kind"] == "cve" else None
+        if m and f["detail"].startswith("CVE-"):
+            groups.setdefault(m[1], []).append(f)
+        elif not f.get("bg") and (f["title"].startswith("誤報：") or (f["kind"] == "ports" and f["title"].endswith("開著要注意的埠"))):
+            f["bg"] = True
+            changed = True
+    for model, fs in groups.items():
+        cves = [{"id": f["detail"].split("：")[0], "score": float(_OLD_CVE.match(f["title"])[2])} for f in fs]
+        title, detail = cve_text(model, cves, True)
+        fs[0].update(title=title, detail=detail, bg=True)
+        for f in fs[1:]:
+            findings.remove(f)
+        changed = True
+    return changed
+
+
 def port_text(ports: list[list[Any]]) -> str:
     return "、".join(f"{p}（{RISKY.get(p) or svc or proto}）" for p, proto, svc in ports)
 
@@ -215,6 +248,8 @@ class SecWatch:
             pass
         except Exception:  # noqa: BLE001
             _LOGGER.exception("讀 secwatch.json 失敗，重新開始")
+        if tidy(self.s["findings"]):
+            self.save()
         self.scan_busy = False
         self.cve_busy = False
         self.scan_error: str | None = None
@@ -230,18 +265,21 @@ class SecWatch:
         tmp.replace(self.path)
 
     # ---- 記一筆 ----
-    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high", where: str | None = None) -> bool:
+    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high", where: str | None = None, bg: bool = False) -> bool:
+        """記一筆。bg：不是「發生了事」，是原本就這樣的狀況（第一次掃到就開著的埠、第一次查到的舊漏洞）→ 收在「原本就這樣」，不通知。"""
         if key in self.s["keys"]:
             return False
         self.s["keys"] = (self.s["keys"] + [key])[-2000:]
         f = {"t": round(time.time()), "kind": kind, "title": title, "detail": detail}
+        if bg:
+            f["bg"] = True
         if link:
             f["link"] = link
         if where:
             f["where"] = where
         self.s["findings"] = (self.s["findings"] + [f])[-FIND_KEEP:]
         _LOGGER.info("安全巡查：%s・%s", title, detail)
-        if self.s["notify"].get(kind):
+        if self.s["notify"].get(kind) and not bg:
             if link:
                 self.hub.notifier.mark("door", link)
             self.hub.notifier.send(title, f"{detail}・位置：{where}" if where else detail, priority)
@@ -265,6 +303,7 @@ class SecWatch:
                 continue
             if text:
                 f["detail"] = text
+            f["bg"] = True
             n += 1
         if n:
             self.save()
@@ -425,7 +464,7 @@ class SecWatch:
             for key, ports in risky:
                 h = hosts[key]
                 self.add("ports", f"ports-risky-{key}-{'-'.join(str(p[0]) for p in ports)}", f"{h['name']} 開著要注意的埠",
-                         f"{h['ip']}：{port_text(ports)}。如果用不到，最好關掉或只讓特定電腦連", where=self.where(key))
+                         f"{h['ip']}：{port_text(ports)}。第一次掃到就開著（不是新開的）；用不到的話最好關掉或只讓特定電腦連", where=self.where(key), bg=True)
             for key, ports in new:
                 h = hosts[key]
                 self.add("ports", f"ports-new-{key}-{day}", f"{h['name']} 多開了埠", f"{h['ip']}：{port_text(ports)}。是你裝了新東西就沒關係", where=self.where(key))
@@ -480,6 +519,8 @@ class SecWatch:
             seen = set(cve.get("seen") or [])
             since = cve.get("at") or time.time() - 119 * 86400
             hits: list[dict[str, Any]] = list(cve.get("items") or [])
+            first = not cve.get("at")  # 第一次查：查到的是過去 4 個月的，不是「新」的
+            day = date.today().isoformat()
             for i, m in enumerate(dict.fromkeys(models)):
                 if i:
                     await asyncio.sleep(7)  # NVD 沒有金鑰時每 30 秒最多 5 次
@@ -488,6 +529,7 @@ class SecWatch:
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.info("查 NVD（%s）失敗：%s", m, err)
                     continue
+                fresh = []
                 for c in got:
                     if c["id"] in seen:
                         continue
@@ -495,7 +537,10 @@ class SecWatch:
                     c["model"] = m
                     hits.append(c)
                     if (c.get("score") or 0) >= CVE_MIN:
-                        self.add("cve", f"cve-{c['id']}", f"{m} 有新公布的漏洞（{c['score']} 分）", f"{c['id']}：{c['desc'][:160]}", priority="default")
+                        fresh.append(c)
+                if fresh:  # 一個產品一筆，不是一個漏洞一筆
+                    title, detail = cve_text(m, fresh, first)
+                    self.add("cve", f"cve-{m}-{day}", title, detail, priority="default", bg=first)
             try:
                 self.s["deps"] = await asyncio.to_thread(audit_deps, self.hub.store.dir)
                 for v in self.s["deps"].get("items") or []:
@@ -586,8 +631,9 @@ class SecWatch:
         blocked = sorted(((k, n) for k, n in (pc.get(today) or {}).items()), key=lambda x: -x[1])
         return {
             "since": self.s["since"],
-            "kinds": [{"id": k, "label": v, "notify": bool(self.s["notify"].get(k)), "n": sum(1 for f in self.s["findings"] if f["kind"] == k)} for k, v in KINDS.items()],
-            "findings": list(reversed(self.s["findings"][-60:])),
+            "kinds": [{"id": k, "label": v, "notify": bool(self.s["notify"].get(k)), "n": sum(1 for f in self.s["findings"] if f["kind"] == k and not f.get("bg"))} for k, v in KINDS.items()],
+            "findings": list(reversed([f for f in self.s["findings"] if not f.get("bg")][-60:])),
+            "background": list(reversed([f for f in self.s["findings"] if f.get("bg")][-60:])),
             "ports": {"at": ports.get("at"), "count": ports.get("count"), "busy": self.scan_busy, "error": self.scan_error,
                       "hosts": [{"ip": h["ip"], "name": self._name(key, h), "where": self.where(key), "ports": [[p, RISKY.get(p) or svc or proto, p in RISKY] for p, proto, svc in h["ports"]]} for key, h in hosts if h["ports"]]},
             "versions": {**(self.s["versions"] or {}), "busy": self.cve_busy},
@@ -599,7 +645,7 @@ class SecWatch:
 
     def summary(self) -> dict[str, Any]:
         day = time.time() - 86400
-        recent = [f"{KINDS[f['kind']]}：{f['title']}（{f['detail']}）" for f in self.s["findings"] if f["t"] >= day]
+        recent = [f"{KINDS[f['kind']]}：{f['title']}（{f['detail']}）" for f in self.s["findings"] if f["t"] >= day and not f.get("bg")]
         return {"last_24h": recent or "沒有", "trial": "試用中，只記錄，通知要家人打開"}
 
 

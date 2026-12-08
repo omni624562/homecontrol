@@ -15,6 +15,7 @@ interface SecData {
   since: number;
   kinds: { id: string; label: string; notify: boolean; n: number }[];
   findings: Finding[];
+  background?: Finding[];
   ports: { at?: number; count?: number; busy: boolean; error?: string | null; hosts: { ip: string; name: string; where?: string | null; ports: [number, string, boolean][] }[] };
   versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
   cve: { id: string; score: number | null; desc: string; published: string; model: string }[];
@@ -53,6 +54,17 @@ export function SecWatchView() {
   const p = d.ports, v = d.versions;
   const high = d.cve.filter((c) => (c.score || 0) >= 7);
 
+  const row = (f: Finding, i: number) => (
+    <li key={`${f.t}-${i}`} className="px-4 py-2.5 sm:px-5">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="font-medium">{f.title}</span>
+        <span className="text-xs text-muted-foreground">{when(f.t)}・{label[f.kind]}</span>
+      </div>
+      <div className="text-sm leading-relaxed text-muted-foreground">{f.detail}</div>
+      {f.where && <div className="text-sm"><MapPin className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" aria-hidden />{f.where}</div>}
+      {f.link && <a href={f.link.replace(/^\//, "")} className="text-sm text-primary hover:underline">看錄影</a>}
+    </li>
+  );
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
       <div className="min-w-0 space-y-6">
@@ -70,19 +82,14 @@ export function SecWatchView() {
             </div>
           </details>
           <div className="border-t px-4 pt-3 pb-1 text-sm font-semibold text-muted-foreground sm:px-5">最近的紀錄</div>
-          {d.findings.length ? (
-            <More items={d.findings} what="筆" render={(f, i) => (
-                <li key={`${f.t}-${i}`} className="px-4 py-2.5 sm:px-5">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="font-medium">{f.title}</span>
-                    <span className="text-xs text-muted-foreground">{when(f.t)}・{label[f.kind]}</span>
-                  </div>
-                  <div className="text-sm leading-relaxed text-muted-foreground">{f.detail}</div>
-                  {f.where && <div className="text-sm"><MapPin className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" aria-hidden />{f.where}</div>}
-                  {f.link && <a href={f.link.replace(/^\//, "")} className="text-sm text-primary hover:underline">看錄影</a>}
-                </li>
-            )} />
-          ) : <p className="px-4 pb-3 text-sm text-muted-foreground sm:px-5">還沒有。</p>}
+          {d.findings.length ? <More items={d.findings} what="筆" render={row} /> : <p className="px-4 pb-3 text-sm text-muted-foreground sm:px-5">沒有新的事。</p>}
+          {!!d.background?.length && (
+            <details className="border-t">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">原本就這樣、或確認是誤報的（{d.background.length} 筆）</summary>
+              <p className="px-4 pb-2 text-xs leading-relaxed text-muted-foreground sm:px-5">不是新發生的事：第一次掃描就開著的埠、第一次查到的舊漏洞、後來確認的誤報。這些不會發通知。</p>
+              <More className="border-t" items={d.background} what="筆" render={row} />
+            </details>
+          )}
           <Note>半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
         </SCard>
 
