@@ -228,8 +228,22 @@ if not recon.hits:  # 第一次：陷阱裡已經有的紀錄也拿來找跳板�
 hub.secwatch.tor_fn = recon  # 每天更新一次 Tor 出口清單
 hub.secwatch.recon_fn = lambda: _recon_signals()  # 每小時看一次，有樣子就記到安全巡查
 trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
-if trap.false_urls:  # 以前誤記的病毒位址：安全巡查那幾筆標成誤報
-    hub.secwatch.mark_false("trap", trap.false_urls, "後來確認不是病毒位址：是家裡自己的位址，或掃描程式自己的說明網頁")
+_FALSE_URL = re.compile(r"^(\S+) 叫我們去下載 (\S+?)（沒有去連")
+
+
+def _false_url_text(detail: str) -> str | None:
+    """誤記成病毒位址的那幾筆：把「叫我們去下載」改寫成實際發生的事。"""
+    m = _FALSE_URL.match(detail)
+    if not m:
+        return None
+    ip, u = m.groups()
+    if honeypotmod._url_host(u) in {(e.get("to") or "").lower() for e in trap.events}:  # 對方連的就是這個位址 = 家裡自己的
+        return f"{ip} 連進來時帶著家裡自己的位址 {u}（瀏覽器說「我從這一頁來」），當時誤記成病毒位址。沒有人叫我們下載東西。"
+    return f"{ip} 是掃描程式，它在自我介紹裡附了自己的說明網頁 {u}，當時誤記成病毒位址。沒有人叫我們下載東西。"
+
+
+# 以前誤記的病毒位址：安全巡查那幾筆標成誤報、內容改寫（每次啟動都看一次，舊說法的也改）
+hub.secwatch.mark_false("trap", trap.false_urls, _false_url_text)
 
 
 _public_assets_cache: dict[str, set[str] | None] = {}
