@@ -3,6 +3,7 @@ import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { GuardRows } from "@/components/guard-rows";
+import { More, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -31,8 +32,14 @@ const CAT_SHORT: Record<string, string> = { file: "偷讀系統檔案", device: 
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${Math.max(1, Math.round(s / 60))} 分鐘`);
 
-export function GuardStatsView() {
+const TAB_KEY = "sec-tab";
+const readTab = () => { try { return localStorage.getItem(TAB_KEY) || "out"; } catch { return "out"; } };
+
+/** 安全頁：最上面一句話結論和 4 個數字，下面分頁（外面、再加上呼叫的人給的分頁）。 */
+export function GuardStatsView({ tabs }: { tabs?: { key: string; label: string; node: ReactNode }[] }) {
   const [days, setDays] = useState(7);  // 跟家裡狀況總覽一樣看 7 天
+  const [tab, setTab] = useState(readTab);
+  const pickTab = (k: string) => { setTab(k); try { localStorage.setItem(TAB_KEY, k); } catch { /* 無痕模式 */ } };
   const [s, setS] = useState<GuardStats | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api<GuardStats>("GET", `/api/guard/stats?days=${days}`).then(setS).catch(() => {}), [days]);
@@ -70,20 +77,15 @@ export function GuardStatsView() {
   const bars = s.hours ? s.hours.login.map((l, i) => ({ l, b: s.hours!.blocked[i], label: String(i) })) : (s.series || []).map((x) => ({ l: x.login, b: x.blocked, label: x.day.slice(5).replace("-", "/") }));
   const barMax = Math.max(1, ...bars.map((x) => x.l + x.b));
 
+  const research = s.sources.filter((g) => g.tag === "research");
+  const rank: Record<Tag, number> = { maybe_mine: 0, scan: 1, cloud: 2, mine: 3, research: 4 };
+  const others = s.sources.filter((g) => g.tag !== "research").sort((a, b) => rank[a.tag] - rank[b.tag] || b.n - a.n);
+  const row = (g: Source) => <SourceRow key={g.key} g={g} busy={busy} onLookup={lookup} onMine={mine} />;
+  const tabList: { key: string; label: string; node: ReactNode }[] = [{ key: "out", label: "外面", node: null }, ...(tabs || [])];
+  const cur = tabList.some((t) => t.key === tab) ? tab : "out";
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <p className="flex-1 text-sm text-muted-foreground">從外面（不是家裡、不是 VPN）連進來的都記在這裡。統計留一年，每一筆也都存成證據（最下面可以查）。</p>
-        <div className="flex gap-1 rounded-full bg-muted p-1" role="group" aria-label="期間">
-          {[1, 7, 30].map((d) => (
-            <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}
-              className={cn("rounded-full px-3.5 py-1.5 text-sm", days === d ? "bg-background font-bold shadow-xs" : "text-muted-foreground hover:text-foreground")}>
-              {d === 1 ? "今天" : `${d} 天`}
-            </button>
-          ))}
-        </div>
-      </div>
-
       <div className={cn("flex items-start gap-3 rounded-xl border p-4 sm:p-5",
         s.tone === "bad" ? "border-red-300 bg-red-50 text-red-900 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-100" : "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100")}>
         {s.tone === "bad" ? <ShieldAlert className="mt-0.5 size-6 shrink-0" /> : <ShieldCheck className="mt-0.5 size-6 shrink-0" />}
@@ -97,93 +99,135 @@ export function GuardStatsView() {
         <Tile label="封鎖中" value={s.active.length} tone={s.active.length ? "bad" : undefined} sub={`${span}封過 ${s.bans} 次`} />
       </div>
 
-      <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
-        <Box title="誰在敲門" note="同一個單位的 IP 合在一起">
-          {s.sources.length ? (
-            <ul className="divide-y">
-              {s.sources.map((g) => {
-                const [label, cls, desc] = TAG[g.tag];
-                const finds = Object.entries(g.c).sort((a, b) => b[1] - a[1]).map(([k]) => CAT_SHORT[k] || k).join("、");
-                const single = g.ips.length === 1 ? g.ips[0] : null;
-                return (
-                  <li key={g.key} className={cn("flex items-center gap-3 px-4 py-3 sm:px-5", g.tag === "maybe_mine" && "bg-amber-50 dark:bg-amber-500/5")}>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 font-semibold">
-                        <span className="break-all">{g.org || single || "沒登記單位"}</span>
-                        <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", cls)}>{label}</span>
-                      </div>
-                      <div className="text-sm leading-relaxed text-muted-foreground">
-                        {g.org && single ? `${single}・` : g.ips.length > 1 ? `${g.ips.length} 個 IP・` : ""}在找：{finds || "—"}
-                        {desc && <>・{desc}</>}
-                      </div>
-                      {g.paths.length > 0 && <div className="break-all text-xs text-muted-foreground">試了：{g.paths.join("、")}</div>}
-                      {g.abuse && <div className="text-xs text-muted-foreground">檢舉：<a className="underline underline-offset-2" href={`mailto:${g.abuse}`}>{g.abuse}</a></div>}
-                      {/* 按鈕放在文字下面：手機上不會把說明擠成一條 */}
-                      {!g.org && single && g.tag !== "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => lookup(single)}>查來源</Button>}
-                      {single && g.tag === "maybe_mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => mine(single, true)}>是家人</Button>}
-                      {single && g.tag === "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => mine(single, false)}>不是家人</Button>}
-                    </div>
-                    <div className="w-14 shrink-0 text-right">
-                      <div className="text-xl font-extrabold tabular-nums">{g.n}</div>
-                      <div className={cn("text-xs", g.banned ? "text-red-700 dark:text-red-300" : "text-muted-foreground")}>{g.banned ? `封鎖 ${g.banned}` : "沒封"}</div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">{span}沒有人來試。</p>}
-        </Box>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {tabList.length > 1 && (
+          <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="安全頁分頁">
+            {tabList.map((t) => (
+              <button key={t.key} type="button" role="tab" aria-selected={cur === t.key} onClick={() => pickTab(t.key)}
+                className={cn("shrink-0 rounded-full px-4 py-2 text-sm", cur === t.key ? "bg-primary font-bold text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {cur === "out" && <div className="ml-auto">
+        <div className="flex gap-1 rounded-full bg-muted p-1" role="group" aria-label="期間">
+            {[1, 7, 30].map((d) => (
+              <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}
+                className={cn("rounded-full px-3.5 py-1.5 text-sm", days === d ? "bg-background font-bold shadow-xs" : "text-muted-foreground hover:text-foreground")}>
+                {d === 1 ? "今天" : `${d} 天`}
+              </button>
+            ))}
+          </div>
+        </div>}
+      </div>
 
-        <div className="space-y-4">
+      {cur !== "out" ? <div className="space-y-6">{tabList.find((t) => t.key === cur)?.node}</div> : (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[3fr_2fr] [&>*]:min-w-0">
+          <Box title="誰在敲門" note={`${span}・同一個單位的 IP 合在一起`}>
+            {others.length ? <More items={others} render={row} /> : <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">{span}沒有人來試。</p>}
+            {research.length > 0 && (
+              <details className="border-t">
+                <summary className="cursor-pointer px-4 py-3 text-sm text-muted-foreground hover:bg-muted/60 sm:px-5">
+                  另外 {research.length} 個是公開的資安研究掃描（{research.slice(0, 2).map((g) => g.org || g.ips[0]).join("、")}{research.length > 2 ? "…" : ""}），不用理
+                </summary>
+                <ul className="divide-y border-t">{research.map(row)}</ul>
+              </details>
+            )}
+            <WhatIs>
+              <p>從外面（不是家裡、不是 VPN）連進來的都記在這裡。統計留一年，每一筆也都存成證據（在「證據」分頁可以查）。</p>
+              {(Object.keys(TAG) as Tag[]).filter((t) => TAG[t][2]).map((t) => <p key={t}><b>{TAG[t][0]}</b>：{TAG[t][2]}</p>)}
+              <p><b>自動掃描</b>：不認識的單位，程式在網路上到處試。</p>
+            </WhatIs>
+          </Box>
+
+          <div className="min-w-0 space-y-6">
           <section>
             <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
             <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} /></Suspense>
           </section>
-          <Box title="他們在找什麼" pad>
-            {s.cats.length ? s.cats.map((c) => (
-              <div key={c.key} className="space-y-1">
-                <div className="flex justify-between text-sm"><span>{c.text}</span><b className="tabular-nums">{c.n}</b></div>
-                <div className="h-2.5 rounded-full bg-muted"><div className={cn("h-2.5 rounded-full", c.key === "auth" ? "bg-blue-600" : c.key === "look" ? "bg-slate-400" : "bg-amber-600")} style={{ width: `${(c.n / catMax) * 100}%` }} /></div>
-              </div>
-            )) : <p className="text-sm text-muted-foreground">沒有。</p>}
-            {s.cats.length > 0 && (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {s.cats.some((c) => c.key === "auth") ? "只有「家裡的登入流程」是衝著這個系統來的，其他都是對全世界亂掃。" : "都是對全世界亂掃，沒有衝著這個系統來的。"}
-              </p>
-            )}
-          </Box>
-          <Box title="家人從外面登入" pad>
-            {s.logins.length ? s.logins.map((x) => (
-              <div key={x.name} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{x.name}</span><span className="shrink-0 tabular-nums"><b>{x.n}</b> 次・最後 {hhmm(x.last)}</span></div>
-            )) : <p className="text-sm text-muted-foreground">{span}沒有。</p>}
-          </Box>
-        </div>
-      </div>
 
-      <Box title="什麼時候來的" note={s.hours ? "今天，每格 1 小時" : `最近 ${days} 天，每格 1 天`} pad
-        end={<span className="flex gap-3 text-xs font-normal">
-          <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-blue-600" />家人登入</span>
-          <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-amber-600" />擋下</span>
-        </span>}>
-        <div className="flex h-20 items-end gap-[3px]" role="img" aria-label={`${s.hours ? "今天每小時" : "每天"}的家人登入和擋下次數`}>
-          {bars.map((x, i) => (
-            <div key={i} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${x.label}${s.hours ? " 時" : ""}：家人登入 ${x.l}、擋下 ${x.b}`}>
-              {x.b > 0 && <div className="rounded-t-[3px] bg-amber-600" style={{ height: `${(x.b / barMax) * 100}%` }} />}
-              {x.l > 0 && <div className={cn("bg-blue-600", !x.b && "rounded-t-[3px]")} style={{ height: `${(x.l / barMax) * 100}%` }} />}
-              {!x.l && !x.b && <div className="h-1 rounded-sm bg-muted" />}
+            <Box title="他們在找什麼" pad>
+              {s.cats.length ? s.cats.map((c) => (
+                <div key={c.key} className="space-y-1">
+                  <div className="flex justify-between text-sm"><span>{c.text}</span><b className="tabular-nums">{c.n}</b></div>
+                  <div className="h-2.5 rounded-full bg-muted"><div className={cn("h-2.5 rounded-full", c.key === "auth" ? "bg-blue-600" : c.key === "look" ? "bg-slate-400" : "bg-amber-600")} style={{ width: `${(c.n / catMax) * 100}%` }} /></div>
+                </div>
+              )) : <p className="text-sm text-muted-foreground">沒有。</p>}
+              {s.cats.length > 0 && (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {s.cats.some((c) => c.key === "auth") ? "只有「家裡的登入流程」是衝著這個系統來的，其他都是對全世界亂掃。" : "都是對全世界亂掃，沒有衝著這個系統來的。"}
+                </p>
+              )}
+            </Box>
+            <Box title="家人從外面登入" pad>
+              {s.logins.length ? s.logins.map((x) => (
+                <div key={x.name} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{x.name}</span><span className="shrink-0 tabular-nums"><b>{x.n}</b> 次・最後 {hhmm(x.last)}</span></div>
+              )) : <p className="text-sm text-muted-foreground">{span}沒有。</p>}
+            </Box>
+          </div>
+          </div>
+
+          <Box title="什麼時候來的" note={s.hours ? "今天，每格 1 小時" : `最近 ${days} 天，每格 1 天`} pad
+            end={<span className="flex gap-3 text-xs font-normal">
+              <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-blue-600" />家人登入</span>
+              <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-amber-600" />擋下</span>
+            </span>}>
+            <div className="flex h-20 items-end gap-[3px]" role="img" aria-label={`${s.hours ? "今天每小時" : "每天"}的家人登入和擋下次數`}>
+              {bars.map((x, i) => (
+                <div key={i} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${x.label}${s.hours ? " 時" : ""}：家人登入 ${x.l}、擋下 ${x.b}`}>
+                  {x.b > 0 && <div className="rounded-t-[3px] bg-amber-600" style={{ height: `${(x.b / barMax) * 100}%` }} />}
+                  {x.l > 0 && <div className={cn("bg-blue-600", !x.b && "rounded-t-[3px]")} style={{ height: `${(x.l / barMax) * 100}%` }} />}
+                  {!x.l && !x.b && <div className="h-1 rounded-sm bg-muted" />}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-        <div className="flex justify-between text-xs text-muted-foreground">
-          <span>{bars[0]?.label}{s.hours && " 時"}</span><span>{bars[Math.floor(bars.length / 2)]?.label}{s.hours && " 時"}</span><span>{bars[bars.length - 1]?.label}{s.hours && " 時"}</span>
-        </div>
-      </Box>
+            <div className="flex justify-between text-xs text-muted-foreground">
+              <span>{bars[0]?.label}{s.hours && " 時"}</span><span>{bars[Math.floor(bars.length / 2)]?.label}{s.hours && " 時"}</span><span>{bars[bars.length - 1]?.label}{s.hours && " 時"}</span>
+            </div>
+          </Box>
 
-      {s.active.length > 0 && (
-        <p className="text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到下面的紀錄。</p>
+          {s.active.length > 0 && (
+            <p className="text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到下面的紀錄。</p>
+          )}
+          <Box title="每一筆紀錄、封鎖中、Claude 判讀"><GuardRows /></Box>
+        </div>
       )}
-      <Box title="每一筆紀錄、封鎖中、Claude 判讀"><GuardRows /></Box>
     </div>
+  );
+}
+
+function SourceRow({ g, busy, onLookup, onMine }: { g: Source; busy: boolean; onLookup: (ip: string) => void; onMine: (ip: string, on: boolean) => void }) {
+  const [label, cls] = TAG[g.tag];
+  const finds = Object.entries(g.c).sort((a, b) => b[1] - a[1]).map(([k]) => CAT_SHORT[k] || k).join("、");
+  const single = g.ips.length === 1 ? g.ips[0] : null;
+  return (
+    <li className={cn("flex items-start gap-3 px-4 py-3 sm:px-5", g.tag === "maybe_mine" && "bg-amber-50 dark:bg-amber-500/5")}>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-semibold break-all">{g.org || single || "沒登記單位"}</span>
+          <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", cls)}>{label}</span>
+        </div>
+        <div className="text-sm text-muted-foreground">
+          {g.org && single ? `${single}・` : g.ips.length > 1 ? `${g.ips.length} 個 IP・` : ""}在找：{finds || "—"}
+        </div>
+        {(g.paths.length > 0 || g.abuse) && (
+          <div className="truncate text-xs text-muted-foreground" title={g.paths.join("、")}>
+            {g.paths.length > 0 && <>試了：{g.paths.join("、")}</>}
+            {g.abuse && <>{g.paths.length > 0 && "・"}<a className="underline underline-offset-2" href={`mailto:${g.abuse}`}>檢舉</a></>}
+          </div>
+        )}
+        {g.tag === "maybe_mine" && <div className="mt-1 text-sm text-amber-900 dark:text-amber-200">{TAG.maybe_mine[2]}</div>}
+        {!g.org && single && g.tag !== "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => onLookup(single)}>查來源</Button>}
+        {single && g.tag === "maybe_mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => onMine(single, true)}>是家人</Button>}
+        {single && g.tag === "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => onMine(single, false)}>不是家人</Button>}
+      </div>
+      <div className="w-14 shrink-0 text-right">
+        <div className="text-xl font-extrabold tabular-nums">{g.n}</div>
+        <div className={cn("text-xs", g.banned ? "text-red-700 dark:text-red-300" : "text-muted-foreground")}>{g.banned ? `封鎖 ${g.banned}` : "沒封"}</div>
+      </div>
+    </li>
   );
 }
 

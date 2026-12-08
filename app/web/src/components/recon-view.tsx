@@ -3,6 +3,8 @@ import { Telescope } from "lucide-react";
 import { SCard } from "@/components/settings-rows";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { WhatIs } from "@/components/sec-ui";
+import { toolName } from "@/lib/tool-name";
 
 // 安全頁：慢慢偵察（後端 plughub/recon.py）。每個外面來源留一年的精簡紀錄，看有沒有人潛伏、一點一點收集弱點
 
@@ -16,12 +18,6 @@ interface ReconData { since: number; sources: number; week: number; signals: Sig
 const day = (t: number) => { const d = new Date(t * 1000); return `${d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}/` : ""}${d.getMonth() + 1}/${d.getDate()}`; };
 const STRONG = new Set(["trip", "app"]);
 const MIX_ORDER = ["tor", "vpn", "cloud", "isp", "research"];
-// 工具名稱太長：只留看得懂的部分（例如 Mac Chrome 120）
-const toolName = (ua: string) => {
-  const os = /Macintosh/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone/.test(ua) ? "iPhone" : /Linux/.test(ua) ? "Linux" : "";
-  const br = ua.match(/(Edg|Firefox|Chrome|Safari|curl|python-requests|Go-http-client|zgrab)\/?(\d+)?/);
-  return br ? `${os} ${br[1] === "Edg" ? "Edge" : br[1]}${br[2] ? ` ${br[2]}` : ""}`.trim() : ua.slice(0, 40);
-};
 
 export function ReconView() {
   const [d, setD] = useState<ReconData | null>(null);
@@ -84,9 +80,7 @@ export function ReconView() {
           ))}
         </ul>
       )}
-      <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-5">
-        用 AI 的駭客可能潛伏很久，一點一點收集弱點，找到破口再一次攻擊。這裡每個外面來源留一年的紀錄，同一個單位換 IP 也合在一起看。紅色最要注意：碰了絆線（只寫在登入頁程式碼裡、從來沒人用的假位址），或沒登入卻知道 App 裡才有的名稱。在外面還沒按指紋，只拿得到登入頁，看不到 App 其他的程式。黃色「跳板輪換」：同一支工具幾分鐘內從好幾個不同的網路來（一個人不可能幾秒內同時在中國和美國的家裡），是代理池、被駭的家用電腦或 VPN 在幫他換出口；看得出用了跳板，但看不到後面是誰。「一般網路」是家用或公司的網路，住宅代理也長這樣。公開的資安研究掃描不算。
-      </p>
+      <WhatIs><p>用 AI 的駭客可能潛伏很久，一點一點收集弱點，找到破口再一次攻擊。這裡每個外面來源留一年的紀錄，同一個單位換 IP 也合在一起看。紅色最要注意：碰了絆線（只寫在登入頁程式碼裡、從來沒人用的假位址），或沒登入卻知道 App 裡才有的名稱。在外面還沒按指紋，只拿得到登入頁，看不到 App 其他的程式。黃色「跳板輪換」：同一支工具幾分鐘內從好幾個不同的網路來（一個人不可能幾秒內同時在中國和美國的家裡），是代理池、被駭的家用電腦或 VPN 在幫他換出口；看得出用了跳板，但看不到後面是誰。「一般網路」是家用或公司的網路，住宅代理也長這樣。公開的資安研究掃描不算。</p></WhatIs>
     </SCard>
   );
 }

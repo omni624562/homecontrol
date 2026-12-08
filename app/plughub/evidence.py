@@ -115,8 +115,10 @@ class Evidence:
     def status(self) -> dict[str, Any]:
         with self._lock:
             n, first, ips = self.db.execute("SELECT COUNT(*), MIN(t), COUNT(DISTINCT ip) FROM visits").fetchone()
-        try:
-            size = self.path.stat().st_size
-        except OSError:
-            size = 0
+        size = 0
+        for f in (self.path, self.path.with_name(self.path.name + "-wal")):  # 新寫的先在 -wal 檔裡
+            try:
+                size += f.stat().st_size
+            except OSError:
+                pass
         return {"n": n, "first": first, "ips": ips, "size": size}

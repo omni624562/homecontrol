@@ -190,7 +190,15 @@ function Pi() {
 }
 
 function Detail({ area }: { area: Area }) {
-  if (area === "guard") return <div className="space-y-6"><GuardStatsView /><div className="grid items-start gap-4 lg:grid-cols-2"><TrapView /><ReconView /></div><SecWatchView /><EvidenceView /></div>;
+  if (area === "guard") {
+    return (
+      <GuardStatsView tabs={[
+        { key: "trap", label: "陷阱與偵察", node: <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 [&>*]:min-w-0"><ReconView /><TrapView /></div> },
+        { key: "home", label: "家裡", node: <SecWatchView /> },
+        { key: "evidence", label: "證據", node: <EvidenceView /> },
+      ]} />
+    );
+  }
   if (area === "plugs") return <Card className="gap-0 overflow-hidden py-0"><PlugHealth /></Card>;
   if (area === "net") return <NetWatch side={<SCard icon={Activity} title="斷線紀錄"><NetLog /></SCard>} />;
   return (
