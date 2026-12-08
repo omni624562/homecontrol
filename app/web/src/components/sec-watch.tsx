@@ -10,13 +10,13 @@ import { More, WhatIs } from "@/components/sec-ui";
 
 // 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
 
-interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; ai?: { v: "real" | "false" | "unsure"; text: string } }
+interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; ai?: { v: "real" | "false" | "unsure"; text: string }; mark?: { v: "real" | "false"; by?: string } }
 const AI = { real: ["要注意", "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"], false: ["應該是誤報", "bg-muted text-muted-foreground"], unsure: ["不確定", "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"] } as const;
 interface SecData {
   since: number;
-  kinds: { id: string; label: string; notify: boolean; n: number }[];
+  kinds: { id: string; label: string; notify: boolean; n: number; marked?: number; false?: number; advice?: "ok" | "bad" | "wait" }[];
   findings: Finding[];
-  ai?: { on: boolean; configured: boolean; error: string | null };
+  ai?: { on: boolean; configured: boolean; error: string | null; compared?: number; agree?: number };
   background?: Finding[];
   ports: { at?: number; count?: number; busy: boolean; error?: string | null; hosts: { ip: string; name: string; where?: string | null; ports: [number, string, boolean][] }[] };
   versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
@@ -68,6 +68,16 @@ export function SecWatchView() {
           <span className={`mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${AI[f.ai.v][1]}`}>Claude：{AI[f.ai.v][0]}</span>{f.ai.text}
         </div>
       )}
+      <div className="mt-1.5 flex items-center gap-1.5 text-xs">
+        <span className="text-muted-foreground">{f.mark?.by === "auto" ? "系統確認：" : "這一筆是"}</span>
+        {(["real", "false"] as const).map((v) => (
+          <button key={v} type="button" aria-pressed={f.mark?.v === v} disabled={busy === `m${f.t}`}
+            onClick={() => post(`m${f.t}`, "/api/secwatch/mark", { t: f.t, title: f.title, v: f.mark?.v === v ? null : v }, f.mark?.v === v ? "好，取消標記" : v === "real" ? "好，記成真的" : "好，記成誤報，收到下面")}
+            className={cn("rounded-full border px-2.5 py-0.5 font-medium", f.mark?.v === v ? (v === "real" ? "border-red-600 bg-red-600 text-white" : "border-foreground bg-foreground text-background") : "text-muted-foreground hover:bg-muted")}>
+            {v === "real" ? "真的" : "誤報"}
+          </button>
+        ))}
+      </div>
       {f.where && <div className="text-sm"><MapPin className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" aria-hidden />{f.where}</div>}
       {f.link && <a href={f.link.replace(/^\//, "")} className="text-sm text-primary hover:underline">看錄影</a>}
     </li>
@@ -81,7 +91,7 @@ export function SecWatchView() {
             <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">哪幾項要發通知（{d.kinds.length} 項）</summary>
             <div className="divide-y border-t">
               {d.kinds.map((k) => (
-                <SRow key={k.id} label={k.label} hint={k.n ? `${k.n} 筆紀錄` : "還沒有紀錄"}>
+                <SRow key={k.id} label={k.label} hint={`${k.n ? `${k.n} 筆紀錄` : "還沒有紀錄"}${k.marked ? `・標過 ${k.marked} 筆，${k.false} 筆誤報` : ""}${k.advice === "bad" ? "・誤報多，先不要開" : k.advice === "ok" ? "・夠準，可以開" : k.marked ? "・還在觀察（標滿 5 筆再看）" : ""}`}>
                   <Switch checked={k.notify} disabled={busy === k.id} aria-label={`${k.label}發通知`}
                     onCheckedChange={(on) => post(k.id, "/api/secwatch/notify", { kind: k.id, on }, on ? "好，之後會發通知" : "好，只記錄")} />
                 </SRow>
@@ -90,7 +100,7 @@ export function SecWatchView() {
           </details>
           {d.ai && (
             <div className="border-t">
-              <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : "只給意見：一句白話，加上「要注意／應該是誤報／不確定」"}>
+              <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `只給意見：一句白話，加上「要注意／應該是誤報／不確定」${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
                 <Switch checked={d.ai.on} disabled={busy === "ai" || (!d.ai.configured && !d.ai.on)} aria-label="每筆新紀錄請 Claude 看"
                   onCheckedChange={(on) => post("ai", "/api/secwatch/ai", { on }, on ? "好，新紀錄會請 Claude 看" : "好，不送了")} />
               </SRow>
@@ -105,7 +115,7 @@ export function SecWatchView() {
               <More className="border-t" items={d.background} what="筆" render={row} />
             </details>
           )}
-          <Note>請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
+          <Note>每一筆可以按「真的」或「誤報」：標成誤報的收到下面（紀錄留著，再按一次取消）。每一類標過的會算出誤報比例，當作要不要開通知的參考；Claude 也會參考你以前標的同一類紀錄。請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
         </SCard>
 
         <SCard icon={Unplug} title="被擋上網的裝置・今天">

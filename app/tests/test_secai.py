@@ -80,3 +80,42 @@ def test_bad_answer_retries_three_times(watch):
     for _ in range(5):
         asyncio.run(watch._ai())
     assert len(FakeClient.seen) == 3 and "ai" not in watch.s["findings"][0] and watch.ai_error
+
+
+def test_marks_fold_score_and_feed_claude(watch):
+    """標誤報 → 收到下面、算進這一類的誤報比例；之後同一類的新紀錄，Claude 會拿到以前標的當參考（一樣先遮掉家裡的位址）。"""
+    watch.add("trap", "a", "抓到 A", "1.1.1.1 連 9.9.9.9")
+    watch.add("trap", "b", "抓到 B", "2.2.2.2")
+    watch.add("recon", "c", "偵察", "3.3.3.3")
+    a, b, c = watch.s["findings"]
+    watch.mark(a["t"], "抓到 A", "false")
+    watch.mark(b["t"], "抓到 B", "false")
+    st = watch.status()
+    assert [f["title"] for f in st["findings"]] == ["偵察"] and len(st["background"]) == 2
+    k = {x["id"]: x for x in st["kinds"]}
+    assert (k["trap"]["marked"], k["trap"]["false"], k["trap"]["advice"], k["trap"]["n"]) == (2, 2, "bad", 0)
+    assert k["recon"]["advice"] == "wait"
+    with pytest.raises(ValueError):
+        watch.mark(1, "沒有", "real")
+    with pytest.raises(ValueError):
+        watch.mark(a["t"], "抓到 A", "delete")
+    watch.mark(b["t"], "抓到 B", None)  # 取消 → 回到上面
+    assert len(watch.status()["findings"]) == 2
+    watch.set_ai(True)
+    FakeClient.reply = {"verdict": "false", "text": "跟以前一樣。"}
+    asyncio.run(watch._ai())  # 標成誤報的不是「原本就這樣」，一樣會看；先輪到 A
+    asyncio.run(watch._ai())  # B：這時 A 是參考
+    ask = FakeClient.seen[1]["messages"][0]["content"]
+    assert "<family_marked>" in ask and "抓到 A" in ask and "誤報" in ask and "9.9.9.9" not in ask
+    assert "<family_marked>" not in FakeClient.seen[0]["messages"][0]["content"]
+    assert watch.status()["ai"]["compared"] == 1 and watch.status()["ai"]["agree"] == 1
+
+
+def test_accuracy_advice():
+    from plughub import secwatch as sw
+    mk = lambda v: {"kind": "x", "mark": {"v": v}}
+    assert sw.accuracy([mk("real")] * 5, "x")["advice"] == "ok"
+    assert sw.accuracy([mk("real")] * 4, "x")["advice"] == "wait"
+    assert sw.accuracy([mk("real")] * 3 + [mk("false")] * 2, "x")["advice"] == "wait"
+    assert sw.accuracy([mk("false")] * 2 + [mk("real")], "x")["advice"] == "bad"
+    assert sw.accuracy([], "x") == {"marked": 0, "false": 0, "advice": "wait"}
