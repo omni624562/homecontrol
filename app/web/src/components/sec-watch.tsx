@@ -10,11 +10,13 @@ import { More, WhatIs } from "@/components/sec-ui";
 
 // 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
 
-interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string }
+interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; ai?: { v: "real" | "false" | "unsure"; text: string } }
+const AI = { real: ["要注意", "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"], false: ["應該是誤報", "bg-muted text-muted-foreground"], unsure: ["不確定", "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"] } as const;
 interface SecData {
   since: number;
   kinds: { id: string; label: string; notify: boolean; n: number }[];
   findings: Finding[];
+  ai?: { on: boolean; configured: boolean; error: string | null };
   background?: Finding[];
   ports: { at?: number; count?: number; busy: boolean; error?: string | null; hosts: { ip: string; name: string; where?: string | null; ports: [number, string, boolean][] }[] };
   versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
@@ -61,6 +63,11 @@ export function SecWatchView() {
         <span className="text-xs text-muted-foreground">{when(f.t)}・{label[f.kind]}</span>
       </div>
       <div className="text-sm leading-relaxed text-muted-foreground">{f.detail}</div>
+      {f.ai && (
+        <div className="mt-1 text-sm leading-relaxed">
+          <span className={`mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${AI[f.ai.v][1]}`}>Claude：{AI[f.ai.v][0]}</span>{f.ai.text}
+        </div>
+      )}
       {f.where && <div className="text-sm"><MapPin className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" aria-hidden />{f.where}</div>}
       {f.link && <a href={f.link.replace(/^\//, "")} className="text-sm text-primary hover:underline">看錄影</a>}
     </li>
@@ -81,6 +88,14 @@ export function SecWatchView() {
               ))}
             </div>
           </details>
+          {d.ai && (
+            <div className="border-t">
+              <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : "只給意見：一句白話，加上「要注意／應該是誤報／不確定」"}>
+                <Switch checked={d.ai.on} disabled={busy === "ai" || (!d.ai.configured && !d.ai.on)} aria-label="每筆新紀錄請 Claude 看"
+                  onCheckedChange={(on) => post("ai", "/api/secwatch/ai", { on }, on ? "好，新紀錄會請 Claude 看" : "好，不送了")} />
+              </SRow>
+            </div>
+          )}
           <div className="border-t px-4 pt-3 pb-1 text-sm font-semibold text-muted-foreground sm:px-5">最近的紀錄</div>
           {d.findings.length ? <More items={d.findings} what="筆" render={row} /> : <p className="px-4 pb-3 text-sm text-muted-foreground sm:px-5">沒有新的事。</p>}
           {!!d.background?.length && (
@@ -90,7 +105,7 @@ export function SecWatchView() {
               <More className="border-t" items={d.background} what="筆" render={row} />
             </details>
           )}
-          <Note>半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
+          <Note>請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
         </SCard>
 
         <SCard icon={Unplug} title="被擋上網的裝置・今天">

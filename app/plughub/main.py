@@ -60,7 +60,7 @@ GET  /api/trap              陷阱（外面直接敲 IP 的進假網站）：同
 GET  /api/recon             慢慢偵察：外面來源一年的精簡紀錄裡看得到的樣子
 GET  /api/evidence?ip=&from=&to=  證據：外面每一筆連線（永久存在 evidence.db）；ip 可用 1.2.3.*，日期 YYYY-MM-DD（台灣時間）；/api/evidence.csv 下載
 GET  /api/guard/map?days=   敲門的來源在世界地圖上的位置（離線 IP 位置資料庫）
-GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/run {"what": scan/cve} 現在掃
+GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/ai {"on"} 每筆新紀錄請 Claude 看（只給意見）、POST /api/secwatch/run {"what": scan/cve} 現在掃
 POST /api/backup            立刻備份 data/
 
 除了 /api/auth*、/api/health、/api/tls/ca.crt，所有 /api/ 都要先配對（樹莓派本機除外）。
@@ -225,6 +225,7 @@ guard.on_event = _on_guard_event
 trap.on_record = evidence.trap
 if not recon.hits:  # 第一次：陷阱裡已經有的紀錄也拿來找跳板輪換
     recon.hits = [[e["t"], e["ip"], e["fp"]] for e in trap.events if e.get("fp")][-reconmod.HITS_MAX :]
+hub.secwatch.ai_home = lambda: _public_names() | {e.get("to") or "" for e in trap.events}  # 送給 Claude 前遮掉家裡的對外 IP、網址
 hub.secwatch.tor_fn = recon  # 每天更新一次 Tor 出口清單
 hub.secwatch.recon_fn = lambda: _recon_signals()  # 每小時看一次，有樣子就記到安全巡查
 trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
@@ -3444,6 +3445,16 @@ async def netwatch_speedtest() -> dict[str, Any]:
 @app.get("/api/secwatch")
 async def secwatch_get() -> dict[str, Any]:
     """安全巡查（試用中）：掃埠、韌體和漏洞、被擋的裝置、半夜進門、門口徘徊、好幾個晚上出現的陌生人。"""
+    return hub.secwatch.status()
+
+
+@app.post("/api/secwatch/ai")
+async def secwatch_ai(body: dict = Body(...)) -> dict[str, Any]:
+    """每一筆新紀錄要不要請 Claude 看（只給意見）：{"on"}。"""
+    try:
+        hub.secwatch.set_ai(bool(body.get("on")))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
     return hub.secwatch.status()
 
 

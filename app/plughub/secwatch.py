@@ -54,6 +54,7 @@ NMAP = ["nmap", "-sS", "-Pn", "-n", "-T3", "--max-rate", "40", "--top-ports", "2
 RISKY = {21: "FTP", 23: "Telnet", 2323: "Telnet", 139: "NetBIOS", 445: "SMB（網路芳鄰）", 3389: "遠端桌面", 5900: "VNC 遠端畫面", 5901: "VNC 遠端畫面", 1883: "MQTT（沒加密）"}
 CVE_EVERY = 30 * 86400
 CVE_MIN = 7.0
+AI_BACK = 7 * 86400  # 打開「請 Claude 看」時，最近幾天還沒看過的也補看
 NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EXTRA_MODELS = ["Jetson Linux", "GS1200", "DiskStation Manager"]  # 型號從設定讀不到的：Jetson、Zyxel 交換器、Synology NAS
 PC_CMD = "iptables -L PControls -v -x -n"
@@ -241,7 +242,7 @@ class SecWatch:
         self.path = data_dir / "secwatch.json"
         self.s: dict[str, Any] = {"since": time.time(), "notify": {}, "findings": [], "keys": [], "ports": {}, "port_base": {},
                                   "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": [],
-                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}}
+                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -255,6 +256,9 @@ class SecWatch:
         self.scan_error: str | None = None
         self._pc_at = 0.0
         self._started = time.time()
+        self.ai_home: Any = None  # 主程式接上：家裡的對外 IP、網址（送給 Claude 前遮掉）
+        self.ai_error: str | None = None
+        self._ai_busy = False
         self.recon_fn: Any = None  # 主程式接上：現在看得到的慢慢偵察樣子
         self.tor_fn: Any = None  # 主程式接上（Recon）：每天更新一次 Tor 出口清單
         self._tor_busy = False
@@ -309,6 +313,46 @@ class SecWatch:
             self.save()
         return n
 
+    # ---- 請 Claude 看每一筆新紀錄（secai.py）：只給意見 ----
+    def set_ai(self, on: bool) -> None:
+        if on and not self.hub.assistant.configured:
+            raise ValueError("還沒設定 Anthropic API 金鑰（設定 → 問家裡）")
+        self.s["ai"] = {"on": bool(on), "since": time.time() - AI_BACK if on else None}
+        self.ai_error = None
+        self.save()
+
+    def _ai_names(self) -> set[str]:
+        names = set(self.hub.netwatch.ip_names().values()) | {self.hub.name(p) for p in self.hub.plugs.values()}
+        for key, h in ((self.s["ports"] or {}).get("hosts") or {}).items():
+            names |= {self._name(key, h), h.get("name") or ""}
+        return {n for n in names if n and not n.replace(".", "").isdigit()}
+
+    async def _ai(self) -> None:
+        """一次看一筆還沒看過的新紀錄（「原本就這樣」的不看）；失敗 3 次就不再試。"""
+        from . import secai  # noqa: PLC0415
+
+        ai = self.s.get("ai") or {}
+        if not ai.get("on") or self._ai_busy or not self.hub.assistant.configured:
+            return
+        f = next((f for f in self.s["findings"] if not f.get("bg") and "ai" not in f and f["t"] >= (ai.get("since") or 0) and f.get("ai_try", 0) < 3), None)
+        if f is None:
+            return
+        self._ai_busy = True
+        try:
+            home, names = set(self.ai_home() if self.ai_home else ()), self._ai_names()
+            got, usd = await secai.judge(self.hub.assistant, KINDS.get(f["kind"], f["kind"]), secai.redact(f["title"], home, names), secai.redact(f["detail"], home, names))
+            f["ai"] = {**got, "t": round(time.time()), "usd": round(usd, 4)}
+            f.pop("ai_try", None)
+            self.ai_error = None
+            self.hub.store.save()
+        except Exception as err:  # noqa: BLE001
+            f["ai_try"] = f.get("ai_try", 0) + 1
+            self.ai_error = str(err)[:200]
+            _LOGGER.info("請 Claude 看安全巡查紀錄失敗：%s", err)
+        finally:
+            self._ai_busy = False
+            self.save()
+
     def set_notify(self, kind: str, on: bool) -> None:
         if kind not in KINDS:
             raise ValueError("沒有這一項")
@@ -320,6 +364,7 @@ class SecWatch:
         now = time.time()
         self._night_in(now)
         self._loiter(now)
+        await self._ai()
         if int(now) // 60 % 30 == 0:
             self._nights(now)
         if now - self._pc_at >= PC_EVERY:
@@ -631,6 +676,7 @@ class SecWatch:
         blocked = sorted(((k, n) for k, n in (pc.get(today) or {}).items()), key=lambda x: -x[1])
         return {
             "since": self.s["since"],
+            "ai": {"on": bool((self.s.get("ai") or {}).get("on")), "configured": self.hub.assistant.configured, "error": self.ai_error},
             "kinds": [{"id": k, "label": v, "notify": bool(self.s["notify"].get(k)), "n": sum(1 for f in self.s["findings"] if f["kind"] == k and not f.get("bg"))} for k, v in KINDS.items()],
             "findings": list(reversed([f for f in self.s["findings"] if not f.get("bg")][-60:])),
             "background": list(reversed([f for f in self.s["findings"] if f.get("bg")][-60:])),
