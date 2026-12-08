@@ -143,6 +143,9 @@ def tidy(findings: list[dict[str, Any]]) -> bool:
         elif not f.get("bg") and (f["title"].startswith("誤報：") or (f["kind"] == "ports" and f["title"].endswith("開著要注意的埠"))):
             f["bg"] = True
             changed = True
+        if f["title"].startswith("誤報：") and not f.get("mark"):
+            f["mark"] = {"v": "false", "by": "auto", "t": f["t"]}
+            changed = True
     for model, fs in groups.items():
         cves = [{"id": f["detail"].split("：")[0], "score": float(_OLD_CVE.match(f["title"])[2])} for f in fs]
         title, detail = cve_text(model, cves, True)
@@ -151,6 +154,22 @@ def tidy(findings: list[dict[str, Any]]) -> bool:
             findings.remove(f)
         changed = True
     return changed
+
+
+def folded(f: dict[str, Any]) -> bool:
+    """收在「原本就這樣、或確認是誤報的」：原本就這樣的，或家人標成誤報的。"""
+    return bool(f.get("bg")) or (f.get("mark") or {}).get("v") == "false"
+
+
+MARK_MIN = 5  # 一類要標滿幾筆才給「準不準」的建議
+
+
+def accuracy(findings: list[dict[str, Any]], kind: str) -> dict[str, Any]:
+    """這一類被標過幾筆、其中幾筆誤報，和要不要開通知的建議（ok 夠準／bad 誤報多／wait 還在觀察）。"""
+    marks = [f["mark"]["v"] for f in findings if f["kind"] == kind and f.get("mark")]
+    n, bad = len(marks), marks.count("false")
+    advice = "bad" if n >= 2 and bad / n > 0.5 else "ok" if n >= MARK_MIN and bad / n <= 0.2 else "wait"
+    return {"marked": n, "false": bad, "advice": advice}
 
 
 def port_text(ports: list[list[Any]]) -> str:
@@ -308,10 +327,32 @@ class SecWatch:
             if text:
                 f["detail"] = text
             f["bg"] = True
+            f.setdefault("mark", {"v": "false", "by": "auto", "t": round(time.time())})
             n += 1
         if n:
             self.save()
         return n
+
+    def mark(self, t: int, title: str, v: str | None) -> None:
+        """家人標一筆是「真的」還是「誤報」（None＝取消）。標成誤報的收到下面，紀錄留著。"""
+        if v not in ("real", "false", None):
+            raise ValueError("只能標真的或誤報")
+        f = next((f for f in self.s["findings"] if f["t"] == t and f["title"] == title), None)
+        if f is None:
+            raise ValueError("找不到這一筆")
+        if v is None:
+            f.pop("mark", None)
+        else:
+            f["mark"] = {"v": v, "by": "user", "t": round(time.time())}
+        self.save()
+
+    def _examples(self, kind: str, home: set[str], names: set[str], skip: dict[str, Any]) -> list[dict[str, str]]:
+        """家人以前標過的同一類紀錄（最新 6 筆），給 Claude 參考。"""
+        from . import secai  # noqa: PLC0415
+
+        got = [f for f in self.s["findings"] if f["kind"] == kind and f.get("mark") and f is not skip][-6:]
+        return [{"title": secai.redact(f["title"].removeprefix("誤報："), home, names)[:120], "detail": secai.redact(f["detail"], home, names)[:300],
+                 "family_says": "真的" if f["mark"]["v"] == "real" else "誤報"} for f in got]
 
     # ---- 請 Claude 看每一筆新紀錄（secai.py）：只給意見 ----
     def set_ai(self, on: bool) -> None:
@@ -320,6 +361,11 @@ class SecWatch:
         self.s["ai"] = {"on": bool(on), "since": time.time() - AI_BACK if on else None}
         self.ai_error = None
         self.save()
+
+    def _ai_score(self) -> dict[str, int]:
+        """Claude 的判斷跟家人標的一樣幾次（Claude 說不確定的不算）。"""
+        both = [(f["ai"]["v"], f["mark"]["v"]) for f in self.s["findings"] if f.get("ai") and f.get("mark") and f["ai"]["v"] != "unsure"]
+        return {"compared": len(both), "agree": sum(1 for a, m in both if a == m)}
 
     def _ai_names(self) -> set[str]:
         names = set(self.hub.netwatch.ip_names().values()) | {self.hub.name(p) for p in self.hub.plugs.values()}
@@ -340,7 +386,8 @@ class SecWatch:
         self._ai_busy = True
         try:
             home, names = set(self.ai_home() if self.ai_home else ()), self._ai_names()
-            got, usd = await secai.judge(self.hub.assistant, KINDS.get(f["kind"], f["kind"]), secai.redact(f["title"], home, names), secai.redact(f["detail"], home, names))
+            got, usd = await secai.judge(self.hub.assistant, KINDS.get(f["kind"], f["kind"]), secai.redact(f["title"], home, names), secai.redact(f["detail"], home, names),
+                                         self._examples(f["kind"], home, names, f))
             f["ai"] = {**got, "t": round(time.time()), "usd": round(usd, 4)}
             f.pop("ai_try", None)
             self.ai_error = None
@@ -676,10 +723,11 @@ class SecWatch:
         blocked = sorted(((k, n) for k, n in (pc.get(today) or {}).items()), key=lambda x: -x[1])
         return {
             "since": self.s["since"],
-            "ai": {"on": bool((self.s.get("ai") or {}).get("on")), "configured": self.hub.assistant.configured, "error": self.ai_error},
-            "kinds": [{"id": k, "label": v, "notify": bool(self.s["notify"].get(k)), "n": sum(1 for f in self.s["findings"] if f["kind"] == k and not f.get("bg"))} for k, v in KINDS.items()],
-            "findings": list(reversed([f for f in self.s["findings"] if not f.get("bg")][-60:])),
-            "background": list(reversed([f for f in self.s["findings"] if f.get("bg")][-60:])),
+            "ai": {"on": bool((self.s.get("ai") or {}).get("on")), "configured": self.hub.assistant.configured, "error": self.ai_error, **self._ai_score()},
+            "kinds": [{"id": k, "label": v, "notify": bool(self.s["notify"].get(k)), "n": sum(1 for f in self.s["findings"] if f["kind"] == k and not folded(f)),
+                       **accuracy(self.s["findings"], k)} for k, v in KINDS.items()],
+            "findings": list(reversed([f for f in self.s["findings"] if not folded(f)][-60:])),
+            "background": list(reversed([f for f in self.s["findings"] if folded(f)][-60:])),
             "ports": {"at": ports.get("at"), "count": ports.get("count"), "busy": self.scan_busy, "error": self.scan_error,
                       "hosts": [{"ip": h["ip"], "name": self._name(key, h), "where": self.where(key), "ports": [[p, RISKY.get(p) or svc or proto, p in RISKY] for p, proto, svc in h["ports"]]} for key, h in hosts if h["ports"]]},
             "versions": {**(self.s["versions"] or {}), "busy": self.cve_busy},
@@ -691,7 +739,7 @@ class SecWatch:
 
     def summary(self) -> dict[str, Any]:
         day = time.time() - 86400
-        recent = [f"{KINDS[f['kind']]}：{f['title']}（{f['detail']}）" for f in self.s["findings"] if f["t"] >= day and not f.get("bg")]
+        recent = [f"{KINDS[f['kind']]}：{f['title']}（{f['detail']}）" for f in self.s["findings"] if f["t"] >= day and not folded(f)]
         return {"last_24h": recent or "沒有", "trial": "試用中，只記錄，通知要家人打開"}
 
 
