@@ -248,6 +248,18 @@ class SecWatch:
         self.save()
         return True
 
+    def mark_false(self, kind: str, words: list[str], why: str) -> int:
+        """把已經記下的某幾筆標成誤報（紀錄留著，標題前面加「誤報：」）。"""
+        n = 0
+        for f in self.s["findings"]:
+            if f["kind"] == kind and not f["title"].startswith("誤報：") and any(w in f["detail"] for w in words):
+                f["title"] = "誤報：" + f["title"]
+                f["detail"] += f"（{why}）"
+                n += 1
+        if n:
+            self.save()
+        return n
+
     def set_notify(self, kind: str, on: bool) -> None:
         if kind not in KINDS:
             raise ValueError("沒有這一項")
