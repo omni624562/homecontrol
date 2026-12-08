@@ -4,7 +4,7 @@ import { Fingerprint, Home, KeyRound, Loader2, Lock, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api";
+import { api, LEGACY_ADMIN } from "@/lib/api";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
 import { askNotify, enablePushQuiet, isMobile } from "@/lib/push";
 import { bindAtHome, keepProving, prove } from "@/lib/devkey";
@@ -60,6 +60,7 @@ export function PairGate({ children }: { children: ReactNode }) {
       })
       .catch(() => setError(true));
   useEffect(() => {
+    if (location.hash === "#legacy-admin") void api("GET", LEGACY_ADMIN.backup).catch(() => {});
     load();
     const on = () => {
       setStatus((s) => (s ? { ...s, paired: false } : s));

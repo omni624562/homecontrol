@@ -5,6 +5,8 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web ./
 RUN npm run build
+# 畫面用到的 npm 套件和版本（不含開發用的）：安全巡查每月拿去查有沒有已知漏洞
+RUN node -e "const l=require('./package-lock.json');const o=new Set();for(const[k,v]of Object.entries(l.packages||{})){if(!k.startsWith('node_modules/')||v.dev)continue;o.add(JSON.stringify([k.split('node_modules/').pop(),v.version]))}require('fs').writeFileSync('web-deps.json','['+[...o].join(',')+']')"
 
 FROM python:3.12-slim
 # 版本：deploy.sh 用 git describe 帶進來，設定頁和 /api/health 會顯示
@@ -20,6 +22,7 @@ COPY fetch_models.py .
 RUN python fetch_models.py models
 COPY plughub ./plughub
 COPY --from=web /web/dist ./plughub/web
+COPY --from=web /web/web-deps.json ./plughub/web-deps.json
 EXPOSE 8443
 # 主程式卡住 2 分鐘 /api/health 會回 503（卡住時程式也會自己結束、由 Docker 重新啟動）
 HEALTHCHECK --interval=60s --timeout=10s --start-period=90s --retries=3 \
