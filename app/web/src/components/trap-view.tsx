@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { SCard } from "@/components/settings-rows";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { More, WhatIs } from "@/components/sec-ui";
+import { toolName } from "@/lib/tool-name";
 
 // 安全頁：陷阱（後端 plughub/honeypot.py）。外面直接敲 IP 的訪客進假網站，這裡看他們做了什麼
 
@@ -74,7 +76,7 @@ export function TrapView() {
           <div className="font-semibold">抓到的病毒位址（沒有去連）</div>
           <ul className="mt-1 space-y-0.5">
             {d.urls.map((u) => (
-              <li key={u.url} className="flex gap-2"><code className="min-w-0 flex-1 truncate text-xs">{u.url}</code><span className="shrink-0 text-xs text-muted-foreground">{u.ips.join("、")}</span></li>
+              <li key={u.url} className="flex flex-wrap gap-x-2"><code className="min-w-0 max-w-full flex-1 truncate text-xs" title={u.url}>{u.url}</code><span className="min-w-0 text-xs break-all text-muted-foreground">{u.ips.join("、")}</span></li>
             ))}
           </ul>
         </div>
@@ -83,28 +85,27 @@ export function TrapView() {
       {bad.length > 0 && (
         <>
           <div className="border-t px-4 pt-3 pb-1 text-sm font-semibold text-muted-foreground sm:px-5">同一夥（同一支工具，換 IP 也認得）</div>
-          <ul className="divide-y">
-            {bad.slice(0, 8).map((g) => {
-              const ip = g.ips[g.ips.length - 1];
-              return (
-                <li key={g.fp} className="px-4 py-2.5 sm:px-5">
+          <More items={bad} what="群" render={(g) => {
+            const ip = g.ips[g.ips.length - 1];
+            return (
+              <li key={g.fp} className="flex items-start gap-3 px-4 py-2.5 sm:px-5">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="min-w-0 truncate font-medium" title={g.ua}>{g.ua}</span>
+                    <span className="font-medium" title={g.ua}>{toolName(g.ua)}</span>
                     <span className="text-xs text-muted-foreground">{g.nips} 個 IP・{g.n} 次・最近 {when(g.last)}</span>
                     {g.link.length > 0 && <span className="text-xs font-semibold text-red-700 dark:text-red-400">和另一群是同一夥</span>}
                   </div>
-                  {g.orgs.length > 0 && <div className="truncate text-xs text-muted-foreground">{g.orgs.join("、")}</div>}
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {g.paths.slice(0, 5).map((p) => <code key={p} className="rounded-md bg-muted px-1.5 py-0.5 text-xs">{p}</code>)}
-                    {g.cred > 0 && <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900 dark:bg-amber-500/15 dark:text-amber-300">試密碼 {g.cred} 次</span>}
+                  <div className="truncate text-xs text-muted-foreground" title={g.paths.join("、")}>
+                    {g.orgs.length > 0 && `${g.orgs.join("、")}・`}試了 {g.paths.slice(0, 5).join("、")}
+                    {g.cred > 0 && <span className="ml-1 font-semibold text-amber-800 dark:text-amber-300">・試密碼 {g.cred} 次</span>}
                   </div>
-                  <Button variant="outline" size="sm" className="mt-2" disabled={busy === ip} onClick={() => report(ip)}>
-                    {busy === ip && <Loader2 className="animate-spin" />}檢舉 {ip}
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
+                </div>
+                <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" disabled={busy === ip} onClick={() => report(ip)} title={`檢舉 ${ip}`}>
+                  {busy === ip && <Loader2 className="animate-spin" />}檢舉
+                </Button>
+              </li>
+            );
+          }} />
         </>
       )}
       {research > 0 && <p className="border-t px-4 py-2.5 text-sm text-muted-foreground sm:px-5">另外 {research} 群是公開的資安研究掃描，不用理。</p>}
@@ -128,9 +129,7 @@ export function TrapView() {
           </ul>
         </details>
       )}
-      <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-5">
-        從外面直接敲家裡 IP 的（不是用家裡網址）一定不是家人：他們看到的是假的 VPN、路由器登入頁和假設定檔，真的 App 完全看不到。假設定檔裡的密碼每次都不一樣，有人拿回來用就知道是誰給的。攻擊叫我們去下載的位址只記下來，不會去連。亂猜網址的回應會慢慢給，拖住掃描程式。檢舉信要你自己看過再寄。
-      </p>
+      <WhatIs><p>從外面直接敲家裡 IP 的（不是用家裡網址）一定不是家人：他們看到的是假的 VPN、路由器登入頁和假設定檔，真的 App 完全看不到。假設定檔裡的密碼每次都不一樣，有人拿回來用就知道是誰給的。攻擊叫我們去下載的位址只記下來，不會去連。亂猜網址的回應會慢慢給，拖住掃描程式。檢舉信要你自己看過再寄。</p></WhatIs>
     </SCard>
   );
 }

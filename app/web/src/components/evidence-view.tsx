@@ -4,6 +4,7 @@ import { SCard } from "@/components/settings-rows";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { More, WhatIs } from "@/components/sec-ui";
 
 // 安全頁：證據（後端 plughub/evidence.py）。外面每一筆連線永久存在 evidence.db，可以依 IP、日期查，下載 CSV 報案用
 
@@ -45,8 +46,7 @@ export function EvidenceView() {
       <div className="px-4 py-3 text-sm sm:px-5">
         {d.n ? <>從 {d.first ? when(d.first).split(" ")[0] : "—"} 開始，一共 {d.n} 筆、{d.ips} 個 IP・{size(d.size)}</> : "還沒有紀錄。"}
       </div>
-      <details className="border-t">
-        <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">查紀錄、下載</summary>
+      <div className="border-t pt-3">
         <form className="flex flex-wrap items-end gap-2 px-4 pb-3 sm:px-5" onSubmit={(e) => { e.preventDefault(); void load(); }}>
           <label className="grid min-w-36 flex-1 gap-1 text-xs text-muted-foreground">IP（可以寫 1.2.3.*）
             <Input value={ip} onChange={(e) => setIp(e.target.value)} placeholder="全部" inputMode="decimal" />
@@ -63,8 +63,7 @@ export function EvidenceView() {
           </Button>
         </form>
         {d.rows.length ? (
-          <ul className="divide-y border-t">
-            {d.rows.map((r, i) => (
+          <More className="border-t" n={20} what="筆" items={d.rows} render={(r, i) => (
               <li key={`${r.t}-${i}`} className="px-4 py-1.5 text-xs sm:px-5">
                 <div className="flex flex-wrap gap-x-2">
                   <span className="shrink-0 tabular-nums text-muted-foreground">{when(r.t)}</span>
@@ -77,14 +76,11 @@ export function EvidenceView() {
                   </div>
                 )}
               </li>
-            ))}
-          </ul>
+          )} />
         ) : <p className="border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">沒有符合的紀錄。</p>}
         {d.rows.length >= d.limit && <p className="border-t px-4 py-2 text-xs text-muted-foreground sm:px-5">只列最新 {d.limit} 筆，全部請下載 CSV。</p>}
-      </details>
-      <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-5">
-        從外面連進來的每一筆都永久存在樹莓派上（家裡和 VPN 的不記），每天跟著備份到 NAS。要報案或檢舉時，下載 CSV 交給警方或對方網路業者：時間是國際標準時間（UTC），有對方 IP、試了什麼網址、用什麼工具、在陷阱裡打的帳號密碼。
-      </p>
+      </div>
+      <WhatIs><p>從外面連進來的每一筆都永久存在樹莓派上（家裡和 VPN 的不記），每天跟著備份到 NAS。要報案或檢舉時，下載 CSV 交給警方或對方網路業者：時間是國際標準時間（UTC），有對方 IP、試了什麼網址、用什麼工具、在陷阱裡打的帳號密碼。</p></WhatIs>
     </SCard>
   );
 }

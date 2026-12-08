@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { More, WhatIs } from "@/components/sec-ui";
 
 // 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
 
@@ -24,7 +25,7 @@ interface SecData {
 
 const when = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const day = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
-const Note = ({ children }: { children: React.ReactNode }) => <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-5">{children}</p>;
+const Note = ({ children }: { children: React.ReactNode }) => <WhatIs><p>{children}</p></WhatIs>;
 
 export function SecWatchView() {
   const [d, setD] = useState<SecData | null>(null);
@@ -53,22 +54,24 @@ export function SecWatchView() {
   const high = d.cve.filter((c) => (c.score || 0) >= 7);
 
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-2">
-      <div className="min-w-0 space-y-4">
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+      <div className="min-w-0 space-y-6">
         <SCard icon={ShieldAlert} title="安全巡查（試用中）">
-          <div className="px-4 pt-3 text-sm text-muted-foreground sm:px-5">{day(d.since)} 開始只記錄、不通知。看一週誤報多不多，再把要的那幾項打開。</div>
-          <div className="divide-y">
-            {d.kinds.map((k) => (
-              <SRow key={k.id} label={k.label} hint={k.n ? `${k.n} 筆紀錄` : "還沒有紀錄"}>
-                <Switch checked={k.notify} disabled={busy === k.id} aria-label={`${k.label}發通知`}
-                  onCheckedChange={(on) => post(k.id, "/api/secwatch/notify", { kind: k.id, on }, on ? "好，之後會發通知" : "好，只記錄")} />
-              </SRow>
-            ))}
-          </div>
+          <div className="px-4 py-3 text-sm text-muted-foreground sm:px-5">{day(d.since)} 開始只記錄、不通知・{d.kinds.filter((k) => k.notify).length ? `${d.kinds.filter((k) => k.notify).length} 項會發通知` : "還沒有打開任何通知"}</div>
+          <details className="border-t">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">哪幾項要發通知（{d.kinds.length} 項）</summary>
+            <div className="divide-y border-t">
+              {d.kinds.map((k) => (
+                <SRow key={k.id} label={k.label} hint={k.n ? `${k.n} 筆紀錄` : "還沒有紀錄"}>
+                  <Switch checked={k.notify} disabled={busy === k.id} aria-label={`${k.label}發通知`}
+                    onCheckedChange={(on) => post(k.id, "/api/secwatch/notify", { kind: k.id, on }, on ? "好，之後會發通知" : "好，只記錄")} />
+                </SRow>
+              ))}
+            </div>
+          </details>
           <div className="border-t px-4 pt-3 pb-1 text-sm font-semibold text-muted-foreground sm:px-5">最近的紀錄</div>
           {d.findings.length ? (
-            <ul className="divide-y">
-              {d.findings.slice(0, 8).map((f, i) => (
+            <More items={d.findings} what="筆" render={(f, i) => (
                 <li key={`${f.t}-${i}`} className="px-4 py-2.5 sm:px-5">
                   <div className="flex flex-wrap items-baseline gap-x-2">
                     <span className="font-medium">{f.title}</span>
@@ -78,28 +81,25 @@ export function SecWatchView() {
                   {f.where && <div className="text-sm"><MapPin className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" aria-hidden />{f.where}</div>}
                   {f.link && <a href={f.link.replace(/^\//, "")} className="text-sm text-primary hover:underline">看錄影</a>}
                 </li>
-              ))}
-            </ul>
+            )} />
           ) : <p className="px-4 pb-3 text-sm text-muted-foreground sm:px-5">還沒有。</p>}
           <Note>半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
         </SCard>
 
         <SCard icon={Unplug} title="被擋上網的裝置・今天">
           {d.blocked.length ? (
-            <ul className="divide-y">
-              {d.blocked.map((b) => (
-                <li key={b.name} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
-                  <span className="min-w-0 flex-1"><span className="block truncate">{b.name}</span>{b.where && <span className="block truncate text-xs text-muted-foreground">{b.where}</span>}</span>
-                  <span className="tabular-nums text-muted-foreground">{b.n.toLocaleString()} 次</span>
-                </li>
-              ))}
-            </ul>
+            <More items={d.blocked} what="台" render={(b) => (
+              <li key={b.name} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
+                <span className="min-w-0 flex-1"><span className="block truncate">{b.name}</span>{b.where && <span className="block truncate text-xs text-muted-foreground">{b.where}</span>}</span>
+                <span className="tabular-nums text-muted-foreground">{b.n.toLocaleString()} 次</span>
+              </li>
+            )} />
           ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">一小時讀一次，還沒有資料。</p>}
           <Note>攝影機和插座在路由器被擋上網，這裡是它們今天試著往外連、被擋掉的次數。某台比平常多 5 倍以上會記一筆。</Note>
         </SCard>
       </div>
 
-      <div className="min-w-0 space-y-4">
+      <div className="min-w-0 space-y-6">
         <SCard icon={Radar} title="家裡裝置開的埠"
           badge={<Button variant="outline" size="sm" className="bg-background" disabled={p.busy || busy === "scan"} onClick={() => post("scan", "/api/secwatch/run", { what: "scan" }, "開始掃，大約要 10～30 分鐘")}>
             {p.busy ? <><Loader2 className="animate-spin" />掃描中</> : "現在掃"}
@@ -108,8 +108,7 @@ export function SecWatchView() {
             {p.error ? `上次沒掃成功：${p.error}` : p.at ? `${when(p.at)} 掃了 ${p.count} 台・每週日凌晨 3 點` : p.busy ? "第一次掃描中，大約 10～30 分鐘" : "還沒掃過"}
           </div>
           {p.hosts.length > 0 && (
-            <ul className="divide-y border-t">
-              {p.hosts.map((h) => (
+            <More className="border-t" what="台" items={[...p.hosts].sort((a, b) => Number(b.ports.some((x) => x[2])) - Number(a.ports.some((x) => x[2])))} render={(h) => (
                 <li key={h.ip} className="px-4 py-2.5 sm:px-5">
                   <div className="flex flex-wrap items-baseline gap-x-2"><span className="min-w-0 truncate font-medium">{h.name}</span><span className="text-xs tabular-nums text-muted-foreground">{h.ip}</span>{h.where && <span className="text-xs text-muted-foreground">{h.where}</span>}</div>
                   <div className="mt-1 flex flex-wrap gap-1">
@@ -120,8 +119,7 @@ export function SecWatchView() {
                     ))}
                   </div>
                 </li>
-              ))}
-            </ul>
+            )} />
           )}
           <Note>從樹莓派慢慢掃每台裝置最常見的 200 個埠，只看有沒有開、不會登入。插座不掃（大量掃描會讓 Kasa 插座卡住）。黃色是要注意的（Telnet、VNC、網路芳鄰…）；之後多開了埠會記一筆。</Note>
         </SCard>
