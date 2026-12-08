@@ -57,6 +57,7 @@ GET  /api/health            健康檢查（不用配對）：{"ok", "version"}�
 GET  /api/netwatch          網路監測（健康、設定被改、外網品質、AdGuard）；POST /api/netwatch/check 重新檢查、
                             POST /api/netwatch/accept {"id"} 這是我改的、GET/POST /api/todo/snooze 首頁鈴鐺先不用提醒、POST /api/netwatch/speedtest 現在測速
 GET  /api/trap              陷阱（外面直接敲 IP 的進假網站）：同一夥、試的帳密、病毒位址、假密碼被用；GET /api/trap/report/{ip} 檢舉信草稿
+GET  /api/recon             慢慢偵察：外面來源一年的精簡紀錄裡看得到的樣子
 GET  /api/guard/map?days=   敲門的來源在世界地圖上的位置（離線 IP 位置資料庫）
 GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/run {"what": scan/cve} 現在掃
 POST /api/backup            立刻備份 data/
@@ -94,6 +95,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from . import sun as sunpos
 from . import guard as guardmod
 from . import honeypot as honeypotmod
+from . import recon as reconmod
 from . import stuck as stuck_mod
 from . import auth as authmod
 from . import devices as devmod
@@ -201,7 +203,81 @@ remote = remotemod.Remote(hub, auth, HTTPS_PORT, tlsmod.local_ips)  # 在外面�
 _sni = tlsmod.SniSwitch()
 trap = honeypotmod.Trap(DATA_DIR)  # 外面直接敲 IP 的：送進假網站、記下他們做什麼
 trap.on_visit = guard.note
+recon = reconmod.Recon(DATA_DIR)  # 每個外面來源留一年的精簡紀錄：看有沒有人慢慢偵察
+guard.on_event = recon.see
+hub.secwatch.recon_fn = lambda: _recon_signals()  # 每小時看一次，有樣子就記到安全巡查
 trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
+
+
+_public_assets_cache: dict[str, set[str] | None] = {}
+
+
+def _public_assets() -> set[str] | None:
+    """登入前就要的畫面檔（登入頁那一份和它直接用到的）：從 Vite 的 manifest 算。其他頁面的程式要登入後才給。
+    沒有 manifest（沒經過 Docker 編譯）就回 None，不擋。"""
+    if "v" in _public_assets_cache:
+        return _public_assets_cache["v"]
+    out: set[str] | None = None
+    try:
+        man = json.loads((WEB / ".vite" / "manifest.json").read_text("utf-8"))
+        out = set()
+        todo = [k for k, v in man.items() if v.get("isEntry")]
+        seen: set[str] = set()
+        while todo:
+            k = todo.pop()
+            if k in seen or k not in man:
+                continue
+            seen.add(k)
+            c = man[k]
+            for f in [c.get("file")] + (c.get("css") or []) + (c.get("assets") or []):
+                if f:
+                    out.add("/" + f)
+            todo += c.get("imports") or []
+    except (OSError, ValueError, AttributeError) as err:
+        _LOGGER.info("沒有畫面的 manifest，外面還沒登入也給全部畫面檔：%s", err)
+        out = None
+    _public_assets_cache["v"] = out
+    return out
+
+
+def _outside_in(request: Request) -> bool:
+    """外面來的這個瀏覽器已經完整過關（通行證、在外面能用、裝置金鑰、最近按過指紋）。"""
+    device = auth.check(_token(request))
+    if not device or not remote.cfg["on"] or not device.get("remote"):
+        return False
+    if device.get("dk") and not proofs.ok(request.cookies.get(devkeymod.COOKIE), device):
+        return False
+    return passkeys.fresh(device)
+
+
+_api_res: list[Any] = []
+
+
+def _real_api(path: str) -> bool:
+    """這個網址是不是 App 真的有的 API（不公開的那些）。"""
+    if not _api_res:
+        _api_res.extend(r.path_regex for r in app.routes if getattr(r, "path", "").startswith("/api/") and getattr(r, "path_regex", None) and r.path not in OPEN_PATHS)
+    return any(rx.match(path) for rx in _api_res)
+
+
+def _tripped(request: Request) -> Response:
+    """碰了絆線（只寫在登入頁程式碼裡、從來沒人用的假位址）：一定是在研究這個網站的人。回得像真的一樣（要登入），讓他繼續試。"""
+    ip = request.client.host if request.client else "?"
+    path = request.url.path
+    out = remotemod.is_outside(ip)
+    device = auth.check(_token(request))
+    where = None
+    if out:
+        guard.fail(ip, "trip", device["name"] if device else None, path)
+        recon.flag(ip, "trip")
+        who = f"外面的 {ip}" + (f"（拿著「{device['name']}」的通行證）" if device else "")
+    else:
+        who = f"家裡的 {hub.secwatch._dev_name(ip)}（{ip}）"
+        where = hub.secwatch.where(ip)
+    hub.secwatch.add("tripwire", f"trip-{ip}-{time.strftime('%Y%m%d')}", "有人碰了絆線",
+                     f"{who} 叫了 {path}。這個位址只寫在登入頁的程式碼裡、從來沒有東西在用；會來叫的是在研究這個網站的人"
+                     + ("" if out else "。是家裡的裝置：它可能被入侵了，或有人在家裡的網路上"), where=where)
+    return JSONResponse({"detail": "Unauthorized"}, status_code=401)
 
 
 def _public_names() -> set[str]:
@@ -387,6 +463,16 @@ async def require_pairing(request: Request, call_next):
     if request.client and remotemod.is_outside(request.client.host) and honeypotmod.wants(request.headers.get("host"), _public_names()):
         # 從外面直接敲 IP（不是用家裡網址）：一定不是家人，送進陷阱，真的 App 完全不給看
         return await trap.respond(request)
+    if path in reconmod.TRIP_PATHS:
+        return _tripped(request)
+    if request.client and path.startswith("/assets/") and remotemod.is_outside(request.client.host):
+        pub = _public_assets()
+        if pub is not None and path not in pub and not _outside_in(request):
+            # 外面還沒過關就想拿 App 內部的程式（登入頁的程式裡看得到檔名）：不給，記下來
+            guard.fail(request.client.host, "peek", path=path)
+            recon.flag(request.client.host, "app")
+            await _guard_slow(request.client.host)
+            return Response(status_code=404)
     guarded = path.startswith("/api/") or path == "/matterbridge"
     if guarded and request.method not in ("GET", "HEAD", "OPTIONS"):
         # 別的網站不能借瀏覽器的通行證來按開關
@@ -410,6 +496,8 @@ async def require_pairing(request: Request, call_next):
         device = auth.check(token)
         if not remote.allow(device, request.client.host):
             guard.fail(request.client.host, "denied" if device else "unknown", device["name"] if device else None, path)
+            if not device and not token and not request.headers.get("x-hub-app") and _real_api(path):
+                recon.flag(request.client.host, "app")  # 沒有任何通行證、不是畫面送的，卻知道 App 真的有的位址
             await _guard_slow(request.client.host)
             return JSONResponse({"detail": "這台裝置不能在外面用", "unpaired": True, "outside": True}, status_code=401)
         # 還沒過關的裝置只能做「過關」要用的那幾件事：按指紋、要驗證碼、（被允許時）新增通行金鑰、用裝置金鑰簽名
@@ -1187,6 +1275,22 @@ def guard_map(days: int = 7) -> dict[str, Any]:
 def trap_status() -> dict[str, Any]:
     """陷阱：最近一週掉進來的、換了 IP 的同一夥、他們試的帳號密碼、病毒位址、假密碼被用。"""
     return trap.status(lambda ip: guard.info.get(ip), guardmod.source_tag)
+
+
+@app.get("/api/recon")
+def recon_status() -> dict[str, Any]:
+    """慢慢偵察：一年的精簡紀錄裡，現在看得到的樣子（碰絆線、猜到 App 名稱、知道網址的陌生人、好幾週回來、網址越試越多）。"""
+    return recon.status(_recon_signals())
+
+
+def _recon_signals() -> list[dict[str, Any]]:
+    def org(ip: str) -> str | None:
+        return (guard.info.get(ip) or {}).get("org")
+
+    def research(ip: str) -> bool:
+        return ip in guard.info and guardmod.source_tag(guard.info[ip]) == "research"
+
+    return recon.analyze(org, research, set(guard.mine))
 
 
 @app.get("/api/trap/report/{ip}")

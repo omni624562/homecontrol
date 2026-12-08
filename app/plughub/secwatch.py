@@ -40,7 +40,12 @@ KINDS = {
     "loiter": "晚上門口有人徘徊",
     "nights": "同一個陌生人好幾個晚上出現",
     "trap": "陷阱抓到的（假密碼被用、病毒位址）",
+    "tripwire": "有人碰了絆線",
+    "recon": "有人在慢慢偵察",
+    "host": "樹莓派上有變動（可能被闖進來）",
 }
+RECON_FIND = ("trip", "app", "return", "grow")  # 「知道網址的陌生人」太多，只在畫面上列，不記成一筆
+OSV = "https://api.osv.dev/v1"
 FIND_KEEP = 300
 LAN = "10.0.2."
 SCAN_WEEKDAY, SCAN_HOUR = 6, 3  # 週日凌晨 3 點多
@@ -202,7 +207,8 @@ class SecWatch:
         self.hub = hub
         self.path = data_dir / "secwatch.json"
         self.s: dict[str, Any] = {"since": time.time(), "notify": {}, "findings": [], "keys": [], "ports": {}, "port_base": {},
-                                  "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": []}
+                                  "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": [],
+                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -214,6 +220,7 @@ class SecWatch:
         self.scan_error: str | None = None
         self._pc_at = 0.0
         self._started = time.time()
+        self.recon_fn: Any = None  # 主程式接上：現在看得到的慢慢偵察樣子
 
     def save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
@@ -264,6 +271,44 @@ class SecWatch:
             self.hub._spawn(self.scan())
         if not self.cve_busy and up > 600 and now - ((self.s["cve"] or {}).get("at") or 0) > CVE_EVERY:
             self.hub._spawn(self.check_versions())
+        self._host()
+        if self.recon_fn and int(now) // 60 % 60 == 7:
+            self._recon()
+
+    # ---- 樹莓派上的痕跡（hoststatus.timer 用 root 每 5 分鐘讀一次） ----
+    def _host(self) -> None:
+        try:
+            d = json.loads((self.hub.store.dir / "hoststatus.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return
+        cur, at = d.get("tripwire"), d.get("at") or 0
+        if not isinstance(cur, dict) or "error" in cur or at <= self.s["host_at"]:
+            return
+        self.s["host_at"] = at
+        base = self.s["host_base"]
+        known = set(self.s["host_ports"])
+        changes = host_diff(base, cur, known) if base else []
+        self.s["host_base"] = cur
+        self.s["host_ports"] = sorted(known | set(cur.get("ports") or []))
+        for i, (title, detail) in enumerate(changes):
+            self.add("host", f"host-{round(at)}-{i}", title, detail + "。是你（或 Claude）剛裝、剛改的就不用理")
+        self.save()
+
+    def _recon(self) -> None:
+        from .recon import SIGNAL_TEXT
+
+        try:
+            groups = self.recon_fn()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("看慢慢偵察失敗")
+            return
+        for g in groups:
+            who = g["org"] or g["key"]
+            for sig in g["signals"]:
+                if sig not in RECON_FIND:
+                    continue
+                detail = f"{who}：{g['nips']} 個 IP、{g['weeks']} 週裡來過 {g['days']} 天、試過 {g['npaths']} 種網址（例如 {'、'.join(g['paths'][:3])}）"
+                self.add("recon", f"recon-{sig}-{g['key']}", f"有人在慢慢偵察：{SIGNAL_TEXT[sig]}", detail, priority="default")
 
     # ---- 家裡的位置：在地圖上的房間，或連在哪台基地台 ----
     def where(self, key: str) -> str | None:
@@ -415,6 +460,16 @@ class SecWatch:
                     hits.append(c)
                     if (c.get("score") or 0) >= CVE_MIN:
                         self.add("cve", f"cve-{c['id']}", f"{m} 有新公布的漏洞（{c['score']} 分）", f"{c['id']}：{c['desc'][:160]}", priority="default")
+            try:
+                self.s["deps"] = await asyncio.to_thread(audit_deps, self.hub.store.dir)
+                for v in self.s["deps"].get("items") or []:
+                    if v.get("sev") in ("HIGH", "CRITICAL"):
+                        fix = f"，升到 {v['fixed']} 就好" if v.get("fixed") else ""
+                        self.add("cve", f"dep-{v['id']}-{v['name']}", f"App 用的套件 {v['name']} 有漏洞（{SEV_TEXT.get(v['sev'], v['sev'])}）",
+                                 f"{v['eco']} {v['name']} {v['ver']}・{v['id']}：{v['summary'][:140]}{fix}（請 Claude 升級）", priority="default")
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.info("檢查 App 套件漏洞失敗：%s", err)
+                self.s["deps"] = {**(self.s.get("deps") or {}), "error": str(err)[:200]}
             hits = sorted(hits, key=lambda c: c.get("published") or "", reverse=True)[:60]
             self.s["versions"] = {"at": time.time(), "items": items}
             self.s["cve"] = {"at": time.time(), "seen": sorted(seen)[-3000:], "items": hits, "models": list(dict.fromkeys(models))}
@@ -501,6 +556,8 @@ class SecWatch:
                       "hosts": [{"ip": h["ip"], "name": self._name(key, h), "where": self.where(key), "ports": [[p, RISKY.get(p) or svc or proto, p in RISKY] for p, proto, svc in h["ports"]]} for key, h in hosts if h["ports"]]},
             "versions": {**(self.s["versions"] or {}), "busy": self.cve_busy},
             "cve": (self.s["cve"] or {}).get("items") or [],
+            "deps": self.s.get("deps") or {},
+            "host": {"at": self.s["host_at"] or None, "watching": bool(self.s["host_base"])},
             "blocked": [{"name": self._dev_name(k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
         }
 
@@ -508,6 +565,86 @@ class SecWatch:
         day = time.time() - 86400
         recent = [f"{KINDS[f['kind']]}：{f['title']}（{f['detail']}）" for f in self.s["findings"] if f["t"] >= day]
         return {"last_24h": recent or "沒有", "trial": "試用中，只記錄，通知要家人打開"}
+
+
+SEV_TEXT = {"CRITICAL": "非常嚴重", "HIGH": "嚴重", "MODERATE": "中等", "MEDIUM": "中等", "LOW": "輕微"}
+
+
+def host_diff(base: dict[str, Any], cur: dict[str, Any], known_ports: set[str]) -> list[tuple[str, str]]:
+    """前後兩次樹莓派痕跡的差別 → [(標題, 內容)]。埠只報以前從沒開過的（重新部署時短暫關掉再開不算）。"""
+    out: list[tuple[str, str]] = []
+    for f, lines in (cur.get("keys") or {}).items():
+        new = set(lines) - set((base.get("keys") or {}).get(f) or [])
+        for ln in sorted(new):
+            out.append(("樹莓派多了一把 SSH 金鑰", f"{f} 多了「{ln}」：有它就能不用密碼登入樹莓派"))
+    users = set(cur.get("users") or []) - set(base.get("users") or [])
+    if users:
+        out.append(("樹莓派多了能登入的帳號", "、".join(sorted(users))))
+    for what, title in (("sudo", "sudo 權限設定"), ("cron", "排程"), ("units", "系統服務")):
+        b, c = base.get(what) or {}, cur.get(what) or {}
+        added = [k for k in c if k not in b]
+        changed = [k for k in c if k in b and c[k] != b[k]]
+        if added:
+            out.append((f"樹莓派多了{title}", "、".join(added[:6])))
+        if changed:
+            out.append((f"樹莓派的{title}被改了", "、".join(changed[:6])))
+    ports = [p for p in cur.get("ports") or [] if p not in known_ports and p not in (base.get("ports") or [])]
+    if ports:
+        out.append(("樹莓派多開了埠", "、".join(ports[:8]) + "（以前沒開過）"))
+    cont = [x for x in cur.get("container") or [] if x not in (base.get("container") or [])]
+    if cont:
+        out.append(("App 的容器裡有檔案被改了", "、".join(cont[:5]) + "：正常運作不會改容器裡的程式，可能有人從 App 闖進來"))
+    if base.get("self") and cur.get("self") and base["self"] != cur["self"]:
+        out.append(("檢查樹莓派的那支程式被改了", "hoststatus.py 是用 root 跑的；不是更新程式造成的話，表示有人拿到很高的權限"))
+    return out
+
+
+def deps_list(data_dir: Path) -> list[tuple[str, str, str]]:
+    """App 自己用的套件：容器裡裝的 Python 套件、畫面用的 npm 套件（編譯時寫在 plughub/web-deps.json）。"""
+    from importlib import metadata
+
+    out = sorted({("PyPI", (d.metadata["Name"] or "").lower(), d.version) for d in metadata.distributions() if d.metadata["Name"]})
+    try:
+        npm = json.loads((Path(__file__).parent / "web-deps.json").read_text("utf-8"))
+        out += sorted({("npm", str(n), str(v)) for n, v in npm})
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def audit_deps(data_dir: Path) -> dict[str, Any]:
+    """拿套件名稱和版本問 OSV（Google 維護的公開漏洞資料庫；只送套件名稱和版本）。"""
+    pkgs = deps_list(data_dir)
+    ids: dict[str, list[tuple[str, str, str]]] = {}
+    for i in range(0, len(pkgs), 500):
+        chunk = pkgs[i:i + 500]
+        body = json.dumps({"queries": [{"package": {"name": n, "ecosystem": e}, "version": v} for e, n, v in chunk]}).encode()
+        req = urllib.request.Request(f"{OSV}/querybatch", data=body, headers={"Content-Type": "application/json", "User-Agent": "home-hub"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            res = json.loads(resp.read()).get("results") or []
+        for pkg, r in zip(chunk, res):
+            for v in r.get("vulns") or []:
+                ids.setdefault(v["id"], []).append(pkg)
+    items = []
+    for vid, ps in list(ids.items())[:60]:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"{OSV}/vulns/{vid}", headers={"User-Agent": "home-hub"}), timeout=30) as resp:
+                v = json.loads(resp.read())
+        except Exception:  # noqa: BLE001
+            v = {}
+        if v.get("withdrawn"):
+            continue
+        sev = str((v.get("database_specific") or {}).get("severity") or "").upper() or None
+        for e, n, ver in ps:
+            fixed = None
+            for a in v.get("affected") or []:
+                if (a.get("package") or {}).get("name", "").lower() == n.lower():
+                    for rg in a.get("ranges") or []:
+                        fixed = next((ev["fixed"] for ev in rg.get("events") or [] if "fixed" in ev), fixed)
+            items.append({"eco": e, "name": n, "ver": ver, "id": vid, "sev": sev, "summary": (v.get("summary") or v.get("details") or "")[:300], "fixed": fixed})
+    rank = {"CRITICAL": 0, "HIGH": 1, "MODERATE": 2, "MEDIUM": 2, "LOW": 3}
+    items.sort(key=lambda x: (rank.get(x["sev"] or "", 4), x["name"]))
+    return {"at": time.time(), "n": len(pkgs), "items": items}
 
 
 def nvd_search(keyword: str, since: float) -> list[dict[str, Any]]:

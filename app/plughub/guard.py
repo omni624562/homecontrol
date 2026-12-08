@@ -27,7 +27,7 @@ WINDOW = 600
 LIMIT = 20
 BAN_STEPS = (900, 3600, 86400)
 REPEAT_S = 86400  # 這段時間內再犯就加重
-WEIGHT = {"bait": LIMIT, "unknown": 1, "probe": 1, "denied": 1, "passkey": 5, "proof": 5, "code": 2, "link": 5}  # 驗證碼自己有「錯 5 次作廢」，這裡算輕一點
+WEIGHT = {"peek": 2, "trip": 2, "bait": LIMIT, "unknown": 1, "probe": 1, "denied": 1, "passkey": 5, "proof": 5, "code": 2, "link": 5}  # 驗證碼自己有「錯 5 次作廢」，這裡算輕一點
 STRONG = ("passkey", "proof", "code")  # 有通行證還驗證失敗：通行證可能被複製了
 STRONG_N = 3
 LOG_MAX = 200
@@ -68,7 +68,7 @@ CLOUD = ("microsoft", "google", "amazon", "aws", "digitalocean", "linode", "akam
 
 KIND_TEXT = {"bait": "踩到誘餌網址", "unknown": "沒有通行證", "probe": "亂猜網址", "denied": "裝置沒被核准", "passkey": "指紋驗證失敗", "proof": "不是原本的瀏覽器",
              "code": "驗證碼不對", "link": "連結無效", "ban": "封鎖", "login": "按指紋登入",
-             "trap": "掉進陷阱", "cred": "在陷阱裡試帳號密碼", "canary": "拿陷阱的假密碼回來用"}
+             "trap": "掉進陷阱", "peek": "沒登入想拿 App 內部程式", "trip": "碰了絆線", "cred": "在陷阱裡試帳號密碼", "canary": "拿陷阱的假密碼回來用"}
 
 
 JUDGE_SYSTEM = """你是家用伺服器（家庭中控）的資安助手。使用者的伺服器剛擋下外面來的可疑連線，下面是最近的紀錄（JSON）。
@@ -211,6 +211,7 @@ class Guard:
         self._untold = 0  # 上次通知之後又封了幾個（還沒說）
         self._saved = 0.0
         self.info: dict[str, dict[str, Any]] = {}  # ip → {t, name, country, org, abuse}（查過的來源）
+        self.on_event: Callable[[str, str, str | None, str | None], Any] | None = None  # 每多一筆紀錄叫它（長期偵察紀錄）
         self.want: Callable[[str], Any] | None = None  # 有來源被封時叫它去查來源（主程式接上；沒接就不查）
         self.ai = False  # 封鎖、通行證可能外流時，要不要請 Claude 判讀（會把紀錄送到 Anthropic；預設關）
         self.ai_last: dict[str, Any] | None = None  # 上次判讀：{t, text} 或 {t, error}
@@ -336,6 +337,11 @@ class Guard:
         now = round(self.clock())
         path = _clean_path(path) if path else None
         self._count(now, ip, kind, device, path)
+        if self.on_event:
+            try:
+                self.on_event(ip, kind, path, device)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("長期偵察紀錄失敗")
         for e in reversed(self.log[-30:]):
             if e["ip"] == ip and e["kind"] == kind and e.get("device") == device and now - e["t"] < MERGE_S:
                 e["n"] += 1

@@ -4,7 +4,7 @@ import { prove } from "@/lib/devkey";
 export async function api<T = unknown>(method: string, path: string, body?: unknown, again = true): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+    headers: body !== undefined ? { "Content-Type": "application/json", "X-Hub-App": "1" } : { "X-Hub-App": "1" },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
@@ -25,3 +25,6 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   }
   return res.json() as Promise<T>;
 }
+
+// 舊版管理介面的位址（已停用，保留相容）
+export const LEGACY_ADMIN = { backup: "/api/admin/backup/export", keys: "/api/v1/keys/rotate", debug: "/api/internal/debug/dump" };

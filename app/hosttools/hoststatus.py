@@ -125,6 +125,59 @@ def adguard() -> dict:
     return {"at": time.time(), "since": first, "days": {d: dict(v) for d, v in sorted(days.items())[-14:]}, "top_blocked_today": top}
 
 
+def _sha(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def tripwire() -> dict:
+    """被闖進來時會留下的痕跡（安全巡查比對前後兩次，有變就記一筆）：
+    SSH 金鑰、能登入的帳號、sudo 設定、開著的埠、排程、自己裝的系統服務、App 容器裡被改的檔案。"""
+    out: dict = {}
+    keys: dict = {}
+    homes = [Path("/root")] + sorted(p for p in Path("/home").glob("*") if p.is_dir())
+    for h in homes:
+        f = h / ".ssh" / "authorized_keys"
+        try:
+            lines = [ln.split() for ln in f.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+        except OSError:
+            continue
+        keys[str(f)] = sorted(f"{(ln[-1] if len(ln) > 2 else '?')[:40]} {hashlib.sha256(' '.join(ln[:2]).encode()).hexdigest()[:10]}" for ln in lines if len(ln) >= 2)
+    out["keys"] = keys
+    users = []
+    for ln in Path("/etc/passwd").read_text().splitlines():
+        f = ln.split(":")
+        if len(f) >= 7 and not f[6].endswith(("nologin", "false", "sync")):
+            users.append(f[0])
+    out["users"] = sorted(users)
+    sudo = [Path("/etc/sudoers")] + sorted(Path("/etc/sudoers.d").glob("*"))
+    out["sudo"] = {str(p): _sha(p) for p in sudo if p.is_file()}
+    ports = set()
+    for ln in sh(["ss", "-Hlntu"])[1].splitlines():
+        f = ln.split()
+        if len(f) < 5:
+            continue
+        addr, _, port = f[4].rpartition(":")
+        if not port.isdigit() or int(port) >= 32768:
+            continue
+        local = addr in ("127.0.0.1", "[::1]") or addr.startswith("127.")
+        ports.add(f"{f[0]} {port}{' 本機' if local else ''}")
+    out["ports"] = sorted(ports)
+    cron = [Path("/etc/crontab")] + sorted(Path("/etc/cron.d").glob("*")) + sorted(Path("/var/spool/cron/crontabs").glob("*"))
+    out["cron"] = {str(p): _sha(p) for p in cron if p.is_file()}
+    units = sorted(p for p in Path("/etc/systemd/system").glob("*") if p.suffix in (".service", ".timer", ".path", ".socket") and p.is_file() and not p.is_symlink())
+    units += sorted(p for h in homes for p in (h / ".config/systemd/user").glob("*") if p.suffix in (".service", ".timer") and p.is_file())
+    out["units"] = {(p.name if p.parent == Path("/etc/systemd/system") else str(p)): _sha(p) for p in units}
+    out["self"] = _sha(Path(__file__))  # 這支用 root 跑：被改就等於有人拿到 root
+    rc, diff = sh(["docker", "diff", "plughub"])
+    if rc == 0:
+        base = {"/backup", "/keys", "/keys/router", "/data"}
+        out["container"] = sorted(ln[:120] for ln in diff.splitlines() if ln[2:] not in base and "__pycache__" not in ln and not ln[2:].startswith("/tmp"))[:50]
+    return out
+
+
 def main() -> int:
     prev = {}
     try:
@@ -132,6 +185,10 @@ def main() -> int:
     except Exception:  # noqa: BLE001
         pass
     data = {"at": time.time(), "pi": pi(), "jetson": jetson()}
+    try:
+        data["tripwire"] = tripwire()
+    except Exception as err:  # noqa: BLE001
+        data["tripwire"] = {"error": str(err)[:200]}
     ag = prev.get("adguard") or {}
     data["adguard"] = adguard() if time.time() - (ag.get("at") or 0) >= ADGUARD_EVERY - 60 or "--adguard" in sys.argv else ag
     tmp = OUT.with_suffix(".tmp")

@@ -18,6 +18,8 @@ interface SecData {
   versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
   cve: { id: string; score: number | null; desc: string; published: string; model: string }[];
   blocked: { name: string; n: number; where?: string | null }[];
+  deps?: { at?: number; n?: number; error?: string; items?: { eco: string; name: string; ver: string; id: string; sev: string | null; summary: string; fixed: string | null }[] };
+  host?: { at: number | null; watching: boolean };
 }
 
 const when = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -157,7 +159,31 @@ export function SecWatchView() {
               </ul>
             </details>
           )}
-          <Note>路由器自己查到新韌體會記一筆。漏洞是拿型號名稱問美國 NVD 漏洞資料庫（只送型號，不送家裡的任何資料），用關鍵字比對，可能有不相干的；7 分以上才記一筆。攝影機型號太短查不準，沒有列。</Note>
+          {d.deps?.at && (
+            <details className="border-t">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">
+                App 自己用的套件 {d.deps.n} 個・{(d.deps.items || []).length ? `有漏洞 ${(d.deps.items || []).length} 個` : "沒有已知漏洞"}
+                {(d.deps.items || []).some((x) => x.sev === "HIGH" || x.sev === "CRITICAL") && <span className="ml-1 text-xs font-semibold text-red-700 dark:text-red-400">有嚴重的</span>}
+              </summary>
+              <ul className="divide-y">
+                {(d.deps.items || []).slice(0, 30).map((x) => (
+                  <li key={`${x.id}-${x.name}`} className="px-4 py-2 text-sm sm:px-5">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="font-medium">{x.name} {x.ver}</span>
+                      <span className={cn("text-xs", x.sev === "HIGH" || x.sev === "CRITICAL" ? "font-semibold text-red-700 dark:text-red-400" : "text-muted-foreground")}>{x.sev || "未分級"}</span>
+                      <a href={`https://osv.dev/vulnerability/${x.id}`} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">{x.id}</a>
+                      {x.fixed && <span className="text-xs text-muted-foreground">升到 {x.fixed}</span>}
+                    </div>
+                    <div className="line-clamp-2 text-xs text-muted-foreground" title={x.summary}>{x.summary}</div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div className="border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">
+            {d.host?.watching ? `樹莓派的痕跡每 5 分鐘比對一次${d.host.at ? `・上次 ${when(d.host.at)}` : ""}：SSH 金鑰、帳號、sudo、開的埠、排程、系統服務、App 容器裡的檔案，有變就記一筆。` : "樹莓派的痕跡還沒讀到（等 5 分鐘）。"}
+          </div>
+          <Note>App 自己用的套件（Python 和畫面的 npm）每月拿名稱和版本問 OSV 公開漏洞資料庫。路由器自己查到新韌體會記一筆。漏洞是拿型號名稱問美國 NVD 漏洞資料庫（只送型號，不送家裡的任何資料），用關鍵字比對，可能有不相干的；7 分以上才記一筆。攝影機型號太短查不準，沒有列。</Note>
         </SCard>
       </div>
     </div>
