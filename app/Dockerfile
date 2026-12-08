@@ -16,7 +16,8 @@ WORKDIR /app
 # 讀路由器的連線裝置清單用（SSH 金鑰登入，只讀）；nmap：安全巡查每週掃一次家裡裝置開的埠
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-client nmap && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# pip 本身也有漏洞（D4 每月檢查會看到），一起升級
+RUN pip install --no-cache-dir --upgrade "pip>=26.2" && pip install --no-cache-dir -r requirements.txt
 # 攝影機用的模型（認人、找臉、認是誰），下載後核對 SHA-256
 COPY fetch_models.py .
 RUN python fetch_models.py models
