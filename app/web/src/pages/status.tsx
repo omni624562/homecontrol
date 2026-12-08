@@ -9,6 +9,7 @@ import { PlugHealth } from "@/components/plug-health";
 import { SecWatchView } from "@/components/sec-watch";
 import { TrapView } from "@/components/trap-view";
 import { ReconView } from "@/components/recon-view";
+import { EvidenceView } from "@/components/evidence-view";
 import { SCard, SRow } from "@/components/settings-rows";
 import { UsageList } from "@/components/setup-bits";
 import { Button } from "@/components/ui/button";
@@ -189,7 +190,7 @@ function Pi() {
 }
 
 function Detail({ area }: { area: Area }) {
-  if (area === "guard") return <div className="space-y-6"><GuardStatsView /><div className="grid items-start gap-4 lg:grid-cols-2"><TrapView /><ReconView /></div><SecWatchView /></div>;
+  if (area === "guard") return <div className="space-y-6"><GuardStatsView /><div className="grid items-start gap-4 lg:grid-cols-2"><TrapView /><ReconView /></div><SecWatchView /><EvidenceView /></div>;
   if (area === "plugs") return <Card className="gap-0 overflow-hidden py-0"><PlugHealth /></Card>;
   if (area === "net") return <NetWatch side={<SCard icon={Activity} title="斷線紀錄"><NetLog /></SCard>} />;
   return (

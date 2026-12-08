@@ -73,7 +73,7 @@ export function GuardStatsView() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="flex-1 text-sm text-muted-foreground">從外面（不是家裡、不是 VPN）連進來的都記在這裡。統計留 90 天。</p>
+        <p className="flex-1 text-sm text-muted-foreground">從外面（不是家裡、不是 VPN）連進來的都記在這裡。統計留一年，每一筆也都存成證據（最下面可以查）。</p>
         <div className="flex gap-1 rounded-full bg-muted p-1" role="group" aria-label="期間">
           {[1, 7, 30].map((d) => (
             <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}

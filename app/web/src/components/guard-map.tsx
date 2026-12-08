@@ -20,7 +20,8 @@ const HOME: [number, number] = [121.5, 25.05];
 const DOT: Record<string, string> = { maybe_mine: "fill-amber-500", research: "fill-blue-500", scan: "fill-orange-500", cloud: "fill-zinc-500" };
 
 const topo = land110 as unknown as Topology<{ land: GeometryCollection }>;
-const proj = geoNaturalEarth1().fitExtent([[4, 4], [W - 4, H - 4]], { type: "Sphere" });
+// 以台灣這一側為中心（台灣、日本課本的世界地圖）：中線放在東經 150 度，切開的地方在大西洋，各大陸都完整
+const proj = geoNaturalEarth1().rotate([-150, 0]).fitExtent([[4, 4], [W - 4, H - 4]], { type: "Sphere" });
 const path = geoPath(proj);
 const LAND = path(feature(topo, topo.objects.land)) || "";
 const MAX_ZOOM = 60;
