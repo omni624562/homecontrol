@@ -41,6 +41,7 @@ PASS_KEYS = ("password", "passwd", "pass", "pwd", "credential", "luci_password",
 CANARY_PREFIX = "hp7"  # 我們發出去的假密碼都長這樣：hp7 + 16 個小寫英數
 
 _URL = re.compile(r"(?i)\b(?:https?|ftp|tftp)://[a-z0-9.\-_:@\[\]]{3,80}(?:/[^\s'\"<>;|&`)]{0,120})?")
+_FETCH_BEFORE = re.compile(r"(?i)\b(?:wget|curl|tftp|fetch)\b[^;|&]{0,40}$")
 _FETCH = re.compile(r"(?i)\b(?:wget|curl|tftp|busybox\s+wget|fetch)\b[^;|&]{0,40}?\b((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:/[^\s;|&'\"]{0,80})?)")
 _IP = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 _CANARY = re.compile(rf"{CANARY_PREFIX}[a-z0-9]{{16}}")
@@ -97,15 +98,27 @@ def parse_body(body: bytes, ctype: str) -> dict[str, str]:
         return {}
 
 
-def find_urls(*texts: str) -> list[str]:
-    """攻擊內容裡要叫我們去下載東西的位址（只記下來，不會去連）。"""
+def _url_host(u: str) -> str:
+    h = re.sub(r"^[a-z]+://", "", u.lower()).split("/")[0]
+    return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+
+
+def find_urls(*texts: str, fetch_only: tuple[str, ...] = (), skip_hosts: tuple[str, ...] = ()) -> list[str]:
+    """攻擊內容裡要叫我們去下載東西的位址（只記下來，不會去連）。
+    fetch_only 裡的文字只認「wget／curl 叫去下載」的（例如 User-Agent：掃描程式常在裡面放自己的說明網頁，那不是病毒）。
+    skip_hosts：家裡自己的位址（瀏覽器說「從哪一頁來」會帶到）不算。"""
     out: list[str] = []
-    for t in texts:
+    for t in (*texts, *fetch_only):
         t = unquote_plus(t or "")
+        only = t in fetch_only
         for m in _URL.finditer(t):
-            out.append(m.group(0))
+            if not only or _FETCH_BEFORE.search(t[: m.start()]):
+                out.append(m.group(0))
         for m in _FETCH.finditer(t):
             out.append(m.group(1))
+    out = [u for u in out if not any(o != u and o.endswith("://" + u) for o in out)]  # 同一個位址有沒有 http:// 都抓到：留完整的
+    skip = {h.lower() for h in skip_hosts if h}
+    out = [u for u in out if _url_host(u) not in skip]
     seen: list[str] = []
     for u in out:
         u = clean(u, 160)
@@ -174,6 +187,7 @@ class Trap:
         self.on_find: Callable[[str, str, str, str], Any] | None = None  # (種類, key, 標題, 內容)：抓到餌被用、下載位址時叫它
         self.on_visit: Callable[[str, str, str], Any] | None = None  # (ip, kind, path)：讓外面連線紀錄也算到
         self.on_record: Callable[[dict[str, Any], str], Any] | None = None  # (這一筆, UA)：存成證據
+        self.home_names: tuple[str, ...] = ()  # 家裡的網址（主程式接上）：出現在攻擊內容裡不算病毒位址
         try:
             d = json.loads(self.path.read_text("utf-8"))
             self.events = [e for e in d.get("events", []) if isinstance(e, dict)][-EVENTS_MAX:]
@@ -182,7 +196,36 @@ class Trap:
             self.since = int(d.get("since") or self.since)
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+        self.false_urls = self._reclean()
 
+    def _reclean(self) -> list[str]:
+        """以前誤記的病毒位址（家裡自己的位址、掃描程式 User-Agent 裡的說明網頁）：移到 urls_false，紀錄留著。回這次移掉的位址。"""
+        moved: list[str] = []
+        for e in self.events:
+            ua = (self.groups.get(e.get("fp") or "") or {}).get("ua", "").lower()
+            keep, bad = [], []
+            for u in e.get("urls", []):
+                h = _url_host(u)
+                own = h == (e.get("to") or "").lower()
+                in_ua = bool(h) and (h in ua or h.rsplit(".", 1)[0] in ua)
+                # GET 沒有內容、網址裡也沒有：只可能是標頭帶的（以前連「從哪一頁來」、User-Agent 的說明網頁都算進去）
+                from_hdr = e.get("m", "GET") in ("GET", "HEAD") and u not in (e.get("path") or "") and "wget" not in ua and "curl" not in ua
+                (bad if own or in_ua or from_hdr else keep).append(u)
+            if bad:
+                e["urls_false"] = sorted(set(e.get("urls_false", []) + bad))
+                if keep:
+                    e["urls"] = keep
+                else:
+                    e.pop("urls", None)
+                moved += bad
+        if moved:
+            for g in self.groups.values():
+                g["urls"] = 0
+            for e in self.events:
+                if e.get("fp") in self.groups:
+                    self.groups[e["fp"]]["urls"] += len(e.get("urls", []))
+            self.save(force=True)
+        return sorted(set(moved))
     def save(self, force: bool = False) -> None:
         now = self.clock()
         if not force and now - self._saved < SAVE_GAP:
@@ -216,8 +259,11 @@ class Trap:
         fields = {**dict(parse_qsl(query, keep_blank_values=True)), **parse_body(body, ctype)} if (body or query) else {}
         cred = creds_from(fields)
         hdr_text = " ".join(v for k, v in headers if k.lower() not in ("host",))
+        # 「從哪一頁來」（Referer、Origin）是瀏覽器自己帶的；User-Agent 只認 wget／curl 那種
+        plain_hdr = " ".join(v for k, v in headers if k.lower() not in ("host", "referer", "origin", "user-agent"))
+        ua_hdr = " ".join(v for k, v in headers if k.lower() == "user-agent")
         body_text = body[:BODY_MAX].decode("utf-8", "replace")
-        urls = find_urls(path, query, body_text, hdr_text)
+        urls = find_urls(path, query, body_text, plain_hdr, fetch_only=(ua_hdr,), skip_hosts=(to or "", *self.home_names))
         used = sorted({m for m in _CANARY.findall(" ".join([path, query, body_text, hdr_text]))})
         hits = [{"tok": t, **self.canaries[t]} for t in used if t in self.canaries]
         e: dict[str, Any] = {"t": now, "ip": ip, "m": clean(method, 8), "path": clean(path + (f"?{query}" if query else ""), 160), "fp": fp, "page": page}

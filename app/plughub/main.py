@@ -228,6 +228,8 @@ if not recon.hits:  # 第一次：陷阱裡已經有的紀錄也拿來找跳板�
 hub.secwatch.tor_fn = recon  # 每天更新一次 Tor 出口清單
 hub.secwatch.recon_fn = lambda: _recon_signals()  # 每小時看一次，有樣子就記到安全巡查
 trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
+if trap.false_urls:  # 以前誤記的病毒位址：安全巡查那幾筆標成誤報
+    hub.secwatch.mark_false("trap", trap.false_urls, "後來確認不是病毒位址：是家裡自己的位址，或掃描程式自己的說明網頁")
 
 
 _public_assets_cache: dict[str, set[str] | None] = {}
@@ -489,6 +491,7 @@ async def require_pairing(request: Request, call_next):
     if request.client and remotemod.is_outside(request.client.host) and honeypotmod.wants(request.headers.get("host"), _public_names()):
         # 從外面直接敲 IP（不是用家裡網址）：一定不是家人，送進陷阱，真的 App 完全不給看
         recon.hit(request.client.host, _tool_fp(request))
+        trap.home_names = tuple(_public_names())
         return await trap.respond(request)
     if path in reconmod.TRIP_PATHS:
         return _tripped(request)
