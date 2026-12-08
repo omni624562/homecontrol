@@ -58,6 +58,7 @@ GET  /api/netwatch          網路監測（健康、設定被改、外網品質�
                             POST /api/netwatch/accept {"id"} 這是我改的、GET/POST /api/todo/snooze 首頁鈴鐺先不用提醒、POST /api/netwatch/speedtest 現在測速
 GET  /api/trap              陷阱（外面直接敲 IP 的進假網站）：同一夥、試的帳密、病毒位址、假密碼被用；GET /api/trap/report/{ip} 檢舉信草稿
 GET  /api/recon             慢慢偵察：外面來源一年的精簡紀錄裡看得到的樣子
+GET  /api/evidence?ip=&from=&to=  證據：外面每一筆連線（永久存在 evidence.db）；ip 可用 1.2.3.*，日期 YYYY-MM-DD（台灣時間）；/api/evidence.csv 下載
 GET  /api/guard/map?days=   敲門的來源在世界地圖上的位置（離線 IP 位置資料庫）
 GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/run {"what": scan/cve} 現在掃
 POST /api/backup            立刻備份 data/
@@ -87,7 +88,7 @@ from typing import Any
 
 import segno
 import uvicorn
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
@@ -96,6 +97,7 @@ from . import sun as sunpos
 from . import guard as guardmod
 from . import honeypot as honeypotmod
 from . import recon as reconmod
+from . import evidence as evidencemod
 from . import stuck as stuck_mod
 from . import auth as authmod
 from . import devices as devmod
@@ -204,7 +206,23 @@ _sni = tlsmod.SniSwitch()
 trap = honeypotmod.Trap(DATA_DIR)  # 外面直接敲 IP 的：送進假網站、記下他們做什麼
 trap.on_visit = guard.note
 recon = reconmod.Recon(DATA_DIR)  # 每個外面來源留一年的精簡紀錄：看有沒有人慢慢偵察
-guard.on_event = recon.see
+evidence = evidencemod.Evidence(DATA_DIR)  # 外面每一筆連線永久存成證據（可以依 IP、日期查，匯出 CSV）
+if not evidence.status()["n"]:  # 第一次：手上已經有的紀錄先放進去
+    for _e in guard.log:
+        if _e["kind"] not in reconmod.TRAP_KINDS:
+            evidence.add(_e["ip"], _e["kind"], _e.get("path"), _e.get("device"), t=_e["t"], extra={"n": _e["n"]} if _e.get("n", 1) > 1 else None)
+    for _e in trap.events:
+        evidence.trap(_e, (trap.groups.get(_e.get("fp") or "") or {}).get("ua"))
+
+
+def _on_guard_event(ip: str, kind: str, path: str | None, device: str | None) -> None:
+    recon.see(ip, kind, path, device)
+    if kind not in reconmod.TRAP_KINDS:  # 陷阱的那幾種由 trap.on_record 存（細節比較多）
+        evidence.add(ip, kind, path, device)
+
+
+guard.on_event = _on_guard_event
+trap.on_record = evidence.trap
 if not recon.hits:  # 第一次：陷阱裡已經有的紀錄也拿來找跳板輪換
     recon.hits = [[e["t"], e["ip"], e["fp"]] for e in trap.events if e.get("fp")][-reconmod.HITS_MAX :]
 hub.secwatch.tor_fn = recon  # 每天更新一次 Tor 出口清單
@@ -1286,6 +1304,32 @@ def guard_map(days: int = 7) -> dict[str, Any]:
 def trap_status() -> dict[str, Any]:
     """陷阱：最近一週掉進來的、換了 IP 的同一夥、他們試的帳號密碼、病毒位址、假密碼被用。"""
     return trap.status(lambda ip: guard.info.get(ip), guardmod.source_tag)
+
+
+def _tw_day(s: str | None, end: bool = False) -> float | None:
+    """YYYY-MM-DD（台灣時間）→ 那天開始的時間；end=True 給隔天開始。"""
+    if not s:
+        return None
+    try:
+        import calendar  # noqa: PLC0415
+
+        t = calendar.timegm(time.strptime(s[:10], "%Y-%m-%d")) - 8 * 3600
+    except ValueError as err:
+        raise HTTPException(400, "日期要寫成 2026-12-08") from err
+    return t + 86400 if end else t
+
+
+@app.get("/api/evidence")
+def evidence_query(ip: str | None = None, frm: str | None = Query(None, alias="from"), to: str | None = None) -> dict[str, Any]:
+    """證據：外面每一筆連線。最多回 500 筆（最新的在前）；全部要用 CSV 下載。"""
+    rows = evidence.query(ip.strip() if ip else None, _tw_day(frm), _tw_day(to, end=True))
+    return {**evidence.status(), "rows": rows, "limit": evidencemod.LIMIT}
+
+
+@app.get("/api/evidence.csv")
+def evidence_csv(ip: str | None = None, frm: str | None = Query(None, alias="from"), to: str | None = None) -> Response:
+    text = evidence.csv(ip.strip() if ip else None, _tw_day(frm), _tw_day(to, end=True))
+    return Response("\ufeff" + text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="evidence.csv"'})
 
 
 @app.get("/api/recon")

@@ -1,6 +1,7 @@
 """每天自動備份 data/ 到 NAS（或任何掛進容器 /backup 的資料夾）。
 
-- 每天 03:30 打包成 plughub-YYYY-MM-DD.tar.gz，留最近 KEEP 份
+- 每天 03:30 打包成 plughub-YYYY-MM-DD.tar.gz
+- 分三層留：每天一份留最近 KEEP 份；每週一份（那週最早的）留 WEEKS 週；每月一份（那個月最早的）永久保留
 - energy.db 用 SQLite 的線上備份（不會備到寫一半的資料庫）
 - 下載來的快取（天氣、路線、垃圾車…）不備份，重新啟動會再抓
 - 每份備份做完都試著還原一次（解開、檢查資料庫完整），確定救得回來
@@ -25,13 +26,16 @@ from typing import Any
 _LOGGER = logging.getLogger(__name__)
 
 KEEP = 30
+WEEKS = 52
 PREFIX = "plughub-"
 # 可以重新下載的快取，不用備份
 SKIP = {
     "alerts_cache.json", "bus_routes.json", "garbage_arrivals.json", "garbage_lines.json",
     "roads.json", "usage_cache.json", "weather_cache.json", "pair_code.json",
     "secret.key",  # 帳密的金鑰不放進備份：備份被拿走也解不開攝影機帳密（還原後要重新輸入）
+    "tor-exits.txt",  # Tor 出口清單：每天重新下載
 }
+SKIP_DIRS = {"geo"}  # 地圖用的 IP 位置資料庫（120 MB）：重新啟動會再下載
 
 
 def target_dir() -> Path | None:
@@ -64,7 +68,7 @@ def make_backup(data_dir: Path, dest: Path, today: date | None = None, keep: int
     with tarfile.open(tmp, "w:gz") as tar:
         for path in sorted(data_dir.rglob("*")):
             rel = path.relative_to(data_dir)
-            if not path.is_file() or rel.name in SKIP or rel.suffix in (".tmp", ".part") or rel.name.endswith(("-wal", "-shm", "-journal")):
+            if not path.is_file() or rel.name in SKIP or rel.parts[0] in SKIP_DIRS or rel.suffix in (".tmp", ".part") or rel.name.endswith(("-wal", "-shm", "-journal")):
                 continue
             if rel.suffix == ".db":
                 blob = _sqlite_copy(path)
@@ -113,8 +117,28 @@ def verify(path: Path) -> None:
                 raise RuntimeError(f"{db.name} 不完整：{ok}")
 
 
-def prune(dest: Path, keep: int = KEEP) -> list[Path]:
-    old = sorted(p for p in dest.glob(f"{PREFIX}*.tar.gz"))[:-keep] if keep > 0 else []
+def _date_of(p: Path) -> date | None:
+    try:
+        return date.fromisoformat(p.name[len(PREFIX) : -len(".tar.gz")])
+    except ValueError:
+        return None
+
+
+def prune(dest: Path, keep: int = KEEP, weeks: int = WEEKS) -> list[Path]:
+    """分三層留：最近 keep 份；最近 weeks 週每週最早的一份；每個月最早的一份（永久）。其他的刪掉。"""
+    files = sorted((d, p) for p in dest.glob(f"{PREFIX}*.tar.gz") if (d := _date_of(p)))
+    if keep <= 0 or not files:
+        return []
+    stay = {p for _, p in files[-keep:]}
+    newest = files[-1][0]
+    week_first: dict[tuple[int, int], Path] = {}
+    month_first: dict[tuple[int, int], Path] = {}
+    for d, p in files:  # 由舊到新：第一個看到的就是那週／那月最早的
+        if (newest - d).days < weeks * 7:
+            week_first.setdefault(tuple(d.isocalendar())[:2], p)
+        month_first.setdefault((d.year, d.month), p)
+    stay |= set(week_first.values()) | set(month_first.values())
+    old = [p for _, p in files if p not in stay]
     for p in old:
         p.unlink(missing_ok=True)
     return old

@@ -566,7 +566,7 @@ function SystemCard({ s }: { s: HubState }) {
     ? "沒有設定備份資料夾（見 app/docker-compose.yml）"
     : b.ok === false
       ? `上次失敗：${b.error}`
-      : `每天 03:30 備份到 ${b.dir}・${b.latest ? `最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "")}` : "還沒有備份"}・共 ${b.count} 份`;
+      : `每天 03:30 備份到 ${b.dir}（每天的留 30 天、每週的留 1 年、每月的永久）・${b.latest ? `最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "")}` : "還沒有備份"}・共 ${b.count} 份`;
   return (
     <SCard id="s-sys" icon={Archive} title="系統與備份" badge={s.app_version ? <Badge variant="secondary" className="font-mono">{s.app_version}</Badge> : undefined}>
       <SRow

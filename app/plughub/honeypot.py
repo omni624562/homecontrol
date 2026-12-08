@@ -173,6 +173,7 @@ class Trap:
         self._slow = asyncio.Semaphore(MAX_SLOW)
         self.on_find: Callable[[str, str, str, str], Any] | None = None  # (種類, key, 標題, 內容)：抓到餌被用、下載位址時叫它
         self.on_visit: Callable[[str, str, str], Any] | None = None  # (ip, kind, path)：讓外面連線紀錄也算到
+        self.on_record: Callable[[dict[str, Any], str], Any] | None = None  # (這一筆, UA)：存成證據
         try:
             d = json.loads(self.path.read_text("utf-8"))
             self.events = [e for e in d.get("events", []) if isinstance(e, dict)][-EVENTS_MAX:]
@@ -253,6 +254,11 @@ class Trap:
             for k in sorted(self.groups, key=lambda k: self.groups[k].get("last", 0))[: len(self.groups) - GROUPS_MAX]:
                 del self.groups[k]
 
+        if self.on_record:
+            try:
+                self.on_record(e, ua)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("陷阱紀錄存成證據失敗")
         if self.on_visit:
             kind = "canary" if hits else "cred" if cred else "trap"
             self.on_visit(ip, kind, path)

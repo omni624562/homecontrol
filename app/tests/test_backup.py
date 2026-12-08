@@ -38,8 +38,42 @@ def test_prune_keeps_latest(data_dir, tmp_path):
     dest = tmp_path / "nas"
     for d in range(1, 8):
         backup.make_backup(data_dir, dest, date(2026, 11, d), keep=3)
+    # 最近 3 份＋每週最早的（11/1 那週、11/2 那週）＋每月最早的（11/1）
     assert sorted(p.name for p in dest.glob("*.tar.gz")) == [
-        "plughub-2026-11-05.tar.gz", "plughub-2026-11-06.tar.gz", "plughub-2026-11-07.tar.gz"]
+        "plughub-2026-11-01.tar.gz", "plughub-2026-11-02.tar.gz", "plughub-2026-11-05.tar.gz", "plughub-2026-11-06.tar.gz", "plughub-2026-11-07.tar.gz"]
+
+
+def test_prune_three_tiers(tmp_path):
+    from datetime import timedelta
+
+    dest = tmp_path / "nas"
+    dest.mkdir()
+    start = date(2025, 1, 1)
+    for i in range(800):  # 兩年多，每天一份
+        (dest / f"plughub-{(start + timedelta(days=i)).isoformat()}.tar.gz").write_bytes(b"x")
+    (dest / "plughub-notes.tar.gz").write_bytes(b"x")  # 不是日期的不動
+    backup.prune(dest)
+    left = sorted(backup._date_of(p) for p in dest.glob("*.tar.gz") if backup._date_of(p))
+    newest = start + timedelta(days=799)
+    assert sum(1 for d in left if (newest - d).days < 30) == 30
+    months = {(d.year, d.month) for d in left}
+    assert len(months) == 27 and date(2025, 1, 1) in left  # 每個月都還在，最早那份永久
+    old_weeks = [d for d in left if 30 <= (newest - d).days < 52 * 7]
+    assert 45 <= len({d.isocalendar()[:2] for d in old_weeks}) <= 50
+    assert (dest / "plughub-notes.tar.gz").exists()
+    assert len(left) < 120
+
+
+def test_skips_geo_db(data_dir, tmp_path):
+    import tarfile
+
+    _seed(data_dir).close()
+    (data_dir / "geo").mkdir()
+    (data_dir / "geo" / "dbip-city-lite.mmdb").write_bytes(b"x" * 100)
+    (data_dir / "tor-exits.txt").write_text("1.2.3.4")
+    out = backup.make_backup(data_dir, tmp_path / "nas", date(2026, 11, 1))
+    names = tarfile.open(out).getnames()
+    assert not any(n.startswith("geo") for n in names) and "tor-exits.txt" not in names
 
 
 def test_daily_schedule_and_failure_notice(data_dir, tmp_path, monkeypatch):

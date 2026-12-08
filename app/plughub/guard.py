@@ -47,7 +47,7 @@ SLOW_FROM = 5  # 累積到幾分開始拖
 INFO_MAX = 200
 INFO_TTL = 30 * 86400
 RDAP = "https://rdap.org/ip/"  # 公開的 IP 登記資料查詢（會轉到負責那一段 IP 的機構）
-DAILY_KEEP = 90  # 每天一筆統計，留幾天
+DAILY_KEEP = 400  # 每天一筆統計，留幾天（一年多：可以跟去年同一段時間比）
 DAILY_IPS = 500  # 一天最多記幾個來源（被大量不同來源灌時不讓檔案一直長）
 BAN_MERGE_S = 600  # 封鎖和它的原因相隔多久內，紀錄裡併成一列
 MINE_TTL = 30 * 86400  # 「是家人」記多久
@@ -215,7 +215,7 @@ class Guard:
         self.want: Callable[[str], Any] | None = None  # 有來源被封時叫它去查來源（主程式接上；沒接就不查）
         self.ai = False  # 封鎖、通行證可能外流時，要不要請 Claude 判讀（會把紀錄送到 Anthropic；預設關）
         self.ai_last: dict[str, Any] | None = None  # 上次判讀：{t, text} 或 {t, error}
-        self.daily: dict[str, dict[str, Any]] = {}  # 日期 → 那天的統計（留 90 天，看趨勢用）
+        self.daily: dict[str, dict[str, Any]] = {}  # 日期 → 那天的統計（留一年多，看趨勢用）
         self.mine: dict[str, float] = {}  # 屋主按過「是家人」的來源 → 什麼時候按的
         try:
             d = json.loads(self.path.read_text("utf-8"))
