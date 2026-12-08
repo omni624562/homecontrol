@@ -44,7 +44,7 @@ KINDS = {
     "recon": "有人在慢慢偵察",
     "host": "樹莓派上有變動（可能被闖進來）",
 }
-RECON_FIND = ("trip", "app", "return", "grow")  # 「知道網址的陌生人」太多，只在畫面上列，不記成一筆
+RECON_FIND = ("trip", "app", "relay", "return", "grow")  # 「知道網址的陌生人」太多，只在畫面上列，不記成一筆
 OSV = "https://api.osv.dev/v1"
 FIND_KEEP = 300
 LAN = "10.0.2."
@@ -221,6 +221,8 @@ class SecWatch:
         self._pc_at = 0.0
         self._started = time.time()
         self.recon_fn: Any = None  # 主程式接上：現在看得到的慢慢偵察樣子
+        self.tor_fn: Any = None  # 主程式接上（Recon）：每天更新一次 Tor 出口清單
+        self._tor_busy = False
 
     def save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
@@ -272,6 +274,9 @@ class SecWatch:
         if not self.cve_busy and up > 600 and now - ((self.s["cve"] or {}).get("at") or 0) > CVE_EVERY:
             self.hub._spawn(self.check_versions())
         self._host()
+        if self.tor_fn and not self._tor_busy and up > 600 and self.tor_fn.tor_due():
+            self._tor_busy = True
+            self.hub._spawn(self._tor())
         if self.recon_fn and int(now) // 60 % 60 == 7:
             self._recon()
 
@@ -294,6 +299,12 @@ class SecWatch:
             self.add("host", f"host-{round(at)}-{i}", title, detail + "。是你（或 Claude）剛裝、剛改的就不用理")
         self.save()
 
+    async def _tor(self) -> None:
+        try:
+            await asyncio.to_thread(self.tor_fn.refresh_tor)
+        finally:
+            self._tor_busy = False
+
     def _recon(self) -> None:
         from .recon import SIGNAL_TEXT
 
@@ -308,6 +319,9 @@ class SecWatch:
                 if sig not in RECON_FIND:
                     continue
                 detail = f"{who}：{g['nips']} 個 IP、{g['weeks']} 週裡來過 {g['days']} 天、試過 {g['npaths']} 種網址（例如 {'、'.join(g['paths'][:3])}）"
+                if sig == "relay":
+                    nets = "、".join(f"{n['name']}（{n['n']}）" for n in g["nets"][:5])
+                    detail = f"同一支工具（{g['tool'][:60]}）{g['span']} 秒內從 {len(g['nets'])} 個不同的網路來：{nets}。是代理池在換出口，真的人在後面看不到"
                 self.add("recon", f"recon-{sig}-{g['key']}", f"有人在慢慢偵察：{SIGNAL_TEXT[sig]}", detail, priority="default")
 
     # ---- 家裡的位置：在地圖上的房間，或連在哪台基地台 ----

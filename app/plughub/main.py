@@ -205,6 +205,9 @@ trap = honeypotmod.Trap(DATA_DIR)  # 外面直接敲 IP 的：送進假網站、
 trap.on_visit = guard.note
 recon = reconmod.Recon(DATA_DIR)  # 每個外面來源留一年的精簡紀錄：看有沒有人慢慢偵察
 guard.on_event = recon.see
+if not recon.hits:  # 第一次：陷阱裡已經有的紀錄也拿來找跳板輪換
+    recon.hits = [[e["t"], e["ip"], e["fp"]] for e in trap.events if e.get("fp")][-reconmod.HITS_MAX :]
+hub.secwatch.tor_fn = recon  # 每天更新一次 Tor 出口清單
 hub.secwatch.recon_fn = lambda: _recon_signals()  # 每小時看一次，有樣子就記到安全巡查
 trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
 
@@ -457,11 +460,17 @@ def _token(request: Request) -> str | None:
     return request.cookies.get(authmod.COOKIE)
 
 
+def _tool_fp(request: Request) -> str:
+    """工具指紋（和陷阱用的一樣：User-Agent + 標頭名稱和順序）。"""
+    return honeypotmod.fingerprint([(k.decode("latin-1"), v.decode("latin-1")) for k, v in request.scope.get("headers", [])])[0]
+
+
 @app.middleware("http")
 async def require_pairing(request: Request, call_next):
     path = request.url.path
     if request.client and remotemod.is_outside(request.client.host) and honeypotmod.wants(request.headers.get("host"), _public_names()):
         # 從外面直接敲 IP（不是用家裡網址）：一定不是家人，送進陷阱，真的 App 完全不給看
+        recon.hit(request.client.host, _tool_fp(request))
         return await trap.respond(request)
     if path in reconmod.TRIP_PATHS:
         return _tripped(request)
@@ -524,6 +533,8 @@ async def require_pairing(request: Request, call_next):
             return JSONResponse({"detail": "這台裝置還沒配對", "unpaired": True}, status_code=401)
         request.state.device = device
     response = await call_next(request)
+    if outside and not getattr(request.state, "device", None) and path not in BROWSER_ASKS:
+        recon.hit(request.client.host, _tool_fp(request))  # 找跳板輪換用（同一支工具幾分鐘內換好幾個網路）
     if outside and response.status_code == 404 and not getattr(request.state, "device", None) and path not in BROWSER_ASKS:
         # 沒登入的人在猜網址（掃描機器人）；試到誘餌網址的第一次就封
         guard.fail(request.client.host, "bait" if guardmod.is_bait(path) else "probe", path=path)
@@ -1280,17 +1291,19 @@ def trap_status() -> dict[str, Any]:
 @app.get("/api/recon")
 def recon_status() -> dict[str, Any]:
     """慢慢偵察：一年的精簡紀錄裡，現在看得到的樣子（碰絆線、猜到 App 名稱、知道網址的陌生人、好幾週回來、網址越試越多）。"""
-    return recon.status(_recon_signals())
+    return recon.status(_recon_signals(), recon.mix(_guard_info, _research))
+
+
+def _guard_info(ip: str) -> dict[str, Any] | None:
+    return guard.info.get(ip)
+
+
+def _research(ip: str) -> bool:
+    return ip in guard.info and guardmod.source_tag(guard.info[ip]) == "research"
 
 
 def _recon_signals() -> list[dict[str, Any]]:
-    def org(ip: str) -> str | None:
-        return (guard.info.get(ip) or {}).get("org")
-
-    def research(ip: str) -> bool:
-        return ip in guard.info and guardmod.source_tag(guard.info[ip]) == "research"
-
-    return recon.analyze(org, research, set(guard.mine))
+    return recon.analyze(_guard_info, _research, set(guard.mine), lambda fp: (trap.groups.get(fp) or {}).get("ua"))
 
 
 @app.get("/api/trap/report/{ip}")
