@@ -59,3 +59,8 @@ def test_host_tool_reads_querylog(tmp_path):
     dev = d["devices"]["10.0.2.5"]
     assert d["since"] == "2026-12-03" and dev["n"] == 3 and dev["blocked"] == 1 and dev["sites"] == 2
     assert dev["top"] == [["example.com", 2, 0, "93.184.216.34"], ["bad.net", 1, 1, None]]
+    # AdGuard 換檔後：舊檔 q.json.1 也要讀到
+    (tmp_path / "q.json.1").write_text(json.dumps({"T": "2026-12-05T09:00:00+08:00", "QH": "c.example.com", "QT": "A", "IP": "10.0.2.5", "Answer": ans, "Result": {}}) + "\n")
+    dev = hs.flows(log, datetime(2026, 12, 9, 12))["devices"]["10.0.2.5"]
+    assert dev["n"] == 4 and dev["top"][0][:3] == ["example.com", 3, 0]
+    assert "error" in hs.flows(tmp_path / "none.json", datetime(2026, 12, 9, 12))
