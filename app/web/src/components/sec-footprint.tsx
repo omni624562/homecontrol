@@ -11,11 +11,13 @@ interface Dev {
   countries: [string, number][]; n_countries: number; companies: [string, number][]; n_companies: number;
   trackers: [string, number][]; n_trackers: number; cats: [string, number][]; tip: string;
 }
-interface Link { d: string; c: string; w: string; n: number }
+interface Link { d: string; c: string; w: string; n: number; sites?: [string, number][] }
 interface Data { ready: boolean; error?: string | null; at?: number; since?: string; days?: number; devices: Dev[]; links: Link[] }
 
 const BLOCKED = "廣告追蹤（已擋）";
 const num = (n: number) => n.toLocaleString("en-US");
+// 很長的網域（例如裝置拿來測試的怪名字）中間省略，才不會把別的擠掉
+const short = (s: string, k = 22) => (s.length > k ? `${s.slice(0, k - 9)}…${s.slice(-8)}` : s);
 const GRADE: Record<string, string> = { A: "bg-emerald-600", B: "bg-teal-600", C: "bg-sky-700", D: "bg-amber-600", E: "bg-red-700", "?": "bg-zinc-500" };
 
 export function SecFootprint() {
@@ -32,7 +34,8 @@ export function SecFootprint() {
 }
 
 // ---- 連線關係圖 ----
-const FW = 900, FH = 440, BAR = 10, GAP = 8, X = [170, 455, 740];
+// 圖不要太大：最寬 820px、高大約 300px；左右留位置給名稱
+const FW = 900, FH = 310, BAR = 9, GAP = 7, X = [200, 455, 710];
 const top = (m: Map<string, number>, k: number, rest: string) => {
   const all = [...m.entries()].sort((a, b) => b[1] - a[1]);
   const keep = all.slice(0, k);
@@ -40,23 +43,30 @@ const top = (m: Map<string, number>, k: number, rest: string) => {
   return { keep: new Set(keep.map(([s]) => s)), order: [...keep.map(([s]) => s), ...(other ? [rest] : [])] };
 };
 
+const COL_NAME = ["裝置", "服務類別", "國家"];
+
 function Flow({ d }: { d: Data }) {
   const [dev, setDev] = useState<string | null>(null);
+  const [pick, setPick] = useState<{ col: number; name: string } | null>(null); // 點了哪一條直條：只看經過它的連線
   const chips = useMemo(() => [...d.devices].sort((a, b) => b.n - a.n).slice(0, 8).map((x) => x.name), [d]);
   const g = useMemo(() => {
-    const links = dev ? d.links.filter((l) => l.d === dev) : d.links;
-    const sum = (key: (l: Link) => string) => { const m = new Map<string, number>(); for (const l of links) m.set(key(l), (m.get(key(l)) || 0) + l.n); return m; };
-    const D = top(sum((l) => l.d), 7, "其他裝置"), C = top(sum((l) => l.c), 9, "其他類別"), Wd = top(sum((l) => l.w), 8, "其他國家");
+    const base = dev ? d.links.filter((l) => l.d === dev) : d.links;
+    const sum = (key: (l: Link) => string) => { const m = new Map<string, number>(); for (const l of base) m.set(key(l), (m.get(key(l)) || 0) + l.n); return m; };
+    // 直條有哪些、排什麼順序：照沒點之前的，點了之後位置才不會跳
+    const D = top(sum((l) => l.d), 6, "其他裝置"), C = top(sum((l) => l.c), 7, "其他類別"), Wd = top(sum((l) => l.w), 6, "其他國家");
     const dn = (s: string) => (D.keep.has(s) ? s : "其他裝置"), cn2 = (s: string) => (C.keep.has(s) ? s : "其他類別"), wn = (s: string) => (Wd.keep.has(s) ? s : "其他國家");
+    const node = (l: Link) => [dn(l.d), cn2(l.c), wn(l.w)];
+    const links = pick ? base.filter((l) => node(l)[pick.col] === pick.name) : base;
     const total = links.reduce((a, l) => a + l.n, 0) || 1;
-    const cols = [D.order, C.order, Wd.order];
     const size = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()];
-    const ab = new Map<string, number>(), bc = new Map<string, number>();
+    const ab = new Map<string, number>(), bc = new Map<string, number>(), sites = new Map<string, number>();
     for (const l of links) {
-      const a = dn(l.d), b = cn2(l.c), c = wn(l.w);
+      const [a, b, c] = node(l);
       size[0].set(a, (size[0].get(a) || 0) + l.n); size[1].set(b, (size[1].get(b) || 0) + l.n); size[2].set(c, (size[2].get(c) || 0) + l.n);
       ab.set(`${a}\t${b}`, (ab.get(`${a}\t${b}`) || 0) + l.n); bc.set(`${b}\t${c}`, (bc.get(`${b}\t${c}`) || 0) + l.n);
+      for (const [s, n] of l.sites || []) sites.set(s, (sites.get(s) || 0) + n);
     }
+    const cols = [D.order, C.order, Wd.order].map((col, i) => col.filter((s) => size[i].get(s)));
     const scale = (FH - GAP * (Math.max(...cols.map((c) => c.length)) - 1)) / total;
     const pos = cols.map((col, i) => { let y = 0; const m = new Map<string, { y: number; h: number }>(); for (const s of col) { const h = Math.max(2, (size[i].get(s) || 0) * scale); m.set(s, { y, h }); y += h + GAP; } return m; });
     // 帶子：在來源那一邊照目的地的順序疊，在目的地那一邊照來源的順序疊
@@ -76,8 +86,8 @@ function Flow({ d }: { d: Data }) {
       }
       return res;
     };
-    return { cols, size, pos, r1: ribbons(ab, 0), r2: ribbons(bc, 1), total };
-  }, [d, dev]);
+    return { cols, size, pos, r1: ribbons(ab, 0), r2: ribbons(bc, 1), total, sites: [...sites.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10) };
+  }, [d, dev, pick]);
   const band = (x0: number, x1: number, r: { y0: number; y1: number; h: number }) => {
     const m = (x0 + x1) / 2;
     return `M${x0},${r.y0}C${m},${r.y0} ${m},${r.y1} ${x1},${r.y1}L${x1},${r.y1 + r.h}C${m},${r.y1 + r.h} ${m},${r.y0 + r.h} ${x0},${r.y0 + r.h}Z`;
@@ -94,32 +104,53 @@ function Flow({ d }: { d: Data }) {
       </div>
       <div className="flex gap-1.5 overflow-x-auto px-4 py-3 sm:px-5" role="group" aria-label="看哪一台裝置">
         {[null, ...chips].map((c) => (
-          <button key={c ?? "all"} type="button" aria-pressed={dev === c} onClick={() => setDev(c)}
+          <button key={c ?? "all"} type="button" aria-pressed={dev === c} onClick={() => { setDev(c); setPick(null); }}
             className={cn("shrink-0 rounded-full border px-3 py-1.5 text-sm", dev === c ? "border-primary bg-primary font-semibold text-primary-foreground" : "hover:bg-muted")}>{c ?? "全部裝置"}</button>
         ))}
       </div>
       <div className="overflow-x-auto px-2 pb-2">
-        <svg viewBox={`0 -8 ${FW} ${FH + 16}`} className="block h-auto w-full min-w-[640px]" role="img" aria-label="連線關係圖：裝置連到哪一類服務、服務在哪個國家">
+        <svg viewBox={`0 -8 ${FW} ${FH + 16}`} className="mx-auto block h-auto w-full min-w-[600px] max-w-[820px]" role="img" aria-label="連線關係圖：裝置連到哪一類服務、服務在哪個國家">
           {g.r1.map((r) => <path key={`a${r.a}${r.b}`} d={band(X[0] + BAR, X[1], r)} className={tone(r.b)} opacity={0.3}><title>{`${r.a} → ${r.b}：${num(r.n)} 次`}</title></path>)}
           {g.r2.map((r) => <path key={`b${r.a}${r.b}`} d={band(X[1] + BAR, X[2], r)} className={tone(r.a)} opacity={0.3}><title>{`${r.a} → ${r.b}：${num(r.n)} 次`}</title></path>)}
           {g.cols.map((col, i) => col.map((s) => {
             const p = g.pos[i].get(s)!;
             const n = g.size[i].get(s) || 0;
+            const on = pick?.col === i && pick.name === s;
+            const toggle = () => setPick(on ? null : { col: i, name: s });
             return (
-              <g key={`${i}${s}`}>
-                <rect x={X[i]} y={p.y} width={BAR} height={p.h} rx={2} className={i === 1 ? tone(s) : "fill-foreground"} />
-                {p.h >= 9 && (
-                  <text x={i === 0 ? X[i] - 8 : X[i] + BAR + 8} y={p.y + p.h / 2} textAnchor={i === 0 ? "end" : "start"} dominantBaseline="central" className="fill-foreground text-[12px] font-medium">
-                    {s.length > 12 ? `${s.slice(0, 11)}…` : s} <tspan className="fill-muted-foreground font-normal">{num(n)}</tspan>
+              <g key={`${i}${s}`} role="button" tabIndex={0} aria-pressed={on} aria-label={`只看經過「${s}」的連線`} className="cursor-pointer outline-none [&:focus-visible>rect]:stroke-primary"
+                onClick={toggle} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}>
+                <rect x={i === 0 ? X[i] - 150 : X[i] - 6} y={p.y - 3} width={BAR + 156} height={Math.max(p.h, 12) + 6} fill="transparent" strokeWidth={1.5} rx={4} className={on ? "stroke-primary" : "stroke-transparent"} />
+                <rect x={X[i]} y={p.y} width={BAR} height={p.h} rx={2} className={on ? "fill-primary" : i === 1 ? tone(s) : "fill-foreground"} />
+                {p.h >= 11 && (
+                  <text x={i === 0 ? X[i] - 8 : X[i] + BAR + 8} y={p.y + p.h / 2} textAnchor={i === 0 ? "end" : "start"} dominantBaseline="central" className={cn("text-[13px]", on ? "fill-primary font-bold" : "fill-foreground font-medium")}>
+                    {s.length > 13 ? `${s.slice(0, 12)}…` : s} <tspan className="fill-muted-foreground font-normal">{num(n)}</tspan>
                   </text>
                 )}
+                <title>{`${s}：${num(n)} 次（點一下只看它的連線）`}</title>
               </g>
             );
           }))}
         </svg>
       </div>
+      {pick ? (
+        <div className="mx-4 mb-3 rounded-lg border border-primary/40 bg-primary/5 px-3 py-2.5 sm:mx-5">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span>只看{COL_NAME[pick.col]}「<b>{pick.name}</b>」的連線・{num(g.total)} 次</span>
+            <button type="button" onClick={() => setPick(null)} className="ml-auto rounded-full border bg-background px-3 py-1 text-sm hover:bg-muted">看全部</button>
+          </div>
+          {g.sites.length > 0 && (
+            <ol className="mt-2 grid grid-cols-1 gap-x-6 text-sm sm:grid-cols-2">
+              {g.sites.map(([s, n]) => (
+                <li key={s} className="flex justify-between gap-3 border-b py-1 last:border-b-0"><span className="min-w-0 truncate" title={s}>{short(s, 40)}</span><span className="shrink-0 tabular-nums text-muted-foreground">{num(n)} 次</span></li>
+              ))}
+            </ol>
+          )}
+          <p className="mt-1.5 text-xs text-muted-foreground">上面是這些連線裡查最多的網站（主網域）。再點別的直條換一個看，點同一條取消。</p>
+        </div>
+      ) : <p className="mx-4 mb-2 text-xs text-muted-foreground sm:mx-5">點任何一條直條（裝置、服務類別或國家），只看經過它的連線和背後的網站。</p>}
       <p className="mx-4 mb-4 rounded-lg border bg-muted/40 px-3 py-2.5 text-sm leading-relaxed sm:mx-5">
-        {dev ? `${dev}：` : ""}{blockedShare}% 的查詢是廣告或追蹤，全部擋下了，沒有連出去{topW ? `；其他的最常連到${topW}` : ""}。
+        {pick ? `${pick.name}：` : dev ? `${dev}：` : ""}{blockedShare}% 的查詢是廣告或追蹤，全部擋下了，沒有連出去{topW ? `；其他的最常連到${topW}` : ""}。
       </p>
       <WhatIs>
         <p>資料是樹莓派上 AdGuard 的查詢紀錄：裝置要連一個網址之前會先問 AdGuard，所以看得到每台裝置想連去哪裡。次數是「問了幾次」，不是連了幾次，也不是傳了多少資料。</p>
@@ -190,8 +221,8 @@ function Label({ x }: { x: Dev }) {
       </div>
       <dl>
         <Row k="連到的國家" v={`${x.n_countries} 國`} sub={x.countries.map(([c]) => c).join("、")} warn={x.n_countries > 8} />
-        <Row k="連到的公司" v={`${x.n_companies} 家`} sub={x.companies.slice(0, 4).map(([c]) => c).join("、")} />
-        <Row k="追蹤器" v={x.n_trackers ? `${x.n_trackers} 個（擋了 ${num(x.blocked)} 次）` : "沒有發現"} sub={x.trackers.slice(0, 2).map(([c]) => c).join("、")} warn={x.blocked / Math.max(1, x.n) > 0.3} />
+        <Row k="連到的公司" v={`${x.n_companies} 家`} sub={x.companies.slice(0, 4).map(([c]) => short(c)).join("、")} />
+        <Row k="追蹤器" v={x.n_trackers ? `${x.n_trackers} 個（擋了 ${num(x.blocked)} 次）` : "沒有發現"} sub={x.trackers.slice(0, 2).map(([c]) => short(c)).join("、")} warn={x.blocked / Math.max(1, x.n) > 0.3} />
       </dl>
       {x.cats.length > 0 && (
         <div className="mt-2">
