@@ -60,7 +60,7 @@ GET  /api/trap              陷阱（外面直接敲 IP 的進假網站）：同
 GET  /api/recon             慢慢偵察：外面來源一年的精簡紀錄裡看得到的樣子
 GET  /api/evidence?ip=&from=&to=  證據：外面每一筆連線（永久存在 evidence.db）；ip 可用 1.2.3.*，日期 YYYY-MM-DD（台灣時間）；/api/evidence.csv 下載
 GET  /api/guard/map?days=   敲門的來源在世界地圖上的位置（離線 IP 位置資料庫）
-GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/nas {"url","user","password"} 加一台 NAS 讀 DSM 版本（{"url","remove":true} 拿掉）、POST /api/secwatch/mark {"t","title","v"} 標一筆是真的（real）還是誤報（false）、null 取消；POST /api/secwatch/ai {"on"} 每筆新紀錄請 Claude 看（只給意見）、POST /api/secwatch/run {"what": scan/cve} 現在掃
+GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/expect {"what":"port"/"self","value","why","minutes"} 預告樹莓派上等一下的變動（只收本機；只能是本機的埠或檢查程式更新）、POST /api/secwatch/nas {"url","user","password"} 加一台 NAS 讀 DSM 版本（{"url","remove":true} 拿掉）、POST /api/secwatch/mark {"t","title","v"} 標一筆是真的（real）還是誤報（false）、null 取消；POST /api/secwatch/ai {"on"} 每筆新紀錄請 Claude 看（只給意見）、POST /api/secwatch/run {"what": scan/cve} 現在掃
 POST /api/backup            立刻備份 data/
 
 除了 /api/auth*、/api/health、/api/tls/ca.crt，所有 /api/ 都要先配對（樹莓派本機除外）。
@@ -3446,6 +3446,17 @@ async def netwatch_speedtest() -> dict[str, Any]:
 async def secwatch_get() -> dict[str, Any]:
     """安全巡查（試用中）：掃埠、韌體和漏洞、被擋的裝置、半夜進門、門口徘徊、好幾個晚上出現的陌生人。"""
     return hub.secwatch.status()
+
+
+@app.post("/api/secwatch/expect")
+async def secwatch_expect(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """預告等一下樹莓派上會有的變動（只收樹莓派本機來的）：{"what": "port"/"self", "value": 埠號, "why", "minutes"}。到時候那一筆標「預告過」、收起來。"""
+    if not _is_local(request):
+        raise HTTPException(403, "只能在樹莓派本機預告")
+    try:
+        return hub.secwatch.expect(str(body.get("what") or ""), str(body.get("value") or ""), str(body.get("why") or ""), int(body.get("minutes") or 15))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
 
 
 @app.post("/api/secwatch/nas")

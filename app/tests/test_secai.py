@@ -144,3 +144,22 @@ def test_score_itemised(watch, monkeypatch):
     sc = watch.score()
     assert [(x["pts"], x["go"]) for x in sc["items"]] == [(10, "home"), (6, "net"), (5, "events"), (3, "events")]
     assert sc["n"] == 76 and sc["label"] == "有幾項可以加強" and watch.status()["score"]["n"] == 76
+
+
+def test_expect_api_local_only_and_limits(watch, app_module):
+    """預告只收本機來的；只能是 1024 以上的埠或 self；要寫原因；最多 60 分鐘。"""
+    from starlette.testclient import TestClient
+
+    monkeypatch_expect = watch.s.setdefault("expect", [])
+    monkeypatch_expect.clear()
+    with pytest.raises(ValueError):
+        watch.expect("keys", "", "x")
+    with pytest.raises(ValueError):
+        watch.expect("port", "22", "x")
+    with pytest.raises(ValueError):
+        watch.expect("port", "4173", " ")
+    e = watch.expect("port", "4173", "預覽", minutes=999)
+    assert round((e["until"] - e["at"]) / 60) == 60 and watch.s["expect"] == [e]
+    r = TestClient(app_module.app, base_url="https://hub:8443").post("/api/secwatch/expect", json={"what": "port", "value": "4173", "why": "x"})
+    assert r.status_code in (401, 403)
+    watch.s["expect"].clear()
