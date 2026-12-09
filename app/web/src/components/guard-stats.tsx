@@ -132,7 +132,29 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
           </div>
           <section>
             <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
-            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap wide days={days} onEvidence={tabs.some((t) => t.key === "log") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } jump("log"); } : undefined} /></Suspense>
+            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap wide days={days} side={(
+            <div className="flex h-full flex-col justify-end gap-2 px-4 py-3.5 sm:px-5">
+              <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold text-muted-foreground"><h3>什麼時候來的</h3><span className="font-normal">{s.hours ? "今天，每格 1 小時" : `最近 ${days} 天，每格 1 天`}</span>
+                <span className="ml-auto flex gap-3 text-xs font-normal">
+                  <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-blue-600" />家人登入</span>
+                  <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-amber-600" />擋下</span>
+                </span>
+              </div>
+              <div className="flex-1" />
+            <div className="flex h-36 items-end gap-[3px]" role="img" aria-label={`${s.hours ? "今天每小時" : "每天"}的家人登入和擋下次數`}>
+                {bars.map((x, i) => (
+                  <div key={i} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${x.label}${s.hours ? " 時" : ""}：家人登入 ${x.l}、擋下 ${x.b}`}>
+                    {x.b > 0 && <div className="rounded-t-[3px] bg-amber-600" style={{ height: `${(x.b / barMax) * 100}%` }} />}
+                    {x.l > 0 && <div className={cn("bg-blue-600", !x.b && "rounded-t-[3px]")} style={{ height: `${(x.l / barMax) * 100}%` }} />}
+                    {!x.l && !x.b && <div className="h-1 rounded-sm bg-muted" />}
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <span>{bars[0]?.label}{s.hours && " 時"}</span><span>{bars[Math.floor(bars.length / 2)]?.label}{s.hours && " 時"}</span><span>{bars[bars.length - 1]?.label}{s.hours && " 時"}</span>
+              </div>
+            </div>
+          )} onEvidence={tabs.some((t) => t.key === "log") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } jump("log"); } : undefined} /></Suspense>
           </section>
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[3fr_2fr] [&>*]:min-w-0">
           <Box title="誰在敲門" note={`${span}・同一個單位的 IP 合在一起`}>
@@ -175,24 +197,6 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
           </div>
           </div>
 
-          <Box title="什麼時候來的" note={s.hours ? "今天，每格 1 小時" : `最近 ${days} 天，每格 1 天`} pad
-            end={<span className="flex gap-3 text-xs font-normal">
-              <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-blue-600" />家人登入</span>
-              <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-amber-600" />擋下</span>
-            </span>}>
-            <div className="flex h-20 items-end gap-[3px]" role="img" aria-label={`${s.hours ? "今天每小時" : "每天"}的家人登入和擋下次數`}>
-              {bars.map((x, i) => (
-                <div key={i} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${x.label}${s.hours ? " 時" : ""}：家人登入 ${x.l}、擋下 ${x.b}`}>
-                  {x.b > 0 && <div className="rounded-t-[3px] bg-amber-600" style={{ height: `${(x.b / barMax) * 100}%` }} />}
-                  {x.l > 0 && <div className={cn("bg-blue-600", !x.b && "rounded-t-[3px]")} style={{ height: `${(x.l / barMax) * 100}%` }} />}
-                  {!x.l && !x.b && <div className="h-1 rounded-sm bg-muted" />}
-                </div>
-              ))}
-            </div>
-            <div className="flex justify-between text-xs text-muted-foreground">
-              <span>{bars[0]?.label}{s.hours && " 時"}</span><span>{bars[Math.floor(bars.length / 2)]?.label}{s.hours && " 時"}</span><span>{bars[bars.length - 1]?.label}{s.hours && " 時"}</span>
-            </div>
-          </Box>
 
           {s.active.length > 0 && (
             <p className="text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到<button type="button" className="text-primary underline underline-offset-2" onClick={() => jump("log")}>「紀錄」分頁</button>。</p>

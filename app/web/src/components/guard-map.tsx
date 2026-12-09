@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { geoEquirectangular, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
@@ -72,7 +72,8 @@ type Mode = "world" | "street";
 const MODE_KEY = "guard-map-mode";
 const readMode = (): Mode => { try { return localStorage.getItem(MODE_KEY) === "street" ? "street" : "world"; } catch { return "world"; } };
 
-export default function GuardMap({ days, onEvidence, wide }: { days: number; onEvidence?: (ip: string) => void; wide?: boolean }) {
+// side：寬螢幕時放在地圖右邊的東西（例如「什麼時候來的」），這時地點排行放到地圖下面
+export default function GuardMap({ days, onEvidence, wide, side }: { days: number; onEvidence?: (ip: string) => void; wide?: boolean; side?: ReactNode }) {
   // 地圖在畫面上多寬：標籤、圓點照比例放大（地圖畫得小的時候字才不會太小）
   const wrap = useRef<HTMLDivElement>(null);
   const [u, setU] = useState(1.5);
@@ -121,6 +122,60 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
   if (!d.ready) return <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">{d.busy ? "正在下載 IP 位置資料庫（約 60 MB），好了地圖就會出現。" : d.error ? `IP 位置資料庫還沒下載好：${d.error}` : "IP 位置資料庫幾分鐘內會下載，好了地圖就會出現。"}</p>;
 
   const top = shown.slice(0, wide && !sel ? 8 : 5);
+  // 點到的地點＋地點排行：beside = 放在地圖右邊（寬螢幕才算）
+  const info = (on: boolean) => { const beside = !!wide && on; return (
+    <div className={cn("min-w-0", beside && "lg:border-l")}>
+      {sel && (
+        <div className={cn("border-t px-4 py-3 sm:px-5", beside && "lg:border-t-0")}>
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-base font-bold">{[sel.city, sel.country].filter(Boolean).join("・") || "不知道在哪裡"}</h4>
+            <span className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs"><span className={cn("size-2 rounded-full", CHIP[tagOf(sel)])} aria-hidden />{LAYER_NAME[tagOf(sel)]}</span>
+            <button type="button" onClick={() => setSel(null)} className="ml-auto text-sm text-muted-foreground hover:text-foreground">關掉</button>
+          </div>
+          <dl className={cn("mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm", !beside && "sm:grid-cols-4")}>
+            <div><dt className="text-xs text-muted-foreground">次數{day ? `（${md(day)}）` : ""}</dt><dd className="font-semibold tabular-nums">{sel.n} 次</dd></div>
+            <div><dt className="text-xs text-muted-foreground">IP</dt><dd className="font-semibold tabular-nums">{sel.ips} 個</dd></div>
+            <div><dt className="text-xs text-muted-foreground">最後一次</dt><dd className="font-semibold tabular-nums">{sel.last ? when(sel.last) : "—"}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">處理結果</dt><dd className="font-semibold">{sel.banned ? `都擋下・所屬單位被封鎖 ${sel.banned} 次` : "都擋下"}</dd></div>
+          </dl>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            單位：{sel.orgs.join("、") || "不知道"}
+            {!!sel.cats?.length && <>・在試：{sel.cats.map((c) => CAT[c] || c).join("、")}</>}
+            {!!sel.paths?.length && <>・試過的網址：<span className="break-all">{sel.paths.join("、")}</span></>}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm">
+            {(sel.ip_list || []).map((ip) => (
+              onEvidence
+                ? <button key={ip} type="button" onClick={() => onEvidence(ip)} className="rounded-full border px-2.5 py-1 tabular-nums text-primary hover:bg-muted" title="看這個 IP 的證據">{ip}</button>
+                : <span key={ip} className="tabular-nums">{ip}</span>
+            ))}
+            {sel.ips > (sel.ip_list || []).length && <span className="text-xs text-muted-foreground">等 {sel.ips} 個</span>}
+            <a href={gmap(sel)} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-primary hover:underline">Google 地圖</a>
+          </div>
+          {onEvidence && !!sel.ip_list?.length && <p className="mt-1 text-xs text-muted-foreground">按 IP 看它的每一筆證據。</p>}
+        </div>
+      )}
+      <div className={cn("border-t px-4 py-3 text-sm sm:px-5", beside && !sel && "lg:border-t-0")}>
+        <div className="mb-1 text-xs font-semibold text-muted-foreground">地點排行{day ? `（${md(day)}）` : ""}</div>
+        {shown.length ? (
+          <ol className="-mx-2">
+            {top.map((p, i) => (
+              <li key={keyOf(p)}>
+                <button type="button" onClick={() => setSel(sel && keyOf(sel) === keyOf(p) ? null : p)} aria-pressed={!!sel && keyOf(sel) === keyOf(p)}
+                  className={cn("flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left hover:bg-muted/60", sel && keyOf(sel) === keyOf(p) && "bg-muted")}>
+                  <span className="w-4 shrink-0 text-xs tabular-nums text-muted-foreground">{i + 1}</span>
+                  <span className={cn("size-2.5 shrink-0 rounded-full", CHIP[tagOf(p)])} aria-hidden />
+                  <span className="w-36 shrink-0 truncate font-medium sm:w-44">{[p.city, p.country].filter(Boolean).join("・") || "不知道"}</span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.orgs.join("、")}{p.ips > 1 ? `（${p.ips} 個 IP）` : ""}</span>
+                  <span className="shrink-0 tabular-nums">{p.n} 次</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        ) : <p className="text-muted-foreground">{day ? "這一天沒有外面的來源。" : off.length ? "開著的圖層裡沒有來源。" : "這段時間沒有外面的來源。"}</p>}
+      </div>
+      </div>
+  ); };
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b px-2 py-1.5">
@@ -214,58 +269,9 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
       </ZoomPan>
       )}
       </div>
-      <div className={cn("min-w-0", wide && "lg:border-l")}>
-      {sel && (
-        <div className={cn("border-t px-4 py-3 sm:px-5", wide && "lg:border-t-0")}>
-          <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-base font-bold">{[sel.city, sel.country].filter(Boolean).join("・") || "不知道在哪裡"}</h4>
-            <span className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs"><span className={cn("size-2 rounded-full", CHIP[tagOf(sel)])} aria-hidden />{LAYER_NAME[tagOf(sel)]}</span>
-            <button type="button" onClick={() => setSel(null)} className="ml-auto text-sm text-muted-foreground hover:text-foreground">關掉</button>
-          </div>
-          <dl className={cn("mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm", !wide && "sm:grid-cols-4")}>
-            <div><dt className="text-xs text-muted-foreground">次數{day ? `（${md(day)}）` : ""}</dt><dd className="font-semibold tabular-nums">{sel.n} 次</dd></div>
-            <div><dt className="text-xs text-muted-foreground">IP</dt><dd className="font-semibold tabular-nums">{sel.ips} 個</dd></div>
-            <div><dt className="text-xs text-muted-foreground">最後一次</dt><dd className="font-semibold tabular-nums">{sel.last ? when(sel.last) : "—"}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">處理結果</dt><dd className="font-semibold">{sel.banned ? `都擋下・所屬單位被封鎖 ${sel.banned} 次` : "都擋下"}</dd></div>
-          </dl>
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            單位：{sel.orgs.join("、") || "不知道"}
-            {!!sel.cats?.length && <>・在試：{sel.cats.map((c) => CAT[c] || c).join("、")}</>}
-            {!!sel.paths?.length && <>・試過的網址：<span className="break-all">{sel.paths.join("、")}</span></>}
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm">
-            {(sel.ip_list || []).map((ip) => (
-              onEvidence
-                ? <button key={ip} type="button" onClick={() => onEvidence(ip)} className="rounded-full border px-2.5 py-1 tabular-nums text-primary hover:bg-muted" title="看這個 IP 的證據">{ip}</button>
-                : <span key={ip} className="tabular-nums">{ip}</span>
-            ))}
-            {sel.ips > (sel.ip_list || []).length && <span className="text-xs text-muted-foreground">等 {sel.ips} 個</span>}
-            <a href={gmap(sel)} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-primary hover:underline">Google 地圖</a>
-          </div>
-          {onEvidence && !!sel.ip_list?.length && <p className="mt-1 text-xs text-muted-foreground">按 IP 看它的每一筆證據。</p>}
-        </div>
-      )}
-      <div className={cn("border-t px-4 py-3 text-sm sm:px-5", wide && !sel && "lg:border-t-0")}>
-        <div className="mb-1 text-xs font-semibold text-muted-foreground">地點排行{day ? `（${md(day)}）` : ""}</div>
-        {shown.length ? (
-          <ol className="-mx-2">
-            {top.map((p, i) => (
-              <li key={keyOf(p)}>
-                <button type="button" onClick={() => setSel(sel && keyOf(sel) === keyOf(p) ? null : p)} aria-pressed={!!sel && keyOf(sel) === keyOf(p)}
-                  className={cn("flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left hover:bg-muted/60", sel && keyOf(sel) === keyOf(p) && "bg-muted")}>
-                  <span className="w-4 shrink-0 text-xs tabular-nums text-muted-foreground">{i + 1}</span>
-                  <span className={cn("size-2.5 shrink-0 rounded-full", CHIP[tagOf(p)])} aria-hidden />
-                  <span className="w-36 shrink-0 truncate font-medium sm:w-44">{[p.city, p.country].filter(Boolean).join("・") || "不知道"}</span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.orgs.join("、")}{p.ips > 1 ? `（${p.ips} 個 IP）` : ""}</span>
-                  <span className="shrink-0 tabular-nums">{p.n} 次</span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        ) : <p className="text-muted-foreground">{day ? "這一天沒有外面的來源。" : off.length ? "開著的圖層裡沒有來源。" : "這段時間沒有外面的來源。"}</p>}
+      {side ? <div className={cn("min-w-0 border-t", wide && "lg:self-stretch lg:border-l lg:border-t-0")}>{side}</div> : info(true)}
       </div>
-      </div>
-      </div>
+      {side && info(false)}
       <WhatIs label="綠點是家裡・怎麼看？">
         <p>線從來源連到家裡（綠點），越粗、點越大表示次數越多；全部都被擋下了，沒有進來。上面的圖層可以一層一層關掉，「時間回放」可以只看某一天。點圓點或排行看是誰、試了什麼。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍；放大後點陣會換成海岸線，越放大越細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區和這個網站的位址（它規定要帶）。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。IP 位置在樹莓派上查，不會送出去。</p>
       </WhatIs>
