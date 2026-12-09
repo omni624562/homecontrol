@@ -29,7 +29,6 @@ const TAG: Record<Tag, [string, string, string]> = {
   mine: ["家人", "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200", "你說過這是家人，不算進擋下的次數"],
 };
 const CAT_SHORT: Record<string, string> = { file: "偷讀系統檔案", device: "路由器、VPN 漏洞", ai: "AI 工具連接口", web: "網站程式、設定檔", auth: "家裡的登入流程", look: "隨便看看" };
-const hhmm = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${Math.max(1, Math.round(s / 60))} 分鐘`);
 
 // 這次打開頁面記住看哪一頁；重新打開時，有待處理就先開「待處理」，沒有就開「外面的人」
@@ -86,6 +85,12 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
     }
   };
   const span = days === 1 ? "今天" : `${days} 天`;
+  // 被試最多的網址：每個網址有幾個來源（單位）試過，可能是自己人的不算
+  const topPaths = (() => {
+    const m = new Map<string, number>();
+    for (const g of s.sources) if (g.tag !== "maybe_mine") for (const p of new Set(g.paths.map((x) => (x.length > 1 ? x.replace(/\/+$/, "") : x)))) m.set(p, (m.get(p) || 0) + 1); // 結尾多一個 / 算同一個
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5);
+  })();
   const catMax = Math.max(1, ...s.cats.map((c) => c.n));
   const bars = s.hours ? s.hours.login.map((l, i) => ({ l, b: s.hours!.blocked[i], label: String(i) })) : (s.series || []).map((x) => ({ l: x.login, b: x.blocked, label: x.day.slice(5).replace("-", "/") }));
   const barMax = Math.max(1, ...bars.map((x) => x.l + x.b));
@@ -168,10 +173,20 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
                 </p>
               )}
             </Box>
-            <Box title="家人從外面登入" pad>
-              {s.logins.length ? s.logins.map((x) => (
-                <div key={x.name} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{x.name}</span><span className="shrink-0 tabular-nums"><b>{x.n}</b> 次・最後 {hhmm(x.last)}</span></div>
-              )) : <p className="text-sm text-muted-foreground">{span}沒有。</p>}
+            <Box title="被試最多的網址" note={`${span}・幾個來源試過`}>
+              {topPaths.length ? (
+                <ol className="divide-y">
+                  {topPaths.map(([path, n]) => (
+                    <li key={path} className="flex items-baseline gap-3 px-4 py-2 text-sm sm:px-5">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-mono text-[13px]" title={path}>{path}</span>
+                        <span className="block text-xs text-muted-foreground">{pathHint(path)}</span>
+                      </span>
+                      <span className="shrink-0 tabular-nums"><b>{n}</b> 個</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">{span}沒有人來試。</p>}
             </Box>
           </div>
           </div>
@@ -242,6 +257,25 @@ export function OutsideLog() {
 }
 
 // 跟其他頁同一個樣子：標題是卡片外一行小字
+// 常見網址的白話說明：照順序比對，第一個對到的就用
+const PATH_HINTS: [RegExp, string][] = [
+  [/^\/?$/, "看首頁，確認這裡有沒有網站"],
+  [/favicon\.ico/i, "拿網站的小圖示，確認有沒有網站、是哪一種"],
+  [/robots\.txt/i, "看網站給搜尋引擎的規則"],
+  [/security\.txt/i, "找公開的資安聯絡方式（研究單位常做）"],
+  [/\.env|config\.(json|ya?ml|php)|\.aws|credentials/i, "想偷設定檔裡的密碼、金鑰"],
+  [/\.git|\.svn/i, "想下載網站的原始碼"],
+  [/mcp|\/sse\b/i, "找 AI 工具（MCP）的連接口"],
+  [/\/v1\/(models|chat)|openai|ollama|\/api\/(tags|generate)/i, "找沒上鎖的 AI 模型服務"],
+  [/api\/auth|passkey|login|signin/i, "試家裡的登入流程"],
+  [/wp-|wordpress|xmlrpc/i, "找 WordPress 網站的漏洞"],
+  [/php/i, "找 PHP 網站程式的漏洞"],
+  [/cgi-bin|boaform|hnap|gponform|goform|\/sdk|webui|remote\/login|vpn|global-protect|dana-na/i, "找路由器、VPN 設備的漏洞"],
+  [/etc\/passwd|win\.ini|\.\.\//i, "想偷讀主機上的系統檔案"],
+  [/actuator|server-status|console|manager\/html|solr|jenkins/i, "找伺服器的管理頁面"],
+];
+const pathHint = (p: string) => PATH_HINTS.find(([r]) => r.test(p))?.[1] || "不常見的網址，多半是程式在亂試";
+
 function Box({ title, note, end, pad, children }: { title: string; note?: string; end?: ReactNode; pad?: boolean; children: ReactNode }) {
   return (
     <section>
