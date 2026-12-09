@@ -44,5 +44,5 @@ export default function StreetMap({ points, tagOf }: { points: StreetPt[]; tagOf
     }
   }, [points, tagOf]);
 
-  return <div ref={el} className="isolate aspect-[960/470] w-full bg-muted" role="region" aria-label="敲門的來源在街道地圖上的位置" />;
+  return <div ref={el} className="isolate aspect-[960/384] w-full bg-muted" role="region" aria-label="敲門的來源在街道地圖上的位置" />;
 }

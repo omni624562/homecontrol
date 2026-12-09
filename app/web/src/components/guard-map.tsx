@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { geoNaturalEarth1, geoPath } from "d3-geo";
+import { geoEquirectangular, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import land110 from "world-atlas/land-110m.json";
@@ -16,7 +16,8 @@ const StreetMap = lazy(() => import("@/components/street-map"));
 interface Pt { lat: number; lon: number; city: string | null; country: string | null; n: number; ips: number; orgs: string[]; tags: string[]; ip_list?: string[]; paths?: string[]; cats?: string[]; banned?: number; days?: Record<string, number>; last?: number | null }
 interface MapData { ready: boolean; busy: boolean; error: string | null; points: Pt[] }
 
-const W = 960, H = 470;
+// 平面的世界地圖（經緯度直接攤平）：寬 360 度，高只畫北緯 84 度到南緯 58 度（南極不畫）
+const W = 960, LAT_TOP = 84, LAT_BOTTOM = -58, MAP_SCALE = (W - 8) / (2 * Math.PI), H = Math.round(8 + MAP_SCALE * ((LAT_TOP - LAT_BOTTOM) * Math.PI) / 180);
 const HOME: [number, number] = [121.5, 25.05];
 const DOT: Record<string, string> = { maybe_mine: "fill-amber-500", research: "fill-blue-500", scan: "fill-orange-500", cloud: "fill-zinc-500" };
 const LINE: Record<string, string> = { maybe_mine: "stroke-amber-500", research: "stroke-blue-500", scan: "stroke-orange-500", cloud: "stroke-zinc-500" };
@@ -33,7 +34,7 @@ const keyOf = (p: Pt) => `${p.lat},${p.lon}`;
 
 const topo = land110 as unknown as Topology<{ land: GeometryCollection }>;
 // 以台灣這一側為中心（台灣、日本課本的世界地圖）：中線放在東經 150 度，切開的地方在大西洋，各大陸都完整
-const proj = geoNaturalEarth1().rotate([-150, 0]).fitExtent([[4, 4], [W - 4, H - 4]], { type: "Sphere" });
+const proj = geoEquirectangular().rotate([-150, 0]).scale(MAP_SCALE).translate([W / 2, 4 + MAP_SCALE * (LAT_TOP * Math.PI) / 180]);
 const path = geoPath(proj);
 const LAND = path(feature(topo, topo.objects.land)) || "";
 const MAX_ZOOM = 60;
@@ -43,7 +44,6 @@ const FINE: [number, () => Promise<string>][] = [
   [15, () => import("world-atlas/land-10m.json").then(toPath)],
   [4, () => import("world-atlas/land-50m.json").then(toPath)],
 ];
-const SPHERE = path({ type: "Sphere" }) || "";
 // 點陣世界地圖：把陸地畫到看不見的畫布上，每隔幾格取一點，是陸地就放一顆小圓點。放大超過 DOT_MAX 倍換回海岸線（點陣放大會太稀）
 const DOT_STEP = 7.5, DOT_R = 2.1, DOT_MAX = 2.5;
 let dotCache: string | null = null;
@@ -153,11 +153,11 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
       <div className={cn(wide && "lg:grid lg:grid-cols-[5fr_3fr] lg:items-start")}>
       <div ref={wrap} className="min-w-0">
       {mode === "street" ? (
-        <Suspense fallback={<div className="aspect-[960/470] w-full animate-pulse bg-muted" />}><StreetMap points={shown} tagOf={tagOf} /></Suspense>
+        <Suspense fallback={<div className="aspect-[960/384] w-full animate-pulse bg-muted" />}><StreetMap points={shown} tagOf={tagOf} /></Suspense>
       ) : (
-      <ZoomPan className="aspect-[960/470] w-full" max={MAX_ZOOM} apply={false} onView={setView}>
+      <ZoomPan className="aspect-[960/384] w-full" max={MAX_ZOOM} apply={false} onView={setView}>
       <svg viewBox={`${view.x * W} ${view.y * H} ${W / k} ${H / k}`} className="block h-auto w-full" role="img" aria-label="敲門的來源在世界地圖上的位置">
-        <path d={SPHERE} className={dotted ? "fill-muted/40" : "fill-sky-50 dark:fill-sky-950/30"} />
+        <rect x={0} y={0} width={W} height={H} className={dotted ? "fill-muted/40" : "fill-sky-50 dark:fill-sky-950/30"} />
         {dotted ? <path d={dots} className="fill-foreground/20" /> : <path d={landPath} className="fill-muted stroke-border" strokeWidth={0.5 / k} />}
         {home && shown.map((p) => {
           const xy = proj([p.lon, p.lat]);
