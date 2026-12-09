@@ -113,6 +113,7 @@ def build(raw: dict[str, Any], name_of: Callable[[str], str | None], country_of:
         cats: dict[str, int] = {}
         trackers: dict[str, int] = {}
         flow: dict[tuple[str, str], int] = {}
+        fsites: dict[tuple[str, str], list[list[Any]]] = {}  # 每條線背後的網站（top 已經照次數排好，各留前 6 個）
         for site, n, blocked, addr in d.get("top") or []:
             comp, cat = classify(site)
             ok = n - blocked
@@ -120,14 +121,17 @@ def build(raw: dict[str, Any], name_of: Callable[[str], str | None], country_of:
                 trackers[site] = blocked
                 cats[BLOCKED] = cats.get(BLOCKED, 0) + blocked
                 flow[(BLOCKED, "沒有連出去")] = flow.get((BLOCKED, "沒有連出去"), 0) + blocked
+                fsites.setdefault((BLOCKED, "沒有連出去"), []).append([site, blocked])
             if ok > 0:
                 cc = country_of(addr) if addr else None
                 where = COUNTRY.get(cc, cc) if cc else (HOME if addr and _private(addr) else UNKNOWN)
-                comps[comp] = comps.get(comp, 0) + ok
+                if addr:  # 沒有解析到位址的（查不到、裝置自己在測試的怪網域）連不出去，不算「連到的公司」
+                    comps[comp] = comps.get(comp, 0) + ok
                 cats[cat] = cats.get(cat, 0) + ok
                 if where not in (HOME, UNKNOWN):
                     ctry[where] = ctry.get(where, 0) + ok
                 flow[(cat, where)] = flow.get((cat, where), 0) + ok
+                fsites.setdefault((cat, where), []).append([site, ok])
         rest_n, rest_b = (d.get("rest") or [0, 0])[:2]
         if rest_b:
             flow[(BLOCKED, "沒有連出去")] = flow.get((BLOCKED, "沒有連出去"), 0) + rest_b
@@ -139,7 +143,7 @@ def build(raw: dict[str, Any], name_of: Callable[[str], str | None], country_of:
                         "blocked": d.get("blocked") or 0, "sites": d.get("sites") or 0,
                         "countries": top(ctry, 6), "n_countries": len(ctry), "companies": top(comps, 6), "n_companies": len(comps),
                         "trackers": top(trackers, 4), "n_trackers": len(trackers), "cats": top(cats, 4), "tip": _tip(g, d, ctry, trackers)})
-        links += [{"d": name, "c": c, "w": w, "n": n} for (c, w), n in flow.items()]
+        links += [{"d": name, "c": c, "w": w, "n": n, "sites": sorted(fsites.get((c, w)) or [], key=lambda x: -x[1])[:6]} for (c, w), n in flow.items()]
     devices.sort(key=lambda x: (-x["pts"], -x["n"]))
     return {"ready": True, "at": raw.get("at"), "since": raw.get("since"), "days": raw.get("days"), "devices": devices, "links": links}
 

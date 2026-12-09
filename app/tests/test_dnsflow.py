@@ -17,16 +17,19 @@ def test_build_labels_and_links():
     raw = {"at": 1, "since": "2026-12-03", "days": 7, "devices": {
         "10.0.2.5": {"n": 700, "blocked": 300, "sites": 4, "rest": [10, 4],
                      "top": [["netflix.com", 300, 0, "1.1.1.1"], ["ads.example", 300, 300, None], ["nobody.example", 90, 0, "2.2.2.2"], ["nas.local", 10, 0, "10.0.2.42"]]},
-        "10.0.2.9": {"n": 5, "blocked": 0, "sites": 1, "rest": [0, 0], "top": [["line.me", 5, 0, "3.3.3.3"]]},
+        "10.0.2.9": {"n": 5, "blocked": 0, "sites": 1, "rest": [0, 0], "top": [["line.me", 5, 0, "3.3.3.3"], ["g" + "o" * 58 + "gle.com", 2, 0, None]]},
         "127.0.0.1": {"n": 99, "blocked": 0, "sites": 1, "rest": [0, 0], "top": [["x.com", 99, 0, None]]}}}
     out = df.build(raw, {"10.0.2.5": "客廳電視"}.get, {"1.1.1.1": "US", "2.2.2.2": "DE", "3.3.3.3": "JP"}.get)
     tv, phone = out["devices"]
+    assert phone["n_companies"] == 1 and phone["companies"] == [["LINE", 5]]      # 查不到位址的怪網域不算公司
     assert out["ready"] and tv["name"] == "客廳電視" and phone["name"] == "10.0.2.9" and phone["grade"] == "?"
     assert tv["per_day"] == 100 and tv["n_countries"] == 2 and tv["countries"][0] == ["美國", 300] and tv["n_trackers"] == 1 and tv["trackers"] == [["ads.example", 300]]
     assert tv["n_companies"] == 3 and tv["grade"] == "C" and "43%" in tv["tip"]
     links = {(x["d"], x["c"], x["w"]): x["n"] for x in out["links"]}
     assert links[("客廳電視", "串流影音", "美國")] == 300 and links[("客廳電視", df.BLOCKED, "沒有連出去")] == 304
     assert links[("客廳電視", "其他", "德國")] == 90 and links[("客廳電視", "其他", df.HOME)] == 10 and links[("客廳電視", "其他", df.UNKNOWN)] == 6
+    sites = {(x["d"], x["c"], x["w"]): x["sites"] for x in out["links"]}
+    assert sites[("客廳電視", "串流影音", "美國")] == [["netflix.com", 300]] and sites[("客廳電視", df.BLOCKED, "沒有連出去")] == [["ads.example", 300]]
     assert sum(n for (d, _, _), n in links.items() if d == "客廳電視") == 710      # 每一次查詢都算到（前 80 名以外的在「其他」）
     assert df.build({}, str, str) == {"ready": False, "error": None, "devices": [], "links": []}
 
