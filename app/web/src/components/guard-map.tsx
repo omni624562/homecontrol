@@ -123,13 +123,14 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
   const top = shown.slice(0, wide && !sel ? 8 : 5);
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
-      <div className="flex items-center gap-1 border-b px-2 py-1.5" role="group" aria-label="地圖">
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b px-2 py-1.5">
+      <div className="flex items-center gap-1" role="group" aria-label="地圖">
         {([["world", "世界（不連外）"], ["street", "街道（OpenStreetMap）"]] as [Mode, string][]).map(([m, t]) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
             className={cn("rounded-full px-3 py-1 text-sm", mode === m ? "bg-muted font-semibold" : "text-muted-foreground hover:text-foreground")}>{t}</button>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2" role="group" aria-label="圖層">
+      <div className="flex flex-wrap items-center gap-1.5 lg:ml-auto" role="group" aria-label="圖層">
         {LAYERS.filter(([t]) => (d.points || []).some((p) => tagOf(p) === t)).map(([t, name]) => {
           const on = !off.includes(t);
           return (
@@ -139,6 +140,7 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
             </button>
           );
         })}
+      </div>
       </div>
       {hasDays && (
         <label className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-sm sm:px-5">
@@ -150,7 +152,7 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
           </span>
         </label>
       )}
-      <div className={cn(wide && "lg:grid lg:grid-cols-[5fr_3fr] lg:items-start")}>
+      <div className={cn(wide && "lg:grid lg:grid-cols-2 lg:items-start")}>
       <div ref={wrap} className="min-w-0">
       {mode === "street" ? (
         <Suspense fallback={<div className="aspect-[960/384] w-full animate-pulse bg-muted" />}><StreetMap points={shown} tagOf={tagOf} /></Suspense>
