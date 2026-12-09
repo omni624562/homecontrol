@@ -15,7 +15,8 @@ interface Data { n: number; first: number | null; ips: number; size: number; row
 const size = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
 export function EvidenceView() {
-  const [ip, setIp] = useState("");
+  // 從地圖按某個 IP 過來：先帶好那個 IP
+  const [ip, setIp] = useState(() => { try { const v = sessionStorage.getItem("evidence-ip") || ""; sessionStorage.removeItem("evidence-ip"); return v; } catch { return ""; } });
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [d, setD] = useState<Data | null>(null);

@@ -146,7 +146,7 @@ export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: st
           <div className="min-w-0 space-y-6">
           <section>
             <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
-            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} /></Suspense>
+            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} onEvidence={tabList.some((t) => t.key === "evidence") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } pickTab("evidence"); } : undefined} /></Suspense>
           </section>
 
             <Box title="他們在找什麼" pad>

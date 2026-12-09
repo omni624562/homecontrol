@@ -114,21 +114,23 @@ class Geo:
         _LOGGER.info("IP 位置資料庫更新好了")
 
 
-def points(sources: list[dict[str, Any]], geo: Geo) -> list[dict[str, Any]]:
-    """門口紀錄的來源（同一單位一群）→ 地圖上的點：同一個城市的合在一起，次數照 IP 平分。"""
+def points(sources: list[dict[str, Any]], geo: Geo, daily: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """門口紀錄的來源（同一單位一群）→ 地圖上的點：同一個城市的合在一起，次數照 IP 平分。
+    每個點帶：代表 IP、試過的網址、他們做的事、所屬單位被封鎖幾次；daily（證據資料庫，ip → {"days": {日期: 次數}, "last"}）有給就加每天幾次和最後一次的時間。"""
     pts: dict[tuple[float, float], dict[str, Any]] = {}
     for g in sources:
         ips = g.get("ips") or []
         if not ips or g.get("tag") == "mine":
             continue
         share = (g.get("n") or 0) / len(ips)
+        seen: set[tuple[float, float]] = set()
         for ip in ips:
             loc = geo.lookup(ip)
             if not loc:
                 continue
             k = (round(loc["lat"], 1), round(loc["lon"], 1))
             p = pts.setdefault(k, {"lat": loc["lat"], "lon": loc["lon"], "city": loc["city"], "country": loc["country"],
-                                   "n": 0.0, "ips": 0, "orgs": [], "tags": []})
+                                   "n": 0.0, "ips": 0, "orgs": [], "tags": [], "ip_list": [], "paths": [], "cats": [], "banned": 0, "days": {}, "last": None})
             p["n"] += share
             p["ips"] += 1
             org = g.get("org") or ip
@@ -136,5 +138,17 @@ def points(sources: list[dict[str, Any]], geo: Geo) -> list[dict[str, Any]]:
                 p["orgs"].append(org)
             if g.get("tag") not in p["tags"]:
                 p["tags"].append(g.get("tag"))
+            if len(p["ip_list"]) < 5:
+                p["ip_list"].append(ip)
+            if k not in seen:  # 單位的資料一個點只算一次
+                seen.add(k)
+                p["banned"] += g.get("banned") or 0
+                p["paths"] += [x for x in g.get("paths") or [] if x not in p["paths"]][: max(0, 4 - len(p["paths"]))]
+                p["cats"] += [c for c in (g.get("c") or {}) if c not in p["cats"]]
+            d = (daily or {}).get(ip)
+            if d:
+                for day, n in d["days"].items():
+                    p["days"][day] = p["days"].get(day, 0) + n
+                p["last"] = max(p["last"] or 0, d["last"])
     out = [{**p, "n": round(p["n"])} for p in pts.values()]
     return sorted(out, key=lambda p: -p["n"])
