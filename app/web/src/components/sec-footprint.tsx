@@ -34,8 +34,8 @@ export function SecFootprint() {
 }
 
 // ---- 連線關係圖 ----
-// 圖不要太大：最寬 820px、高大約 300px；左右留位置給名稱
-const FW = 900, FH = 310, BAR = 9, GAP = 7, X = [200, 455, 710];
+// 圖拉滿整張卡的寬度（高大約 300px）；左右留位置給名稱
+const FW = 1200, FH = 310, BAR = 9, GAP = 7, X = [220, 600, 980];
 const top = (m: Map<string, number>, k: number, rest: string) => {
   const all = [...m.entries()].sort((a, b) => b[1] - a[1]);
   const keep = all.slice(0, k);
@@ -110,7 +110,7 @@ function Flow({ d }: { d: Data }) {
         ))}
       </div>
       <div className="overflow-x-auto px-2 pb-2">
-        <svg viewBox={`0 -8 ${FW} ${FH + 16}`} className="mx-auto block h-auto w-full min-w-[600px] max-w-[820px]" role="img" aria-label="連線關係圖：裝置連到哪一類服務、服務在哪個國家">
+        <svg viewBox={`0 -8 ${FW} ${FH + 16}`} className="block h-auto w-full min-w-[600px]" role="img" aria-label="連線關係圖：裝置連到哪一類服務、服務在哪個國家">
           {g.r1.map((r) => <path key={`a${r.a}${r.b}`} d={band(X[0] + BAR, X[1], r)} className={tone(r.b)} opacity={0.3}><title>{`${r.a} → ${r.b}：${num(r.n)} 次`}</title></path>)}
           {g.r2.map((r) => <path key={`b${r.a}${r.b}`} d={band(X[1] + BAR, X[2], r)} className={tone(r.a)} opacity={0.3}><title>{`${r.a} → ${r.b}：${num(r.n)} 次`}</title></path>)}
           {g.cols.map((col, i) => col.map((s) => {
@@ -169,7 +169,8 @@ function Labels({ devices, days }: { devices: Dev[]; days: number }) {
   const [sort, setSort] = useState<Sort>("risk");
   const [all, setAll] = useState(false);
   const list = useMemo(() => [...devices].sort((a, b) => (sort === "risk" ? b.pts - a.pts || b.n - a.n : sort === "n" ? b.n - a.n : a.name.localeCompare(b.name, "zh-Hant"))), [devices, sort]);
-  const shown = all ? list : list.slice(0, 9);
+  const items = useMemo(() => groupSame(list), [list]);
+  const shown = all ? items : items.slice(0, 9);
   return (
     <section>
       <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-2 px-1 text-[13px] font-semibold text-muted-foreground">
@@ -183,9 +184,9 @@ function Labels({ devices, days }: { devices: Dev[]; days: number }) {
         </div>
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {shown.map((x) => <Label key={x.ip} x={x} />)}
+        {shown.map((it) => (it.members ? <Label key={`g${it.x.ip}`} x={it.x} members={it.members} /> : <Label key={it.x.ip} x={it.x} />))}
       </div>
-      {list.length > 9 && (
+      {items.length > 9 && (
         <button type="button" onClick={() => setAll(!all)} className="mt-3 w-full rounded-xl border bg-card px-4 py-2.5 text-sm font-medium text-primary hover:bg-muted/60">
           {all ? "收起來" : `看全部 ${list.length} 台`}
         </button>
@@ -195,7 +196,33 @@ function Labels({ devices, days }: { devices: Dev[]; days: number }) {
   );
 }
 
-function Label({ x }: { x: Dev }) {
+// 連的地方都一樣的裝置（例如同一款插座）合成一張：等級、公司、追蹤器、常查的服務都相同，而且至少 3 台
+type Item = { x: Dev; members?: Dev[] };
+const sameKey = (x: Dev) => [x.grade, x.companies.map(([c]) => c).sort().join(","), x.trackers.map(([c]) => c).sort().join(","), x.cats.map(([c]) => c).sort().join(",")].join("|");
+function sumPairs(lists: [string, number][][]): [string, number][] {
+  const m = new Map<string, number>();
+  for (const l of lists) for (const [k, n] of l) m.set(k, (m.get(k) || 0) + n);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+function groupSame(list: Dev[]): Item[] {
+  const by = new Map<string, Dev[]>();
+  for (const x of list) if (x.grade !== "?") { const k = sameKey(x); by.set(k, [...(by.get(k) || []), x]); }
+  const done = new Set<string>();
+  const out: Item[] = [];
+  for (const x of list) {
+    const k = sameKey(x), g = x.grade !== "?" ? by.get(k) || [] : [];
+    if (g.length < 3) { out.push({ x }); continue; }
+    if (done.has(k)) continue;
+    done.add(k);
+    const countries = sumPairs(g.map((d) => d.countries)), companies = sumPairs(g.map((d) => d.companies)), trackers = sumPairs(g.map((d) => d.trackers));
+    const n = g.reduce((a, d) => a + d.n, 0), blocked = g.reduce((a, d) => a + d.blocked, 0);
+    out.push({ members: g, x: { ...x, name: `${g.length} 台連的地方都一樣`, n, blocked, countries, n_countries: countries.length, companies, n_companies: companies.length, trackers, n_trackers: trackers.length,
+      tip: trackers.length ? `大多是在連 ${trackers[0][0]}（追蹤），都擋下了；其他只連 ${companies.slice(0, 2).map(([c]) => c).join("、") || "很少的地方"}。` : x.tip } });
+  }
+  return out;
+}
+
+function Label({ x, members }: { x: Dev; members?: Dev[] }) {
   const Row = ({ k, v, sub, warn }: { k: string; v: string; sub?: string; warn?: boolean }) => (
     <div className="flex items-baseline justify-between gap-3 border-b py-2 last:border-b-0">
       <dt className="shrink-0 text-sm">{k}</dt>
@@ -210,7 +237,9 @@ function Label({ x }: { x: Dev }) {
         <div className="min-w-0 flex-1">
           <div className="text-xs text-muted-foreground">隱私標籤</div>
           <h4 className="truncate text-lg font-bold leading-tight" title={x.name}>{x.name}</h4>
-          <div className="text-xs tabular-nums text-muted-foreground">{x.ip}</div>
+          {members ? (
+            <div className="mt-1 flex flex-wrap gap-1">{members.map((m) => <span key={m.ip} className="rounded-full border px-2 py-0.5 text-xs" title={m.ip}>{m.name}</span>)}</div>
+          ) : <div className="text-xs tabular-nums text-muted-foreground">{x.ip}</div>}
         </div>
         <div className="shrink-0 text-center">
           <div className={cn("grid size-11 place-items-center rounded-lg text-xl font-extrabold text-white", GRADE[x.grade] || GRADE["?"])} aria-label={`隱私等級 ${x.grade === "?" ? "還在觀察" : x.grade}`}>{x.grade}</div>
@@ -219,12 +248,12 @@ function Label({ x }: { x: Dev }) {
       </div>
       <div className="mt-3 flex items-baseline justify-between border-y-2 border-foreground/20 py-2">
         <span className="text-sm">每天查詢</span>
-        <span className="text-xl font-extrabold tabular-nums">{x.grade === "?" ? "觀察中" : `${num(x.per_day)} 次`}</span>
+        <span className="text-xl font-extrabold tabular-nums">{x.grade === "?" ? "觀察中" : members ? `每台 ${num(Math.min(...members.map((m) => m.per_day)))}～${num(Math.max(...members.map((m) => m.per_day)))} 次` : `${num(x.per_day)} 次`}</span>
       </div>
       <dl>
         <Row k="連到的國家" v={`${x.n_countries} 國`} sub={x.countries.map(([c]) => c).join("、")} warn={x.n_countries > 8} />
         <Row k="連到的公司" v={`${x.n_companies} 家`} sub={x.companies.slice(0, 4).map(([c]) => short(c)).join("、")} />
-        <Row k="追蹤器" v={x.n_trackers ? `${x.n_trackers} 個（擋了 ${num(x.blocked)} 次）` : "沒有發現"} sub={x.trackers.slice(0, 2).map(([c]) => short(c)).join("、")} warn={x.blocked / Math.max(1, x.n) > 0.3} />
+        <Row k="追蹤器" v={x.n_trackers ? `${x.n_trackers} 個（擋了 ${num(x.blocked)} 次）` : "沒有發現"} sub={x.trackers.slice(0, 2).map(([c]) => short(c)).join("、")} />
       </dl>
       {x.cats.length > 0 && (
         <div className="mt-2">
