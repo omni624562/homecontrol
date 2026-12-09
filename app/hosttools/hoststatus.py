@@ -104,28 +104,40 @@ def jetson() -> dict:
     }
 
 
-def adguard() -> dict:
-    """AdGuard 查詢紀錄（目前這個檔，從上次換檔開始）：每天、每台裝置（IP）查了幾次、擋了幾次。"""
-    days: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(lambda: [0, 0]))
-    blocked_names: dict[str, int] = defaultdict(int)
-    first = None
-    try:
-        with QUERYLOG.open(encoding="utf-8", errors="replace") as f:
-            for line in f:
+def querylog(path: Path = QUERYLOG):
+    """AdGuard 查詢紀錄一行一行讀出來：先讀換檔留下的舊檔（querylog.json.1），再讀目前這個檔。
+    AdGuard 依「保留幾天」換檔，剛換完目前的檔只有幾個小時；兩個都讀才看得到最近 7 天。兩個都沒有就丟 OSError。"""
+    files = [f for f in (path.with_name(path.name + ".1"), path) if f.exists()]
+    if not files:
+        raise OSError(f"找不到 {path}")
+    for f in files:
+        with f.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
                 try:
                     q = json.loads(line)
                 except ValueError:
                     continue
-                t = q.get("T", "")[:10]
-                if not t:
-                    continue
-                first = first or q.get("T")
-                c = days[t][q.get("IP") or "?"]
-                c[0] += 1
-                if (q.get("Result") or {}).get("IsFiltered"):
-                    c[1] += 1
-                    if t == datetime.now().strftime("%Y-%m-%d"):
-                        blocked_names[q.get("QH") or "?"] += 1
+                if isinstance(q, dict):
+                    yield q
+
+
+def adguard() -> dict:
+    """AdGuard 查詢紀錄（舊檔＋目前的檔）：每天、每台裝置（IP）查了幾次、擋了幾次。"""
+    days: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+    blocked_names: dict[str, int] = defaultdict(int)
+    first = None
+    try:
+        for q in querylog():
+            t = q.get("T", "")[:10]
+            if not t:
+                continue
+            first = first or q.get("T")
+            c = days[t][q.get("IP") or "?"]
+            c[0] += 1
+            if (q.get("Result") or {}).get("IsFiltered"):
+                c[1] += 1
+                if t == datetime.now().strftime("%Y-%m-%d"):
+                    blocked_names[q.get("QH") or "?"] += 1
     except OSError as err:
         return {"at": time.time(), "error": str(err)[:200]}
     top = sorted(blocked_names.items(), key=lambda x: -x[1])[:10]
@@ -174,20 +186,15 @@ def flows(path: Path = QUERYLOG, today: datetime | None = None) -> dict:
     since = ((today or datetime.now()) - timedelta(days=FLOW_DAYS - 1)).strftime("%Y-%m-%d")
     dev: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(lambda: [0, 0, None]))
     try:
-        with path.open(encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    q = json.loads(line)
-                except ValueError:
-                    continue
-                if q.get("T", "")[:10] < since or q.get("QT") not in ("A", "AAAA", "HTTPS"):
-                    continue
-                c = dev[q.get("IP") or "?"][site(q.get("QH") or "?")]
-                c[0] += 1
-                if (q.get("Result") or {}).get("IsFiltered"):
-                    c[1] += 1
-                elif c[2] is None and q.get("Answer"):
-                    c[2] = answer_ip(q["Answer"])
+        for q in querylog(path):
+            if q.get("T", "")[:10] < since or q.get("QT") not in ("A", "AAAA", "HTTPS"):
+                continue
+            c = dev[q.get("IP") or "?"][site(q.get("QH") or "?")]
+            c[0] += 1
+            if (q.get("Result") or {}).get("IsFiltered"):
+                c[1] += 1
+            elif c[2] is None and q.get("Answer"):
+                c[2] = answer_ip(q["Answer"])
     except OSError as err:
         return {"at": time.time(), "error": str(err)[:200]}
     out = {}
