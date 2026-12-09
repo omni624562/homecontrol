@@ -809,6 +809,7 @@ class SecWatch:
         blocked = sorted(((k, n) for k, n in (pc.get(today) or {}).items()), key=lambda x: -x[1])
         return {
             "since": self.s["since"],
+            "score": self.score(),
             "ai": {"on": bool((self.s.get("ai") or {}).get("on")), "configured": self.hub.assistant.configured, "error": self.ai_error, **self._ai_score()},
             "kinds": [{"id": k, "label": v, "notify": bool(self.s["notify"].get(k)), "n": sum(1 for f in self.s["findings"] if f["kind"] == k and not folded(f)),
                        **accuracy(self.s["findings"], k)} for k, v in KINDS.items()],
@@ -823,6 +824,41 @@ class SecWatch:
             "host": {"at": self.s["host_at"] or None, "watching": bool(self.s["host_base"])},
             "blocked": [{"name": self._dev_name(k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
         }
+
+    def score(self) -> dict[str, Any]:
+        """安全分數（自己算的參考分數，不是業界標準）：100 分往下扣，每一項寫明扣幾分、為什麼、去哪裡處理。
+        只扣「現在做得到事」的：還沒補的漏洞、還沒看的紀錄、確認是真的事、網路監測有問題、家裡開著的高風險埠。"""
+        items: list[dict[str, Any]] = []
+
+        def cut(pts: int, text: str, go: str, do: str) -> None:
+            if pts > 0:
+                items.append({"pts": pts, "text": text, "go": go, "do": do})
+
+        week = time.time() - 7 * 86400
+        fresh = [f for f in self.s["findings"] if f["t"] >= week and not f.get("bg")]
+        real = [f for f in fresh if (f.get("mark") or {}).get("v") == "real"]
+        todo = [f for f in fresh if not f.get("mark")]
+        cut(min(15, 5 * len(real)), f"7 天內有 {len(real)} 筆確認是真的事", "events", "看事件")
+        cut(min(12, 3 * len(todo)), f"{len(todo)} 筆新紀錄還沒標「真的」或「誤報」", "events", "去標")
+        for n in self.s["nas"]:
+            if n.get("hits"):
+                cut(10, f"NAS {n.get('model') or ''} 有 {n['hits']} 個還沒補的漏洞（DSM {n.get('version')}）", "home", "更新 DSM")
+            elif n.get("error"):
+                cut(2, f"NAS {n.get('model') or n['url']} 的版本讀不到", "home", "查看")
+        dsm = sum(1 for c in (self.s["cve"] or {}).get("items") or [] if c.get("model") == DSM and (c.get("score") or 0) >= CVE_MIN)
+        if dsm and not self.s["nas"]:
+            cut(4, f"不知道 NAS 的版本，{dsm} 個 DSM 漏洞沒辦法確認會不會中", "home", "加 NAS")
+        newer = [x["what"] for x in (self.s["versions"] or {}).get("items") or [] if x.get("newer")]
+        cut(4 * len(newer), f"{'、'.join(newer)} 有新韌體還沒更新", "home", "更新")
+        deps = [v for v in (self.s.get("deps") or {}).get("items") or [] if v.get("sev") in ("HIGH", "CRITICAL")]
+        cut(8 if deps else 0, f"App 用的套件有 {len(deps)} 個嚴重漏洞", "home", "請 Claude 升級")
+        risky = [h for h in ((self.s["ports"] or {}).get("hosts") or {}).values() if any(p[0] in RISKY for p in h["ports"])]
+        cut(min(8, 2 * len(risky)), f"{len(risky)} 台裝置開著要注意的埠（網路芳鄰、遠端桌面、VNC）", "home", "查看")
+        net = [c for c in self.hub.netwatch.checks if c["status"] in ("bad", "warn")]
+        cut(min(15, sum(6 if c["status"] == "bad" else 3 for c in net)), f"網路監測有 {len(net)} 項要注意：{'、'.join(c['label'] for c in net[:3])}", "net", "看網路監測")
+        items.sort(key=lambda x: -x["pts"])
+        n = max(0, 100 - sum(x["pts"] for x in items))
+        return {"n": n, "label": "狀態良好" if n >= 85 else "有幾項可以加強" if n >= 65 else "需要處理", "items": items}
 
     def summary(self) -> dict[str, Any]:
         day = time.time() - 86400

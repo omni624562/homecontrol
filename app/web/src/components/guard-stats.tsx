@@ -36,7 +36,7 @@ const TAB_KEY = "sec-tab";
 const readTab = () => { try { return localStorage.getItem(TAB_KEY) || "out"; } catch { return "out"; } };
 
 /** 安全頁：最上面一句話結論和 4 個數字，下面分頁（外面、再加上呼叫的人給的分頁）。 */
-export function GuardStatsView({ tabs }: { tabs?: { key: string; label: string; node: ReactNode }[] }) {
+export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: string; node: ReactNode }[]; head?: (go: (tab: string) => void) => ReactNode }) {
   const [days, setDays] = useState(7);  // 跟家裡狀況總覽一樣看 7 天
   const [tab, setTab] = useState(readTab);
   const pickTab = (k: string) => { setTab(k); try { localStorage.setItem(TAB_KEY, k); } catch { /* 無痕模式 */ } };
@@ -86,6 +86,7 @@ export function GuardStatsView({ tabs }: { tabs?: { key: string; label: string; 
 
   return (
     <div className="space-y-4">
+      {head?.((k) => { pickTab(k); document.getElementById("sec-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }); })}
       <div className={cn("flex items-start gap-3 rounded-xl border p-4 sm:p-5",
         s.tone === "bad" ? "border-red-300 bg-red-50 text-red-900 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-100" : "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100")}>
         {s.tone === "bad" ? <ShieldAlert className="mt-0.5 size-6 shrink-0" /> : <ShieldCheck className="mt-0.5 size-6 shrink-0" />}
@@ -99,7 +100,7 @@ export function GuardStatsView({ tabs }: { tabs?: { key: string; label: string; 
         <Tile label="封鎖中" value={s.active.length} tone={s.active.length ? "bad" : undefined} sub={`${span}封過 ${s.bans} 次`} />
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div id="sec-tabs" className="flex scroll-mt-4 flex-wrap items-center gap-x-3 gap-y-2">
         {tabList.length > 1 && (
           <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="安全頁分頁">
             {tabList.map((t) => (

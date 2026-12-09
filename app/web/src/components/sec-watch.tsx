@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bug, Loader2, MapPin, Radar, ShieldAlert, Unplug } from "lucide-react";
+import { Bug, Loader2, Radar, ShieldAlert, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { SCard, SRow } from "@/components/settings-rows";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,6 @@ import { More, WhatIs } from "@/components/sec-ui";
 // 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
 
 interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; ai?: { v: "real" | "false" | "unsure"; text: string }; mark?: { v: "real" | "false"; by?: string } }
-const AI = { real: ["要注意", "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"], false: ["應該是誤報", "bg-muted text-muted-foreground"], unsure: ["不確定", "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"] } as const;
 interface SecData {
   since: number;
   kinds: { id: string; label: string; notify: boolean; n: number; marked?: number; false?: number; advice?: "ok" | "bad" | "wait" }[];
@@ -96,36 +95,9 @@ export function SecWatchView() {
       setBusy(null);
     }
   };
-  const label = Object.fromEntries(d.kinds.map((k) => [k.id, k.label]));
   const p = d.ports, v = d.versions;
   const high = d.cve.filter((c) => (c.score || 0) >= 7);
 
-  const row = (f: Finding, i: number) => (
-    <li key={`${f.t}-${i}`} className="px-4 py-2.5 sm:px-5">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="font-medium">{f.title}</span>
-        <span className="text-xs text-muted-foreground">{when(f.t)}・{label[f.kind]}</span>
-      </div>
-      <div className="text-sm leading-relaxed text-muted-foreground">{f.detail}</div>
-      {f.ai && (
-        <div className="mt-1 text-sm leading-relaxed">
-          <span className={`mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${AI[f.ai.v][1]}`}>Claude：{AI[f.ai.v][0]}</span>{f.ai.text}
-        </div>
-      )}
-      <div className="mt-1.5 flex items-center gap-1.5 text-xs">
-        <span className="text-muted-foreground">{f.mark?.by === "auto" ? "系統確認：" : "這一筆是"}</span>
-        {(["real", "false"] as const).map((v) => (
-          <button key={v} type="button" aria-pressed={f.mark?.v === v} disabled={busy === `m${f.t}`}
-            onClick={() => post(`m${f.t}`, "/api/secwatch/mark", { t: f.t, title: f.title, v: f.mark?.v === v ? null : v }, f.mark?.v === v ? "好，取消標記" : v === "real" ? "好，記成真的" : "好，記成誤報，收到下面")}
-            className={cn("rounded-full border px-2.5 py-0.5 font-medium", f.mark?.v === v ? (v === "real" ? "border-red-600 bg-red-600 text-white" : "border-foreground bg-foreground text-background") : "text-muted-foreground hover:bg-muted")}>
-            {v === "real" ? "真的" : "誤報"}
-          </button>
-        ))}
-      </div>
-      {f.where && <div className="text-sm"><MapPin className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" aria-hidden />{f.where}</div>}
-      {f.link && <a href={f.link.replace(/^\//, "")} className="text-sm text-primary hover:underline">看錄影</a>}
-    </li>
-  );
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
       <div className="min-w-0 space-y-6">
@@ -150,16 +122,10 @@ export function SecWatchView() {
               </SRow>
             </div>
           )}
-          <div className="border-t px-4 pt-3 pb-1 text-sm font-semibold text-muted-foreground sm:px-5">最近的紀錄</div>
-          {d.findings.length ? <More items={d.findings} what="筆" render={row} /> : <p className="px-4 pb-3 text-sm text-muted-foreground sm:px-5">沒有新的事。</p>}
-          {!!d.background?.length && (
-            <details className="border-t">
-              <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">原本就這樣、或確認是誤報的（{d.background.length} 筆）</summary>
-              <p className="px-4 pb-2 text-xs leading-relaxed text-muted-foreground sm:px-5">不是新發生的事：第一次掃描就開著的埠、第一次查到的舊漏洞、後來確認的誤報。這些不會發通知。</p>
-              <More className="border-t" items={d.background} what="筆" render={row} />
-            </details>
-          )}
-          <Note>每一筆可以按「真的」或「誤報」：標成誤報的收到下面（紀錄留著，再按一次取消）。每一類標過的會算出誤報比例，當作要不要開通知的參考；Claude 也會參考你以前標的同一類紀錄。請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
+          <p className="border-t px-4 py-3 text-sm sm:px-5">
+            紀錄搬到上面的<b>「事件」</b>分頁了：待處理 {d.findings.filter((f) => !f.mark).length} 筆{d.background?.length ? `、誤報或原本就這樣 ${d.background.length} 筆` : ""}。
+          </p>
+          <Note>在「事件」分頁，每一筆可以按「真的」或「誤報」（紀錄留著，再按一次取消）。每一類標過的會算出誤報比例，當作要不要開通知的參考；Claude 也會參考你以前標的同一類紀錄。請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
         </SCard>
 
         <SCard icon={Unplug} title="被擋上網的裝置・今天">

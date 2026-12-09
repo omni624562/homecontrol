@@ -5,20 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { More, WhatIs } from "@/components/sec-ui";
+import { EVIDENCE_KIND as KIND, whenFull as when } from "@/lib/sec-kinds";
 
 // 安全頁：證據（後端 plughub/evidence.py）。外面每一筆連線永久存在 evidence.db，可以依 IP、日期查，下載 CSV 報案用
 
 interface Row { t: number; ip: string; kind: string; path?: string; device?: string; method?: string; ua?: string; fp?: string; host?: string; extra?: Record<string, unknown> }
 interface Data { n: number; first: number | null; ips: number; size: number; rows: Row[]; limit: number }
 
-const KIND: Record<string, string> = {
-  bait: "踩誘餌", unknown: "沒通行證", probe: "亂猜網址", denied: "裝置沒核准", passkey: "指紋失敗", proof: "不是原本的瀏覽器", code: "驗證碼錯",
-  link: "連結無效", ban: "封鎖", login: "家人登入", trap: "陷阱", cred: "試帳密", canary: "用假密碼", peek: "想拿內部程式", trip: "碰絆線",
-};
-const when = (t: number) => {
-  const d = new Date(t * 1000);
-  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
-};
 const size = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
 export function EvidenceView() {
