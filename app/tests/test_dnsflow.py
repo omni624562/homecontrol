@@ -64,3 +64,17 @@ def test_host_tool_reads_querylog(tmp_path):
     dev = hs.flows(log, datetime(2026, 12, 9, 12))["devices"]["10.0.2.5"]
     assert dev["n"] == 4 and dev["top"][0][:3] == ["example.com", 3, 0]
     assert "error" in hs.flows(tmp_path / "none.json", datetime(2026, 12, 9, 12))
+
+
+def test_merge_same_device():
+    from plughub import dnsflow
+    raw = {"days": 7, "devices": {
+        "10.0.2.145": {"n": 10, "blocked": 2, "sites": 2, "top": [["a.com", 8, 0, "1.1.1.1"], ["ads.net", 2, 2, None]], "rest": [0, 0]},
+        "10.0.2.138": {"n": 5, "blocked": 0, "sites": 1, "top": [["a.com", 5, 0, "1.1.1.1"]], "rest": [1, 0]},
+        "10.0.2.9": {"n": 3, "blocked": 0, "sites": 1, "top": [["b.com", 3, 0, None]], "rest": [0, 0]}}}
+    same = {"10.0.2.145": "AA", "10.0.2.138": "AA", "10.0.2.9": "BB"}
+    m = dnsflow.merge(raw, same.get)["devices"]
+    assert set(m) == {"10.0.2.145、10.0.2.138", "10.0.2.9"}
+    d = m["10.0.2.145、10.0.2.138"]
+    assert d["n"] == 15 and d["blocked"] == 2 and d["top"][0] == ["a.com", 13, 0, "1.1.1.1"] and d["rest"] == [1, 0] and d["sites"] == 2
+    assert dnsflow.merge(raw, lambda ip: None) is raw  # 沒有同一台的：原樣
