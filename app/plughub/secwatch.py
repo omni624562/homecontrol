@@ -157,6 +157,25 @@ def tidy(findings: list[dict[str, Any]]) -> bool:
     return changed
 
 
+EXPECT_LAG = 600  # 樹莓派每 5 分鐘才看一次：預告過期後 10 分鐘內看到的還算
+_LOCAL_PORT = re.compile(r"^tcp (\d+) 本機$")
+
+
+def expected(expects: list[dict[str, Any]], title: str, new_ports: list[str], at: float) -> str | None:
+    """這一筆樹莓派的變動是不是預告過的 → 預告時寫的原因，不是就 None。
+    埠：這次多開的每一個都要是只開在本機、而且預告過的（有一個不是就整筆照常記）。"""
+    live = [e for e in expects if e["at"] - 60 <= at <= e["until"] + EXPECT_LAG]
+    if title == "樹莓派多開了埠":
+        want = {e["value"]: e["why"] for e in live if e["what"] == "port"}
+        nums = [m[1] if (m := _LOCAL_PORT.match(p)) else None for p in new_ports]
+        if nums and all(n in want for n in nums):
+            return "；".join(dict.fromkeys(want[n] for n in nums))
+        return None
+    if title == "檢查樹莓派的那支程式被改了":
+        return next((e["why"] for e in live if e["what"] == "self"), None)
+    return None
+
+
 def folded(f: dict[str, Any]) -> bool:
     """收在「原本就這樣、或確認是誤報的」：原本就這樣的，或家人標成誤報的。"""
     return bool(f.get("bg")) or (f.get("mark") or {}).get("v") == "false"
@@ -262,7 +281,7 @@ class SecWatch:
         self.path = data_dir / "secwatch.json"
         self.s: dict[str, Any] = {"since": time.time(), "notify": {}, "findings": [], "keys": [], "ports": {}, "port_base": {},
                                   "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": [],
-                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}, "nas": []}
+                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}, "nas": [], "expect": []}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -412,6 +431,23 @@ class SecWatch:
                 self.add("cve", f"nas-{n['url']}-{n['version']}-{len(hit)}", f"NAS {n['model']} 有 {len(hit)} 個還沒補的漏洞（最高 {top} 分）",
                          f"現在是 DSM {n['version']}。{ids}。到 NAS 的 控制台 → 更新和還原 更新 DSM 就會補好", priority="default")
 
+    def expect(self, what: str, value: str, why: str, minutes: int = 15) -> dict[str, Any]:
+        """預告一件等一下會在樹莓派上發生的事（Claude 開預覽埠、更新檢查程式）：到時候那一筆會標「預告過」、收起來。
+        只收兩種：只開在本機的埠（port，value 是埠號）、檢查程式 hoststatus.py 被改（self）。金鑰、帳號、sudo、排程、服務、容器、對外的埠都不能預告。"""
+        if what not in ("port", "self"):
+            raise ValueError("只能預告本機的埠（port）或檢查程式更新（self）")
+        if what == "port" and not (value.isdigit() and 1024 <= int(value) <= 65535):
+            raise ValueError("埠號要是 1024～65535")
+        why = " ".join(why.split())[:120]
+        if not why:
+            raise ValueError("要寫為什麼")
+        now = time.time()
+        e = {"what": what, "value": value if what == "port" else "", "why": why, "at": now, "until": now + 60 * max(1, min(60, int(minutes)))}
+        self.s["expect"] = ([x for x in self.s["expect"] if x["until"] + EXPECT_LAG > now] + [e])[-20:]
+        _LOGGER.info("安全巡查：預告 %s %s（%s）到 %s", what, e["value"], why, time.strftime("%H:%M", time.localtime(e["until"])))
+        self.save()
+        return e
+
     def mark(self, t: int, title: str, v: str | None) -> None:
         """家人標一筆是「真的」還是「誤報」（None＝取消）。標成誤報的收到下面，紀錄留著。"""
         if v not in ("real", "false", None):
@@ -527,8 +563,13 @@ class SecWatch:
         changes = host_diff(base, cur, known) if base else []
         self.s["host_base"] = cur
         self.s["host_ports"] = sorted(known | set(cur.get("ports") or []))
+        new_ports = [p for p in cur.get("ports") or [] if p not in known and p not in ((base or {}).get("ports") or [])]
         for i, (title, detail) in enumerate(changes):
-            self.add("host", f"host-{round(at)}-{i}", title, detail + "。是你（或 Claude）剛裝、剛改的就不用理")
+            why = expected(self.s["expect"], title, new_ports, at)
+            if why:  # 預告過的：紀錄照留，收到「原本就這樣」，不通知
+                self.add("host", f"host-{round(at)}-{i}", f"預告過：{title}", f"{detail}。事先預告過：{why}", bg=True)
+            else:
+                self.add("host", f"host-{round(at)}-{i}", title, detail + "。是你（或 Claude）剛裝、剛改的就不用理")
         self.save()
 
     async def _tor(self) -> None:
