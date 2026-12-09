@@ -38,6 +38,7 @@ import type { HubState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { StatusSummary } from "@/pages/status";
 import { NotifyOverview } from "@/components/notify-overview";
+import { SecWatchSettings } from "@/components/sec-watch";
 
 // 點了會打開別的畫面的一列
 function LinkRow({ label, hint, onClick, href }: { label: ReactNode; hint?: ReactNode; onClick?: () => void; href?: string }) {
@@ -1350,7 +1351,7 @@ const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType 
 // 一張卡片只屬於一個分類（一件事只有一個家；別的分類要提到它，只放連結）
 const CARD_CAT: Record<string, string> = {
   "s-devices": "devices", "s-remote": "devices", "s-pair": "devices", "s-tls": "system",
-  "s-notify": "notify", "s-remind": "notify", "s-report": "notify", "s-notify-all": "notify",
+  "s-secwatch": "system", "s-notify": "notify", "s-remind": "notify", "s-report": "notify", "s-notify-all": "notify",
   "s-cam": "cam",
   "s-power": "home", "s-dev": "home",
   "s-privacy": "services", "s-ask": "services", "s-google": "services", "s-life": "services",
@@ -1379,7 +1380,7 @@ const SEARCH: [string, string, string][] = [
   ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置 指紋多久", "devices", "s-remote"],
   ["裝置 配對 加一台 QR code 權限 誰可以看攝影機 通行金鑰 指紋 FIDO passkey", "devices", "s-devices"],
   ["配對碼 存取碼 自動認得", "devices", "s-pair"], ["HTTPS 憑證 安全連線", "system", "s-tls"],
-  ["家裡狀況 安全 主機 樹莓派 Jetson", "system", "s-status"], ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "status", "s-net"], ["AdGuard 擋廣告 DNS", "status", "s-net"], ["斷線紀錄 外網斷線", "status", "s-netlog"], ["插座連線 常斷線 訊號", "status", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "status", "s-usage"],
+  ["家裡狀況 安全 主機 樹莓派 Jetson", "system", "s-status"], ["安全巡查 通知 Claude 判讀", "system", "s-secwatch"], ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "status", "s-net"], ["AdGuard 擋廣告 DNS", "status", "s-net"], ["斷線紀錄 外網斷線", "status", "s-netlog"], ["插座連線 常斷線 訊號", "status", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "status", "s-usage"],
   ["畫面風格 科技感", "look", "s-look"], ["手機選單 下方分頁", "look", "s-look"], ["待機畫面 平板", "look", "s-look"], ["趣味小動畫", "look", "s-look"],
   ["隱私 資料 Anthropic 離開家裡", "services", "s-privacy"], ["設定進度 還沒設定", "setup", ""],
 ];
@@ -1694,6 +1695,7 @@ export function SettingsPage() {
           <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
           <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀：在上面「家裡狀況 → 安全」" href="#status/guard" />
         </SCard>
+        <SecWatchSettings />
         <TlsCard />
       </>
     ),

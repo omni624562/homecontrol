@@ -1,16 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
-import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { GuardRows } from "@/components/guard-rows";
 import { More, WhatIs } from "@/components/sec-ui";
+import { SecScore, type Score } from "@/components/sec-score";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const GuardMap = lazy(() => import("@/components/guard-map"));
 
-// 設定 → 安全 → 外面的連線：先一句話結論，再看誰在敲門（依單位）、在找什麼、家人登入、什麼時候來的
-// 每一筆紀錄、封鎖中、Claude 判讀收在最下面（GuardRows）
+// 家裡狀況 → 安全：最上面只有一張卡（分數＋一句話＋扣分），下面四個分頁，一頁回答一個問題：
+// 待處理（事件）、外面的人（這個檔案畫的）、家裡的裝置、紀錄（每一筆紀錄 GuardRows＋證據）
 
 type Tag = "research" | "cloud" | "scan" | "maybe_mine" | "mine";
 interface Source { key: string; org?: string; country?: string; abuse?: string; tag: Tag; n: number; ips: string[]; c: Record<string, number>; paths: string[]; banned: number }
@@ -32,14 +32,27 @@ const CAT_SHORT: Record<string, string> = { file: "偷讀系統檔案", device: 
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${Math.max(1, Math.round(s / 60))} 分鐘`);
 
+// 這次打開頁面記住看哪一頁；重新打開時，有待處理就先開「待處理」，沒有就開「外面的人」
 const TAB_KEY = "sec-tab";
-const readTab = () => { try { return localStorage.getItem(TAB_KEY) || "out"; } catch { return "out"; } };
+const OLD_TAB: Record<string, string> = { trap: "out", footprint: "home", evidence: "log" }; // 舊分頁併進來了
+const readTab = () => { try { const t = sessionStorage.getItem(TAB_KEY); return t ? OLD_TAB[t] || t : null; } catch { return null; } };
 
-/** 安全頁：最上面一句話結論和 4 個數字，下面分頁（外面、再加上呼叫的人給的分頁）。 */
-export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: string; node: ReactNode }[]; head?: (go: (tab: string) => void) => ReactNode }) {
+export interface SecTab { key: string; label: string; node: ReactNode }
+
+/** 安全頁。tabs 裡 key 為 "out" 的那一頁，內容是這裡畫的「外面的人」，它的 node 接在最下面（陷阱、慢慢偵察）。 */
+export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
   const [days, setDays] = useState(7);  // 跟家裡狀況總覽一樣看 7 天
-  const [tab, setTab] = useState(readTab);
-  const pickTab = (k: string) => { setTab(k); try { localStorage.setItem(TAB_KEY, k); } catch { /* 無痕模式 */ } };
+  const [tab, setTab] = useState<string | null>(readTab);
+  const pickTab = (k: string) => { setTab(k); try { sessionStorage.setItem(TAB_KEY, k); } catch { /* 無痕模式 */ } };
+  const jump = (k: string) => { pickTab(k); document.getElementById("sec-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const [sec, setSec] = useState<{ score: Score; todo: number } | null>(null);
+  useEffect(() => {
+    const get = () => api<{ score: Score; findings: { mark?: unknown }[] }>("GET", "/api/secwatch")
+      .then((d) => setSec({ score: d.score, todo: d.findings.filter((f) => !f.mark).length })).catch(() => {});
+    get();
+    const t = setInterval(get, 30000);
+    return () => clearInterval(t);
+  }, []);
   const [s, setS] = useState<GuardStats | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api<GuardStats>("GET", `/api/guard/stats?days=${days}`).then(setS).catch(() => {}), [days]);
@@ -48,7 +61,7 @@ export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: st
     const t = setTimeout(load, 15000); // 背景在查來源：等一下再拿一次，才分得出單位
     return () => clearTimeout(t);
   }, [load]);
-  if (!s) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
+  if (!s || !sec) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
 
   const mine = async (ip: string, on: boolean) => {
     setBusy(true);
@@ -81,53 +94,45 @@ export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: st
   const rank: Record<Tag, number> = { maybe_mine: 0, scan: 1, cloud: 2, mine: 3, research: 4 };
   const others = s.sources.filter((g) => g.tag !== "research").sort((a, b) => rank[a.tag] - rank[b.tag] || b.n - a.n);
   const row = (g: Source) => <SourceRow key={g.key} g={g} busy={busy} onLookup={lookup} onMine={mine} />;
-  const tabList: { key: string; label: string; node: ReactNode }[] = [{ key: "out", label: "外面", node: null }, ...(tabs || [])];
-  const cur = tabList.some((t) => t.key === tab) ? tab : "out";
+  const want = tab ?? (sec.todo ? "events" : "out");
+  const cur = tabs.some((t) => t.key === want) ? want : "out";
 
   return (
     <div className="space-y-4">
-      {head?.((k) => { pickTab(k); document.getElementById("sec-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }); })}
-      <div className={cn("flex items-start gap-3 rounded-xl border p-4 sm:p-5",
-        s.tone === "bad" ? "border-red-300 bg-red-50 text-red-900 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-100" : "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100")}>
-        {s.tone === "bad" ? <ShieldAlert className="mt-0.5 size-6 shrink-0" /> : <ShieldCheck className="mt-0.5 size-6 shrink-0" />}
-        <p className="leading-relaxed sm:text-[15px]">{s.verdict}</p>
+      <SecScore s={sec.score} verdict={s.verdict} bad={s.tone === "bad"} go={(k) => (k === "net" ? (location.hash = "#status/net") : jump(k))} />
+
+      <div id="sec-tabs" className="flex scroll-mt-4 gap-1 overflow-x-auto" role="tablist" aria-label="安全頁分頁">
+        {tabs.map((t) => (
+          <button key={t.key} type="button" role="tab" aria-selected={cur === t.key} onClick={() => pickTab(t.key)}
+            className={cn("flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-sm sm:px-4", cur === t.key ? "bg-primary font-bold text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>
+            {t.label}
+            {t.key === "events" && sec.todo > 0 && <span className={cn("rounded-full px-1.5 text-xs font-bold tabular-nums", cur === t.key ? "bg-primary-foreground/25" : "bg-red-600 text-white")}>{sec.todo}</span>}
+          </button>
+        ))}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile label="有人拿通行證試" value={s.strong} tone={s.strong ? "bad" : "good"} sub={s.strong ? "看下面的紀錄是哪一台" : "已核准的裝置都沒驗證失敗"} />
-        <Tile label="家人登入" value={s.login} sub={`${s.logins.length} 台裝置`} />
-        <Tile label="擋下" value={s.blocked} tone={s.blocked ? "warn" : undefined} sub={s.blocked ? `${s.orgs} 個來源、${s.ips} 個 IP` : "沒有人來試"} />
-        <Tile label="封鎖中" value={s.active.length} tone={s.active.length ? "bad" : undefined} sub={`${span}封過 ${s.bans} 次`} />
-      </div>
-
-      <div id="sec-tabs" className="flex scroll-mt-4 flex-wrap items-center gap-x-3 gap-y-2">
-        {tabList.length > 1 && (
-          <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="安全頁分頁">
-            {tabList.map((t) => (
-              <button key={t.key} type="button" role="tab" aria-selected={cur === t.key} onClick={() => pickTab(t.key)}
-                className={cn("shrink-0 rounded-full px-4 py-2 text-sm", cur === t.key ? "bg-primary font-bold text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>
-                {t.label}
-              </button>
-            ))}
-          </div>
-        )}
-        {cur === "out" && <div className="ml-auto">
-        <div className="flex gap-1 rounded-full bg-muted p-1" role="group" aria-label="期間">
-            {[1, 7, 30].map((d) => (
-              <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}
-                className={cn("rounded-full px-3.5 py-1.5 text-sm", days === d ? "bg-background font-bold shadow-xs" : "text-muted-foreground hover:text-foreground")}>
-                {d === 1 ? "今天" : `${d} 天`}
-              </button>
-            ))}
-          </div>
-        </div>}
-      </div>
-
-      {cur !== "out" ? <div className="space-y-6">{tabList.find((t) => t.key === cur)?.node}</div> : (
+      {cur !== "out" ? <div className="space-y-6">{tabs.find((t) => t.key === cur)?.node}</div> : (
         <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">誰從外面連進來</h3>
+            <div className="flex gap-1 rounded-full bg-muted p-1" role="group" aria-label="期間">
+              {[1, 7, 30].map((d) => (
+                <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}
+                  className={cn("rounded-full px-3.5 py-1.5 text-sm", days === d ? "bg-background font-bold shadow-xs" : "text-muted-foreground hover:text-foreground")}>
+                  {d === 1 ? "今天" : `${d} 天`}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="-mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Tile label="有人拿通行證試" value={s.strong} tone={s.strong ? "bad" : "good"} sub={s.strong ? "到「紀錄」看是哪一台" : "已核准的裝置都沒驗證失敗"} />
+            <Tile label="家人登入" value={s.login} sub={`${s.logins.length} 台裝置`} />
+            <Tile label="擋下" value={s.blocked} tone={s.blocked ? "warn" : undefined} sub={s.blocked ? `${s.orgs} 個來源、${s.ips} 個 IP` : "沒有人來試"} />
+            <Tile label="封鎖中" value={s.active.length} tone={s.active.length ? "bad" : undefined} sub={`${span}封過 ${s.bans} 次`} />
+          </div>
           <section>
             <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
-            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap wide days={days} onEvidence={tabList.some((t) => t.key === "evidence") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } pickTab("evidence"); } : undefined} /></Suspense>
+            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap wide days={days} onEvidence={tabs.some((t) => t.key === "log") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } jump("log"); } : undefined} /></Suspense>
           </section>
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[3fr_2fr] [&>*]:min-w-0">
           <Box title="誰在敲門" note={`${span}・同一個單位的 IP 合在一起`}>
@@ -141,7 +146,7 @@ export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: st
               </details>
             )}
             <WhatIs>
-              <p>從外面（不是家裡、不是 VPN）連進來的都記在這裡。統計留一年，每一筆也都存成證據（在「證據」分頁可以查）。</p>
+              <p>從外面（不是家裡、不是 VPN）連進來的都記在這裡。統計留一年，每一筆也都存成證據（在「紀錄」分頁可以查）。</p>
               {(Object.keys(TAG) as Tag[]).filter((t) => TAG[t][2]).map((t) => <p key={t}><b>{TAG[t][0]}</b>：{TAG[t][2]}</p>)}
               <p><b>自動掃描</b>：不認識的單位，程式在網路上到處試。</p>
             </WhatIs>
@@ -190,9 +195,9 @@ export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: st
           </Box>
 
           {s.active.length > 0 && (
-            <p className="text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到下面的紀錄。</p>
+            <p className="text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到<button type="button" className="text-primary underline underline-offset-2" onClick={() => jump("log")}>「紀錄」分頁</button>。</p>
           )}
-          <Box title="每一筆紀錄、封鎖中、Claude 判讀"><GuardRows /></Box>
+          {tabs.find((t) => t.key === "out")?.node}
         </div>
       )}
     </div>
@@ -230,6 +235,11 @@ function SourceRow({ g, busy, onLookup, onMine }: { g: Source; busy: boolean; on
       </div>
     </li>
   );
+}
+
+/** 「紀錄」分頁最上面：外面連進來的每一筆、封鎖中（可以解除）、Claude 判讀 */
+export function OutsideLog() {
+  return <div className="overflow-hidden rounded-xl border bg-card"><GuardRows /></div>; // GuardRows 自己有標題列
 }
 
 // 跟其他頁同一個樣子：標題是卡片外一行小字

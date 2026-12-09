@@ -101,47 +101,6 @@ export function SecWatchView() {
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
       <div className="min-w-0 space-y-6">
-        <SCard icon={ShieldAlert} title="安全巡查（試用中）">
-          <div className="px-4 py-3 text-sm text-muted-foreground sm:px-5">{day(d.since)} 開始只記錄、不通知・{d.kinds.filter((k) => k.notify).length ? `${d.kinds.filter((k) => k.notify).length} 項會發通知` : "還沒有打開任何通知"}</div>
-          <details className="border-t">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">哪幾項要發通知（{d.kinds.length} 項）</summary>
-            <div className="divide-y border-t">
-              {d.kinds.map((k) => (
-                <SRow key={k.id} label={k.label} hint={`${k.n ? `${k.n} 筆紀錄` : "還沒有紀錄"}${k.marked ? `・標過 ${k.marked} 筆，${k.false} 筆誤報` : ""}${k.advice === "bad" ? "・誤報多，先不要開" : k.advice === "ok" ? "・夠準，可以開" : k.marked ? "・還在觀察（標滿 5 筆再看）" : ""}`}>
-                  <Switch checked={k.notify} disabled={busy === k.id} aria-label={`${k.label}發通知`}
-                    onCheckedChange={(on) => post(k.id, "/api/secwatch/notify", { kind: k.id, on }, on ? "好，之後會發通知" : "好，只記錄")} />
-                </SRow>
-              ))}
-            </div>
-          </details>
-          {d.ai && (
-            <div className="border-t">
-              <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `只給意見：一句白話，加上「要注意／應該是誤報／不確定」${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
-                <Switch checked={d.ai.on} disabled={busy === "ai" || (!d.ai.configured && !d.ai.on)} aria-label="每筆新紀錄請 Claude 看"
-                  onCheckedChange={(on) => post("ai", "/api/secwatch/ai", { on }, on ? "好，新紀錄會請 Claude 看" : "好，不送了")} />
-              </SRow>
-            </div>
-          )}
-          <p className="border-t px-4 py-3 text-sm sm:px-5">
-            紀錄搬到上面的<b>「事件」</b>分頁了：待處理 {d.findings.filter((f) => !f.mark).length} 筆{d.background?.length ? `、誤報或原本就這樣 ${d.background.length} 筆` : ""}。
-          </p>
-          <Note>在「事件」分頁，每一筆可以按「真的」或「誤報」（紀錄留著，再按一次取消）。每一類標過的會算出誤報比例，當作要不要開通知的參考；Claude 也會參考你以前標的同一類紀錄。請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
-        </SCard>
-
-        <SCard icon={Unplug} title="被擋上網的裝置・今天">
-          {d.blocked.length ? (
-            <More items={d.blocked} what="台" render={(b) => (
-              <li key={b.name} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
-                <span className="min-w-0 flex-1"><span className="block truncate">{b.name}</span>{b.where && <span className="block truncate text-xs text-muted-foreground">{b.where}</span>}</span>
-                <span className="tabular-nums text-muted-foreground">{b.n.toLocaleString()} 次</span>
-              </li>
-            )} />
-          ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">一小時讀一次，還沒有資料。</p>}
-          <Note>攝影機和插座在路由器被擋上網，這裡是它們今天試著往外連、被擋掉的次數。某台比平常多 5 倍以上會記一筆。</Note>
-        </SCard>
-      </div>
-
-      <div className="min-w-0 space-y-6">
         <SCard icon={Radar} title="家裡裝置開的埠"
           badge={<Button variant="outline" size="sm" className="bg-background" disabled={p.busy || busy === "scan"} onClick={() => post("scan", "/api/secwatch/run", { what: "scan" }, "開始掃，大約要 10～30 分鐘")}>
             {p.busy ? <><Loader2 className="animate-spin" />掃描中</> : "現在掃"}
@@ -166,6 +125,20 @@ export function SecWatchView() {
           <Note>從樹莓派慢慢掃每台裝置最常見的 200 個埠，只看有沒有開、不會登入。插座不掃（大量掃描會讓 Kasa 插座卡住）。黃色是要注意的（Telnet、VNC、網路芳鄰…）；之後多開了埠會記一筆。</Note>
         </SCard>
 
+        <SCard icon={Unplug} title="被擋上網的裝置・今天">
+          {d.blocked.length ? (
+            <More items={d.blocked} what="台" render={(b) => (
+              <li key={b.name} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
+                <span className="min-w-0 flex-1"><span className="block truncate">{b.name}</span>{b.where && <span className="block truncate text-xs text-muted-foreground">{b.where}</span>}</span>
+                <span className="tabular-nums text-muted-foreground">{b.n.toLocaleString()} 次</span>
+              </li>
+            )} />
+          ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">一小時讀一次，還沒有資料。</p>}
+          <Note>攝影機和插座在路由器被擋上網，這裡是它們今天試著往外連、被擋掉的次數。某台比平常多 5 倍以上會記一筆。</Note>
+        </SCard>
+      </div>
+
+      <div className="min-w-0 space-y-6">
         <SCard icon={Bug} title="韌體和已知漏洞"
           badge={<Button variant="outline" size="sm" className="bg-background" disabled={v.busy || busy === "cve"} onClick={() => post("cve", "/api/secwatch/run", { what: "cve" }, "開始查，大約 1～2 分鐘")}>
             {v.busy ? <><Loader2 className="animate-spin" />查詢中</> : "現在查"}
@@ -229,5 +202,52 @@ export function SecWatchView() {
         </SCard>
       </div>
     </div>
+  );
+}
+
+/** 設定 → 系統：安全巡查的設定（哪幾項發通知、要不要請 Claude 看）。紀錄本身在安全頁「待處理」分頁 */
+export function SecWatchSettings() {
+  const [d, setD] = useState<SecData | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => { api<SecData>("GET", "/api/secwatch").then(setD).catch(() => {}); }, []);
+  if (!d) return <SCard id="s-secwatch" icon={ShieldAlert} title="安全巡查（試用中）"><div className="h-24 animate-pulse" /></SCard>;
+  const post = async (key: string, path: string, body: object, ok: string) => {
+    setBusy(key);
+    try {
+      setD(await api<SecData>("POST", path, body));
+      toast.success(ok);
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <SCard id="s-secwatch" icon={ShieldAlert} title="安全巡查（試用中）">
+      <div className="px-4 py-3 text-sm text-muted-foreground sm:px-5">{day(d.since)} 開始只記錄、不通知・{d.kinds.filter((k) => k.notify).length ? `${d.kinds.filter((k) => k.notify).length} 項會發通知` : "還沒有打開任何通知"}</div>
+      <details className="border-t">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">哪幾項要發通知（{d.kinds.length} 項）</summary>
+        <div className="divide-y border-t">
+          {d.kinds.map((k) => (
+            <SRow key={k.id} label={k.label} hint={`${k.n ? `${k.n} 筆紀錄` : "還沒有紀錄"}${k.marked ? `・標過 ${k.marked} 筆，${k.false} 筆誤報` : ""}${k.advice === "bad" ? "・誤報多，先不要開" : k.advice === "ok" ? "・夠準，可以開" : k.marked ? "・還在觀察（標滿 5 筆再看）" : ""}`}>
+              <Switch checked={k.notify} disabled={busy === k.id} aria-label={`${k.label}發通知`}
+                onCheckedChange={(on) => post(k.id, "/api/secwatch/notify", { kind: k.id, on }, on ? "好，之後會發通知" : "好，只記錄")} />
+            </SRow>
+          ))}
+        </div>
+      </details>
+      {d.ai && (
+        <div className="border-t">
+          <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `只給意見：一句白話，加上「要注意／應該是誤報／不確定」${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
+            <Switch checked={d.ai.on} disabled={busy === "ai" || (!d.ai.configured && !d.ai.on)} aria-label="每筆新紀錄請 Claude 看"
+              onCheckedChange={(on) => post("ai", "/api/secwatch/ai", { on }, on ? "好，新紀錄會請 Claude 看" : "好，不送了")} />
+          </SRow>
+        </div>
+      )}
+      <p className="border-t px-4 py-3 text-sm sm:px-5">
+        紀錄在 <a href="#status/guard" className="font-medium text-primary hover:underline">家裡狀況 → 安全 →「待處理」</a>：待處理 {d.findings.filter((f) => !f.mark).length} 筆{d.background?.length ? `、誤報或原本就這樣 ${d.background.length} 筆` : ""}。
+      </p>
+      <Note>在安全頁的「待處理」分頁，每一筆可以按「真的」或「誤報」（紀錄留著，再按一次取消）。每一類標過的會算出誤報比例，當作要不要開通知的參考；Claude 也會參考你以前標的同一類紀錄。請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
+    </SCard>
   );
 }
