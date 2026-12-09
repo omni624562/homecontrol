@@ -125,6 +125,10 @@ export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: st
 
       {cur !== "out" ? <div className="space-y-6">{tabList.find((t) => t.key === cur)?.node}</div> : (
         <div className="space-y-6">
+          <section>
+            <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
+            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap wide days={days} onEvidence={tabList.some((t) => t.key === "evidence") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } pickTab("evidence"); } : undefined} /></Suspense>
+          </section>
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[3fr_2fr] [&>*]:min-w-0">
           <Box title="誰在敲門" note={`${span}・同一個單位的 IP 合在一起`}>
             {others.length ? <More items={others} render={row} /> : <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">{span}沒有人來試。</p>}
@@ -144,10 +148,6 @@ export function GuardStatsView({ tabs, head }: { tabs?: { key: string; label: st
           </Box>
 
           <div className="min-w-0 space-y-6">
-          <section>
-            <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
-            <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} onEvidence={tabList.some((t) => t.key === "evidence") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } pickTab("evidence"); } : undefined} /></Suspense>
-          </section>
 
             <Box title="他們在找什麼" pad>
               {s.cats.length ? s.cats.map((c) => (

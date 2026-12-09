@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { geoNaturalEarth1, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
@@ -44,12 +44,45 @@ const FINE: [number, () => Promise<string>][] = [
   [4, () => import("world-atlas/land-50m.json").then(toPath)],
 ];
 const SPHERE = path({ type: "Sphere" }) || "";
+// 點陣世界地圖：把陸地畫到看不見的畫布上，每隔幾格取一點，是陸地就放一顆小圓點。放大超過 DOT_MAX 倍換回海岸線（點陣放大會太稀）
+const DOT_STEP = 7.5, DOT_R = 2.1, DOT_MAX = 2.5;
+let dotCache: string | null = null;
+function dotLand(): string {
+  if (dotCache !== null) return dotCache;
+  try {
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const ctx = c.getContext("2d");
+    if (!ctx) return (dotCache = "");
+    ctx.fill(new Path2D(LAND));
+    const px = ctx.getImageData(0, 0, W, H).data;
+    let d = "";
+    for (let y = DOT_STEP / 2; y < H; y += DOT_STEP) {
+      for (let x = DOT_STEP / 2; x < W; x += DOT_STEP) {
+        if (px[(Math.round(y) * W + Math.round(x)) * 4 + 3] > 127) d += `M${x - DOT_R},${y}a${DOT_R},${DOT_R} 0 1,0 ${DOT_R * 2},0a${DOT_R},${DOT_R} 0 1,0 ${-DOT_R * 2},0`;
+      }
+    }
+    return (dotCache = d);
+  } catch {
+    return (dotCache = "");
+  }
+}
 const tagOf = (p: Pt) => (p.tags.includes("maybe_mine") ? "maybe_mine" : p.tags.includes("research") && p.tags.length === 1 ? "research" : p.tags.includes("scan") ? "scan" : "cloud");
 type Mode = "world" | "street";
 const MODE_KEY = "guard-map-mode";
 const readMode = (): Mode => { try { return localStorage.getItem(MODE_KEY) === "street" ? "street" : "world"; } catch { return "world"; } };
 
-export default function GuardMap({ days, onEvidence }: { days: number; onEvidence?: (ip: string) => void }) {
+export default function GuardMap({ days, onEvidence, wide }: { days: number; onEvidence?: (ip: string) => void; wide?: boolean }) {
+  // 地圖在畫面上多寬：標籤、圓點照比例放大（地圖畫得小的時候字才不會太小）
+  const wrap = useRef<HTMLDivElement>(null);
+  const [u, setU] = useState(1.5);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { if (el.clientWidth > 0) setU(Math.min(2.4, Math.max(1, W / el.clientWidth))); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const [d, setD] = useState<MapData | null>(null);
   const [selKey, setSelKey] = useState<string | null>(null);
   const [off, setOff] = useState<string[]>([]); // 關掉的圖層
@@ -67,6 +100,8 @@ export default function GuardMap({ days, onEvidence }: { days: number; onEvidenc
     return () => { live = false; };
   }, [level, land]);
   const landPath = (level !== undefined && land[level]) || (level === 15 && land[4]) || LAND;
+  const dots = useMemo(dotLand, []);
+  const dotted = k <= DOT_MAX && dots !== "";
   useEffect(() => { api<MapData>("GET", `/api/guard/map?days=${days}`).then(setD).catch(() => {}); }, [days]);
   // 時間回放的日期（舊到新）：這段時間的每一天
   const dayList = useMemo(() => Array.from({ length: Math.min(days, 31) }, (_, i) => ymd(new Date(Date.now() - (Math.min(days, 31) - 1 - i) * 86400000))), [days]);
@@ -85,7 +120,7 @@ export default function GuardMap({ days, onEvidence }: { days: number; onEvidenc
   if (!d) return <div className="h-48 animate-pulse rounded-xl bg-muted" />;
   if (!d.ready) return <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">{d.busy ? "正在下載 IP 位置資料庫（約 60 MB），好了地圖就會出現。" : d.error ? `IP 位置資料庫還沒下載好：${d.error}` : "IP 位置資料庫幾分鐘內會下載，好了地圖就會出現。"}</p>;
 
-  const top = shown.slice(0, 5);
+  const top = shown.slice(0, wide && !sel ? 8 : 5);
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
       <div className="flex items-center gap-1 border-b px-2 py-1.5" role="group" aria-label="地圖">
@@ -100,7 +135,7 @@ export default function GuardMap({ days, onEvidence }: { days: number; onEvidenc
           return (
             <button key={t} type="button" aria-pressed={on} onClick={() => setOff(on ? [...off, t] : off.filter((x) => x !== t))}
               className={cn("flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm", on ? "bg-background font-medium" : "text-muted-foreground line-through opacity-60")}>
-              <span className={cn("size-2.5 rounded-full", CHIP[t])} aria-hidden />{name} {total(t)}
+              <span className={cn("h-[3px] w-5 rounded-full", CHIP[t])} aria-hidden />{name} <span className="font-normal text-muted-foreground">{total(t)} 次</span>
             </button>
           );
         })}
@@ -110,15 +145,20 @@ export default function GuardMap({ days, onEvidence }: { days: number; onEvidenc
           <span className="shrink-0 text-muted-foreground">時間回放</span>
           <input type="range" min={0} max={dayList.length} step={1} value={dayIdx} onChange={(e) => setDayIdx(Number(e.target.value))} className="min-w-32 flex-1 accent-primary" aria-label="時間回放：選某一天" />
           <span className="w-24 shrink-0 text-right font-medium tabular-nums">{day ? md(day) : `整段 ${days} 天`}</span>
+          <span className="flex w-full justify-between pl-[4.75rem] pr-[6.75rem] text-[11px] tabular-nums text-muted-foreground" aria-hidden>
+            <span>整段</span><span>{md(dayList[0])}</span>{dayList.length > 4 && <span>{md(dayList[Math.floor(dayList.length / 2)])}</span>}<span>{md(dayList[dayList.length - 1])}</span>
+          </span>
         </label>
       )}
+      <div className={cn(wide && "lg:grid lg:grid-cols-[5fr_3fr] lg:items-start")}>
+      <div ref={wrap} className="min-w-0">
       {mode === "street" ? (
         <Suspense fallback={<div className="aspect-[960/470] w-full animate-pulse bg-muted" />}><StreetMap points={shown} tagOf={tagOf} /></Suspense>
       ) : (
       <ZoomPan className="aspect-[960/470] w-full" max={MAX_ZOOM} apply={false} onView={setView}>
       <svg viewBox={`${view.x * W} ${view.y * H} ${W / k} ${H / k}`} className="block h-auto w-full" role="img" aria-label="敲門的來源在世界地圖上的位置">
-        <path d={SPHERE} className="fill-sky-50 dark:fill-sky-950/30" />
-        <path d={landPath} className="fill-muted stroke-border" strokeWidth={0.5 / k} />
+        <path d={SPHERE} className={dotted ? "fill-muted/40" : "fill-sky-50 dark:fill-sky-950/30"} />
+        {dotted ? <path d={dots} className="fill-foreground/20" /> : <path d={landPath} className="fill-muted stroke-border" strokeWidth={0.5 / k} />}
         {home && shown.map((p) => {
           const xy = proj([p.lon, p.lat]);
           if (!xy) return null;
@@ -128,34 +168,59 @@ export default function GuardMap({ days, onEvidence }: { days: number; onEvidenc
             className={cn("fill-none", LINE[tagOf(p)])} opacity={on ? 0.95 : sel ? 0.12 : 0.35} strokeWidth={(0.7 + 2.3 * Math.sqrt(p.n / max)) / k} strokeLinecap="round" />;
         })}
         {home && (
-          <g transform={`translate(${home[0]},${home[1]}) scale(${1 / k})`}>
-            <circle r={5} className="fill-emerald-600" />
-            <circle r={9} className="fill-none stroke-emerald-600" strokeWidth={1.5} />
+          <g transform={`translate(${home[0]},${home[1]}) scale(${u / k})`}>
+            <circle r={13} className="fill-emerald-600/15 stroke-emerald-600/50" strokeWidth={2} />
+            <circle r={6.5} className="fill-emerald-600 stroke-white" strokeWidth={1.5} />
+            <g transform="translate(18,-11)">
+              <rect width={30} height={22} rx={6} className="fill-emerald-700" />
+              <text x={15} y={11} textAnchor="middle" dominantBaseline="central" className="fill-white text-[13px] font-bold">家</text>
+            </g>
           </g>
         )}
         {shown.map((p) => {
           const xy = proj([p.lon, p.lat]);
           if (!xy) return null;
-          const r = (3 + 11 * Math.sqrt(p.n / max)) / Math.sqrt(k);
+          const r = (5 + 11 * Math.sqrt(p.n / max)) * Math.max(1, u * 0.7) / Math.sqrt(k);
           const tag = tagOf(p);
           return (
-            <circle key={keyOf(p)} cx={xy[0]} cy={xy[1]} r={r} className={`${DOT[tag]} cursor-pointer opacity-75 hover:opacity-100`}
-              stroke={sel && keyOf(sel) === keyOf(p) ? "currentColor" : "white"} strokeWidth={(sel && keyOf(sel) === keyOf(p) ? 2 : 0.8) / k} onClick={() => setSel(sel && keyOf(sel) === keyOf(p) ? null : p)}>
+            <circle key={keyOf(p)} cx={xy[0]} cy={xy[1]} r={r} className={`${DOT[tag]} cursor-pointer opacity-90 hover:opacity-100`}
+              stroke={sel && keyOf(sel) === keyOf(p) ? "currentColor" : "white"} strokeWidth={(sel && keyOf(sel) === keyOf(p) ? 2.5 : 1.5) / k} onClick={() => setSel(sel && keyOf(sel) === keyOf(p) ? null : p)}>
               <title>{`${p.city || ""} ${p.country || ""}・${p.n} 次・${p.orgs.join("、")}`}</title>
             </circle>
           );
         })}
+        {sel && (() => {
+          const xy = proj([sel.lon, sel.lat]);
+          if (!xy) return null;
+          const text = `${sel.city || sel.country || "不知道"}・${sel.ips} 個 IP・${sel.n} 次`;
+          const w = [...text].reduce((a, ch) => a + (ch.charCodeAt(0) > 255 ? 13 : 7.5), 0) + 20;
+          const sc = u / k; // 標籤裡 1 單位 = 地圖上幾單位
+          const r = ((5 + 11 * Math.sqrt(sel.n / max)) * Math.max(1, u * 0.7) / Math.sqrt(k)) / sc;
+          // 貼著上緣或左右邊時往裡面靠，不要被切掉
+          const below = (xy[1] - view.y * H) / sc < r + 40;
+          const left = Math.min(Math.max(-w / 2, (view.x * W - xy[0]) / sc + 6), (view.x * W + W / k - xy[0]) / sc - w - 6);
+          return (
+            <g transform={`translate(${xy[0]},${xy[1]}) scale(${sc})`} pointerEvents="none">
+              <g transform={`translate(${left},${below ? r + 8 : -r - 34})`}>
+                <rect width={w} height={26} rx={7} className="fill-foreground" />
+                <text x={w / 2} y={13} textAnchor="middle" dominantBaseline="central" className="fill-background text-[13px] font-semibold">{text}</text>
+              </g>
+            </g>
+          );
+        })()}
       </svg>
       </ZoomPan>
       )}
+      </div>
+      <div className={cn("min-w-0", wide && "lg:border-l")}>
       {sel && (
-        <div className="border-t px-4 py-3 sm:px-5">
+        <div className={cn("border-t px-4 py-3 sm:px-5", wide && "lg:border-t-0")}>
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="text-base font-bold">{[sel.city, sel.country].filter(Boolean).join("・") || "不知道在哪裡"}</h4>
             <span className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs"><span className={cn("size-2 rounded-full", CHIP[tagOf(sel)])} aria-hidden />{LAYER_NAME[tagOf(sel)]}</span>
             <button type="button" onClick={() => setSel(null)} className="ml-auto text-sm text-muted-foreground hover:text-foreground">關掉</button>
           </div>
-          <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
+          <dl className={cn("mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm", !wide && "sm:grid-cols-4")}>
             <div><dt className="text-xs text-muted-foreground">次數{day ? `（${md(day)}）` : ""}</dt><dd className="font-semibold tabular-nums">{sel.n} 次</dd></div>
             <div><dt className="text-xs text-muted-foreground">IP</dt><dd className="font-semibold tabular-nums">{sel.ips} 個</dd></div>
             <div><dt className="text-xs text-muted-foreground">最後一次</dt><dd className="font-semibold tabular-nums">{sel.last ? when(sel.last) : "—"}</dd></div>
@@ -178,7 +243,7 @@ export default function GuardMap({ days, onEvidence }: { days: number; onEvidenc
           {onEvidence && !!sel.ip_list?.length && <p className="mt-1 text-xs text-muted-foreground">按 IP 看它的每一筆證據。</p>}
         </div>
       )}
-      <div className="border-t px-4 py-3 text-sm sm:px-5">
+      <div className={cn("border-t px-4 py-3 text-sm sm:px-5", wide && !sel && "lg:border-t-0")}>
         <div className="mb-1 text-xs font-semibold text-muted-foreground">地點排行{day ? `（${md(day)}）` : ""}</div>
         {shown.length ? (
           <ol className="-mx-2">
@@ -197,8 +262,10 @@ export default function GuardMap({ days, onEvidence }: { days: number; onEvidenc
           </ol>
         ) : <p className="text-muted-foreground">{day ? "這一天沒有外面的來源。" : off.length ? "開著的圖層裡沒有來源。" : "這段時間沒有外面的來源。"}</p>}
       </div>
+      </div>
+      </div>
       <WhatIs label="綠點是家裡・怎麼看？">
-        <p>線從來源連到家裡（綠點），越粗、點越大表示次數越多；全部都被擋下了，沒有進來。上面的圖層可以一層一層關掉，「時間回放」可以只看某一天。點圓點或排行看是誰、試了什麼。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍，放大後海岸線會變細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區和這個網站的位址（它規定要帶）。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。IP 位置在樹莓派上查，不會送出去。</p>
+        <p>線從來源連到家裡（綠點），越粗、點越大表示次數越多；全部都被擋下了，沒有進來。上面的圖層可以一層一層關掉，「時間回放」可以只看某一天。點圓點或排行看是誰、試了什麼。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍；放大後點陣會換成海岸線，越放大越細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區和這個網站的位址（它規定要帶）。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。IP 位置在樹莓派上查，不會送出去。</p>
       </WhatIs>
       {/* DB-IP 的授權要求標出處：一直顯示 */}
       <p className="px-4 pb-2.5 text-right text-[11px] text-muted-foreground sm:px-5"><a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline">IP Geolocation by DB-IP</a></p>
