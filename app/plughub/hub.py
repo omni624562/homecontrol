@@ -243,6 +243,7 @@ class Hub(PresenceMixin, OwedMixin):
         self.sunlog = sunloglib.SunLog(self.store.dir)  # 日照紀錄：白天每 5 分鐘記一次室內攝影機畫面的亮度分布
         self.face_error: str | None = None
         self._visits: dict[str, dict[str, Any]] = {}  # 攝影機 ID → 這次「有人」期間認到的臉
+        self._screens: dict[str, list[tuple[float, list[float]]]] = {}  # 攝影機 ID → 看過的電視／螢幕（時間, 框）：裡面的臉不算人
         self.repeats = reid.Repeats()  # 同一個陌生人今天又來了
         self.visitors = Visitors(self.store.dir)  # 常來的人（自動分群、取名字）
         self._face_cool: dict[str, float] = {}  # 「誰:做什麼」→ 上次做的時間（同一件事不要一直做）
@@ -1975,6 +1976,7 @@ class Hub(PresenceMixin, OwedMixin):
                     _LOGGER.warning("認臉失敗：%s", err)
                 self.face_error = str(err) or type(err).__name__
                 continue
+            found = self._off_screen(c["id"], st.get("objects"), jpeg, found, now)
             if enrolling:
                 self._enroll_feed(found, now)
             else:
@@ -1986,6 +1988,25 @@ class Hub(PresenceMixin, OwedMixin):
             self._visit_end(cid, self._visits.pop(cid), now)  # 人走了：這次結束
         self._zone_pending_check(now)
         await self._line_boost(cams)
+
+    def _off_screen(self, cam_id: str, objects: list[dict[str, Any]] | None, jpeg: bytes, found: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+        """拿掉電視、螢幕裡的臉（電視上的人不是來家裡的人）。電視的位置從物件偵測來，記一天。"""
+        seen = [(now, list(o["box"])) for o in objects or [] if o.get("name") == "tv" and float(o.get("score") or 0) >= 0.4 and o.get("box")]
+        keep = [x for x in self._screens.get(cam_id, []) if now - x[0] < faces.TV_KEEP_S]
+        for t, b in seen:  # 同一台電視（框差不多）只留最新的一個
+            keep = [x for x in keep if max(abs(x[1][i] - b[i]) for i in range(4)) > 0.05] + [(t, b)]
+        self._screens[cam_id] = keep[-8:]
+        if not keep or not found:
+            return found
+        size = faces.jpeg_size(jpeg)
+        if not size:
+            return found
+        screens = [b for _, b in keep]
+        people = [list(o["box"]) for o in objects or [] if o.get("name") == "person" and o.get("box")]
+        out = [f for f in found if not faces.on_screen(f["box"], size, screens, people)]
+        if len(out) < len(found):
+            _LOGGER.debug("%s：略過 %d 張電視裡的臉", cam_id, len(found) - len(out))
+        return out
 
     def _face_visit(self, cam: dict[str, Any], jpeg: bytes, found: list[dict[str, Any]], now: float) -> None:
         v = self._visits.setdefault(cam["id"], {"start": now, "known": set(), "maybe": set(), "stranger": 0, "best": None, "alerted": False})

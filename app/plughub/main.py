@@ -22,7 +22,7 @@ GET /api/sensing/week       一週動靜：每間房「星期幾 × 幾點」有
 GET /api/net/events         斷線紀錄：外網、基地台卡住、Wi-Fi、插座、停電恢復
 GET /api/net/plug-health    插座連線健檢：斷幾次、訊號、建議
 GET/POST /api/cameras       網路攝影機（認人）；PUT/DELETE /api/cameras/{id}（room、enabled、alert、帳密）；GET …/{id}/snapshot.jpg 現在的畫面；POST …/{id}/segment 點一下就框；GET …/{id}/clip.mp4?t= 錄影片段；GET/PUT /api/recorder 錄影機；GET/PUT /api/vision GPU 辨識
-GET /api/faces              認臉：認得的人、動作、登記（POST/DELETE /api/faces/enroll）、紀錄；PUT /api/faces/actions、PUT/DELETE /api/faces/{id}
+GET /api/faces              認臉：認得的人、動作、登記（POST/DELETE /api/faces/enroll；用相片 POST /api/faces/photos）、紀錄；PUT /api/faces/actions、PUT/DELETE /api/faces/{id}
 PUT /api/cameras/access     誰可以看攝影機；POST …/access/send-code 驗證碼送到手機、POST …/access/claim 開通這台
 GET /api/report/monthly     每月報告預覽（上個月）
 GET/PUT /api/motion-rules   動靜自動化：{"rules": [{"room","plug","start","end","off_min","need_home","enabled"}]}
@@ -2876,6 +2876,68 @@ async def faces_enroll(request: Request, body: dict = Body(...)) -> dict[str, An
         pid, kind = f"g-{uuid.uuid4().hex[:6]}", "guest"
     hub.enroll_start(pid, name, kind, cam["id"])
     return _faces_report()
+
+
+@app.post("/api/faces/photos")
+async def faces_photos(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """用相片登記臉：{"person": 家人或訪客 ID, "images": [JPEG 的 base64, …]}（最多 12 張）。
+    每張要剛好一張清楚的臉；加到這個人原本的特徵裡（不會蓋掉攝影機登記的）。相片本身不留，只存特徵。"""
+    import base64  # noqa: PLC0415
+
+    from . import faces as facesmod  # noqa: PLC0415
+
+    _need_view(request)
+    pid = str(body.get("person") or "")
+    fam = next((p for p in store.data["people"] if p["id"] == pid), None)
+    if fam:
+        name, kind = fam["name"], "family"
+    elif (hub.gallery.people.get(pid) or {}).get("kind") == "guest":
+        name, kind = hub.gallery.people[pid]["name"], "guest"
+    else:
+        raise HTTPException(404, "找不到這個人")
+    imgs = body.get("images")
+    if not isinstance(imgs, list) or not imgs:
+        raise HTTPException(400, "請選相片")
+    if len(imgs) > 12:
+        raise HTTPException(400, "一次最多 12 張")
+    cands: list[tuple[float, Any]] = []
+    skipped: list[str] = []
+    for i, b64 in enumerate(imgs, 1):
+        try:
+            jpeg = base64.b64decode(str(b64), validate=True)
+        except ValueError:
+            skipped.append(f"第 {i} 張讀不出來")
+            continue
+        if not 100 < len(jpeg) <= 8_000_000:
+            skipped.append(f"第 {i} 張檔案不對")
+            continue
+        try:
+            found = await asyncio.to_thread(hub.analyze_faces, jpeg)
+        except Exception as err:  # noqa: BLE001
+            raise HTTPException(503, f"認臉的程式現在沒回應：{err}") from err
+        if not found:
+            skipped.append(f"第 {i} 張找不到臉")
+        elif len(found) > 1:
+            skipped.append(f"第 {i} 張有 {len(found)} 張臉（請用只有他一個人的）")
+        elif found[0]["score"] < 0.8 or found[0]["w"] < facesmod.CLEAR_W:
+            skipped.append(f"第 {i} 張臉太小或太模糊")
+        else:
+            cands.append((found[0]["w"] * found[0]["score"], found[0]["feat"]))
+    old = (hub.gallery.people.get(pid) or {}).get("feats") or []
+    if not cands or len(old) + len(cands) < 2:
+        why = "、".join(skipped) or "臉不夠"
+        raise HTTPException(400, f"沒有登記：{why}。請用正面、清楚、只有他一個人的相片，至少 2 張")
+    import numpy as np  # noqa: PLC0415
+
+    # 原本的特徵（攝影機拍的）全部留著排前面，相片裡跟原本太像的就不重複存；最多 2 倍的 SAMPLES 個
+    picked = facesmod.pick_samples([(1e9, np.asarray(f, dtype=np.float32)) for f in old] + cands, n=facesmod.SAMPLES * 2)
+    extra = {"notify": (hub.gallery.people.get(pid) or {}).get("notify", True)} if kind == "guest" else {}
+    hub.gallery.set(pid, name, kind, picked, **extra)
+    added = len(picked) - min(len(old), len(picked))
+    msg = f"{name}：用了 {len(cands)} 張相片，加了 {added} 個角度（共 {len(picked)} 個）"
+    if skipped:
+        msg += f"。沒用到：{'、'.join(skipped)}"
+    return {**_faces_report(), "photo": {"ok": True, "msg": msg}}
 
 
 @app.delete("/api/faces/enroll")

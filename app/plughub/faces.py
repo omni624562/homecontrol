@@ -161,6 +161,48 @@ class Gallery:
                  "notify": p.get("notify", True)} for pid, p in self.people.items()]
 
 
+def jpeg_size(jpeg: bytes) -> tuple[int, int] | None:
+    """JPEG 的寬、高（只讀檔頭，不解碼）；看不懂就 None。"""
+    i = 2
+    n = len(jpeg)
+    if jpeg[:2] != b"\xff\xd8":
+        return None
+    while i + 9 < n:
+        if jpeg[i] != 0xFF:
+            i += 1
+            continue
+        m = jpeg[i + 1]
+        if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+            i += 2
+            continue
+        ln = int.from_bytes(jpeg[i + 2:i + 4], "big")
+        if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            return int.from_bytes(jpeg[i + 7:i + 9], "big"), int.from_bytes(jpeg[i + 5:i + 7], "big")
+        i += 2 + ln
+    return None
+
+
+TV_KEEP_S = 86400  # 電視看過一次，記著它的位置一天（電視不會動；偵測偶爾漏掉也照樣擋）
+
+
+def _inside(px: float, py: float, b: list[float], pad: float = 0.05) -> bool:
+    x, y, w, h = b
+    return x - pad * w <= px <= x + (1 + pad) * w and y - pad * h <= py <= y + (1 + pad) * h
+
+
+def on_screen(box: tuple[int, ...], size: tuple[int, int], screens: list[list[float]], people: list[list[float]] | None = None) -> bool:
+    """臉（原圖像素 x, y, w, h）是不是電視裡的人：臉的中心在電視框裡（框是 0～1 的 x, y, w, h，往外放寬 5%），
+    而且沒有哪個「人」的框包著這張臉、又伸到電視下面（真的人站在電視前面，身體會到地上；電視裡的人整個在電視裡）。"""
+    cx, cy = (box[0] + box[2] / 2) / size[0], (box[1] + box[3] / 2) / size[1]
+    for s in screens:
+        if not _inside(cx, cy, s):
+            continue
+        real = any(_inside(cx, cy, p, 0) and p[1] + p[3] > s[1] + s[3] * 1.1 for p in people or [])
+        if not real:
+            return True
+    return False
+
+
 def pick_samples(cands: list[tuple[float, Any]], n: int = SAMPLES) -> list[Any]:
     """登記：從拍到的臉裡挑品質最好、又彼此不要太像的 n 個（不同角度比較認得準）。"""
     import numpy as np
