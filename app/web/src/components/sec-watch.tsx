@@ -124,18 +124,6 @@ export function SecWatchView() {
           )}
           <Note>從樹莓派慢慢掃每台裝置最常見的 200 個埠，只看有沒有開、不會登入。插座不掃（大量掃描會讓 Kasa 插座卡住）。黃色是要注意的（Telnet、VNC、網路芳鄰…）；之後多開了埠會記一筆。</Note>
         </SCard>
-
-        <SCard icon={Unplug} title="被擋上網的裝置・今天">
-          {d.blocked.length ? (
-            <More items={d.blocked} what="台" render={(b) => (
-              <li key={b.name} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
-                <span className="min-w-0 flex-1"><span className="block truncate">{b.name}</span>{b.where && <span className="block truncate text-xs text-muted-foreground">{b.where}</span>}</span>
-                <span className="tabular-nums text-muted-foreground">{b.n.toLocaleString()} 次</span>
-              </li>
-            )} />
-          ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">一小時讀一次，還沒有資料。</p>}
-          <Note>攝影機和插座在路由器被擋上網，這裡是它們今天試著往外連、被擋掉的次數。某台比平常多 5 倍以上會記一筆。</Note>
-        </SCard>
       </div>
 
       <div className="min-w-0 space-y-6">
@@ -199,6 +187,18 @@ export function SecWatchView() {
             {d.host?.watching ? `樹莓派的痕跡每 5 分鐘比對一次${d.host.at ? `・上次 ${when(d.host.at)}` : ""}：SSH 金鑰、帳號、sudo、開的埠、排程、系統服務、App 容器裡的檔案，有變就記一筆。` : "樹莓派的痕跡還沒讀到（等 5 分鐘）。"}
           </div>
           <Note>NAS：樹莓派用你給的帳號登入 NAS 讀 DSM 版本（登入、讀、登出），再跟每個漏洞寫的「哪一版之前會中」比。帳號密碼只存在樹莓派上，畫面看不到、不會送出去；建議在 NAS 開一個權限最小、沒有兩步驟驗證的帳號專門給它用。App 自己用的套件（Python 和畫面的 npm）每月拿名稱和版本問 OSV 公開漏洞資料庫。路由器自己查到新韌體會記一筆。漏洞是拿型號名稱問美國 NVD 漏洞資料庫（只送型號，不送家裡的任何資料），用關鍵字比對，可能有不相干的；7 分以上才記一筆。攝影機型號太短查不準，沒有列。</Note>
+        </SCard>
+
+        <SCard icon={Unplug} title="被擋上網的裝置・今天">
+          {d.blocked.length ? (
+            <More items={d.blocked} what="台" render={(b) => (
+              <li key={b.name} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
+                <span className="min-w-0 flex-1"><span className="block truncate">{b.name}</span>{b.where && <span className="block truncate text-xs text-muted-foreground">{b.where}</span>}</span>
+                <span className="tabular-nums text-muted-foreground">{b.n.toLocaleString()} 次</span>
+              </li>
+            )} />
+          ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">一小時讀一次，還沒有資料。</p>}
+          <Note>攝影機和插座在路由器被擋上網，這裡是它們今天試著往外連、被擋掉的次數。某台比平常多 5 倍以上會記一筆。</Note>
         </SCard>
       </div>
     </div>
