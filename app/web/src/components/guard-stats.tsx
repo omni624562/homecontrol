@@ -41,7 +41,7 @@ export interface SecTab { key: string; label: string; node: ReactNode }
 
 /** 安全頁。tabs 裡 key 為 "out" 的那一頁，內容是這裡畫的「外面的人」，它的 node 接在最下面（陷阱、慢慢偵察）。 */
 export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
-  const [days, setDays] = useState(7);  // 跟家裡狀況總覽一樣看 7 天
+  const [days, setDays] = useState(30); // 家人要預設看 30 天
   const [tab, setTab] = useState<string | null>(readTab);
   const pickTab = (k: string) => { setTab(k); try { sessionStorage.setItem(TAB_KEY, k); } catch { /* 無痕模式 */ } };
   const jump = (k: string) => { pickTab(k); document.getElementById("sec-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
