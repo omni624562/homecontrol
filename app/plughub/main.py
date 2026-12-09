@@ -1325,8 +1325,15 @@ def dnsflow_get() -> dict[str, Any]:
     from . import dnsflow  # noqa: PLC0415
 
     names = hub.netwatch.ip_names()
+    macs = hub.netwatch.ip_macs()
     geo = hub.geo if hub.geo.ready else None
-    return dnsflow.build(dnsflow.load(DATA_DIR), lambda ip: hub.secwatch._dev_name(ip) if ip in names else None,
+
+    def name_of(ip: str) -> str | None:
+        first = ip.split("、")[0]  # 同一台的好幾個 IP 合在一起時，用第一個查名字
+        if first.startswith("10.16."):
+            return "VPN：從外面連進來的裝置"  # 路由器的 OpenVPN 伺服器發的位址
+        return hub.secwatch._dev_name(first) if first in names else None
+    return dnsflow.build(dnsflow.merge(dnsflow.load(DATA_DIR), macs.get), name_of,
                          lambda addr: ((geo.lookup(addr) or {}).get("country") if geo else None))
 
 

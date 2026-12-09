@@ -392,21 +392,25 @@ class NetWatch:
                 continue
         return out
 
-    def ip_names(self) -> dict[str, str]:
-        names: dict[str, str] = {}
+    def ip_macs(self) -> dict[str, str]:
+        """IP → 裝置的主 MAC。有線、無線是同一台（網路頁「跟哪台是同一台」，same_as）的，都對到主 MAC。"""
         r = self.hub.router
         labels = self.hub.store.data.get("net_devices") or {}
-
-        def name(mac: str) -> str:
-            return (labels.get(mac) or {}).get("label") or r.name_of(mac)
+        out: dict[str, str] = {}
         # DHCP 租約：同一台裝置可能有好幾個 IP（例如電腦的虛擬網卡），路由器的裝置清單只記一個
         for pair in csv_set((self.router_raw or {}).get("leases")):
             ip, _, mac = pair.partition("/")
             if ip and mac:
-                names[ip] = name(r.canon(mac))
+                out[ip] = r.canon(mac)
         for mac, c in r.clients.items():
             if c.get("ip"):
-                names[c["ip"]] = name(mac)
+                out[c["ip"]] = mac
+        return {ip: (labels.get(m) or {}).get("same_as") or m for ip, m in out.items()}
+
+    def ip_names(self) -> dict[str, str]:
+        r = self.hub.router
+        labels = self.hub.store.data.get("net_devices") or {}
+        names = {ip: (labels.get(mac) or {}).get("label") or r.name_of(mac) for ip, mac in self.ip_macs().items()}
         names.update({"127.0.0.1": "樹莓派自己", "10.0.2.77": "樹莓派自己", "10.0.2.1": "路由器"})
         return names
 

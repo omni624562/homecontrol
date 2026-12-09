@@ -99,6 +99,35 @@ def grade(n: int, blocked: int, countries: int, companies: int) -> tuple[str, in
     return "ABCDDEE"[pts], pts
 
 
+def merge(raw: dict[str, Any], key_of: Callable[[str], str | None]) -> dict[str, Any]:
+    """同一台裝置的好幾個 IP（有線＋無線）合成一筆：key_of(ip) 一樣的合在一起，IP 用「、」連起來。網站次數相加。"""
+    if not raw or not raw.get("devices"):
+        return raw
+    groups: dict[str, list[str]] = {}
+    for ip in raw["devices"]:
+        groups.setdefault(key_of(ip) or ip, []).append(ip)
+    if all(len(v) == 1 for v in groups.values()):
+        return raw
+    out: dict[str, Any] = {}
+    for ips in groups.values():
+        if len(ips) == 1:
+            out[ips[0]] = raw["devices"][ips[0]]
+            continue
+        ds = [raw["devices"][ip] for ip in ips]
+        top: dict[str, list[Any]] = {}
+        for d in ds:
+            for site, n, blocked, addr in d.get("top") or []:
+                t = top.setdefault(site, [0, 0, None])
+                t[0] += n
+                t[1] += blocked
+                t[2] = t[2] or addr
+        rest = [sum((d.get("rest") or [0, 0])[i] for d in ds) for i in (0, 1)]
+        out["、".join(ips)] = {"n": sum(d.get("n") or 0 for d in ds), "blocked": sum(d.get("blocked") or 0 for d in ds),
+                               "sites": max(len(top), *(d.get("sites") or 0 for d in ds)),
+                               "top": sorted(([k, *v] for k, v in top.items()), key=lambda x: -x[1]), "rest": rest}
+    return {**raw, "devices": out}
+
+
 def build(raw: dict[str, Any], name_of: Callable[[str], str | None], country_of: Callable[[str], str | None]) -> dict[str, Any]:
     """dnsflows.json → 畫面用的：每台裝置的隱私標籤（devices）和連線關係圖的線（links：裝置 → 類別 → 國家）。"""
     if not raw or raw.get("error") or not raw.get("devices"):
