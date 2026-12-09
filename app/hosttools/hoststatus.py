@@ -11,18 +11,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import base64
+import ipaddress
 import os
 import shutil
 import subprocess
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 OUT = Path(os.environ.get("HOSTSTATUS_OUT", "/home/nan/homecontrol/app/data/hoststatus.json"))
 QUERYLOG = Path("/opt/AdGuardHome/data/querylog.json")
 ADGUARD_EVERY = 3600
+FLOWS_OUT = OUT.with_name("dnsflows.json")  # 每台裝置最近 7 天查了哪些網站（App 的隱私標籤、連線關係圖用）；只留在樹莓派，不進備份
+FLOW_DAYS, FLOW_TOP = 7, 80
+SLD2 = {"co", "com", "net", "org", "gov", "edu", "ac", "ne", "or", "idv", "go", "mil"}
 JETSON_USER = "nan"
 
 # 在 Jetson 上跑（一般使用者就讀得到的東西）
@@ -127,6 +132,73 @@ def adguard() -> dict:
     return {"at": time.time(), "since": first, "days": {d: dict(v) for d, v in sorted(days.items())[-14:]}, "top_blocked_today": top}
 
 
+def site(host: str) -> str:
+    """主網域：a.b.example.com → example.com；a.example.com.tw → example.com.tw。"""
+    p = host.lower().rstrip(".").split(".")
+    if len(p) <= 2:
+        return ".".join(p)
+    return ".".join(p[-(3 if len(p[-1]) == 2 and p[-2] in SLD2 else 2):])
+
+
+def answer_ip(b64: str) -> str | None:
+    """DNS 回應（base64）裡第一個 A／AAAA 位址；看不懂就 None。"""
+    try:
+        m = base64.b64decode(b64)
+        qd, an = int.from_bytes(m[4:6], "big"), int.from_bytes(m[6:8], "big")
+
+        def skip(i: int) -> int:
+            while True:
+                n = m[i]
+                if n == 0:
+                    return i + 1
+                if n & 0xC0:
+                    return i + 2
+                i += n + 1
+        i = 12
+        for _ in range(qd):
+            i = skip(i) + 4
+        for _ in range(an):
+            i = skip(i)
+            typ, ln = int.from_bytes(m[i:i + 2], "big"), int.from_bytes(m[i + 8:i + 10], "big")
+            data = m[i + 10:i + 10 + ln]
+            i += 10 + ln
+            if (typ == 1 and ln == 4) or (typ == 28 and ln == 16):
+                return str(ipaddress.ip_address(data))
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def flows(path: Path = QUERYLOG, today: datetime | None = None) -> dict:
+    """AdGuard 查詢紀錄 → 每台裝置（IP）最近 7 天查了哪些網站（合到主網域）：[網站, 幾次, 擋了幾次, 解析到的一個 IP]，最多 80 個。"""
+    since = ((today or datetime.now()) - timedelta(days=FLOW_DAYS - 1)).strftime("%Y-%m-%d")
+    dev: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(lambda: [0, 0, None]))
+    try:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    q = json.loads(line)
+                except ValueError:
+                    continue
+                if q.get("T", "")[:10] < since or q.get("QT") not in ("A", "AAAA", "HTTPS"):
+                    continue
+                c = dev[q.get("IP") or "?"][site(q.get("QH") or "?")]
+                c[0] += 1
+                if (q.get("Result") or {}).get("IsFiltered"):
+                    c[1] += 1
+                elif c[2] is None and q.get("Answer"):
+                    c[2] = answer_ip(q["Answer"])
+    except OSError as err:
+        return {"at": time.time(), "error": str(err)[:200]}
+    out = {}
+    for ip, sites in dev.items():
+        top = sorted(sites.items(), key=lambda kv: -kv[1][0])
+        rest = top[FLOW_TOP:]
+        out[ip] = {"n": sum(v[0] for v in sites.values()), "blocked": sum(v[1] for v in sites.values()), "sites": len(sites),
+                   "top": [[k, *v] for k, v in top[:FLOW_TOP]], "rest": [sum(v[0] for _, v in rest), sum(v[1] for _, v in rest)]}
+    return {"at": time.time(), "since": since, "days": FLOW_DAYS, "devices": out}
+
+
 def _sha(path: Path) -> str | None:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
@@ -192,7 +264,16 @@ def main() -> int:
     except Exception as err:  # noqa: BLE001
         data["tripwire"] = {"error": str(err)[:200]}
     ag = prev.get("adguard") or {}
-    data["adguard"] = adguard() if time.time() - (ag.get("at") or 0) >= ADGUARD_EVERY - 60 or "--adguard" in sys.argv else ag
+    fresh = time.time() - (ag.get("at") or 0) >= ADGUARD_EVERY - 60 or "--adguard" in sys.argv
+    data["adguard"] = adguard() if fresh else ag
+    if fresh or not FLOWS_OUT.exists():  # 跟 AdGuard 統計一起，每小時一次
+        try:
+            ftmp = FLOWS_OUT.with_suffix(".tmp")
+            ftmp.write_text(json.dumps(flows(), ensure_ascii=False))
+            os.chmod(ftmp, 0o644)
+            ftmp.replace(FLOWS_OUT)
+        except Exception:  # noqa: BLE001
+            pass
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False))
     os.chmod(tmp, 0o644)
