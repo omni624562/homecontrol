@@ -297,6 +297,8 @@ def bucket(samples: list[tuple[float | None, list[float | None]]], t: int) -> di
 
 # ---------- 狀態、排程、通知 ----------
 
+IP_HIST_S = 8 * 86400  # 記住 IP 是哪台裝置的多久（裝置足跡看 7 天）
+
 class NetWatch:
     def __init__(self, hub: "Hub", data_dir: Path) -> None:
         self.hub = hub
@@ -392,10 +394,21 @@ class NetWatch:
                 continue
         return out
 
-    def ip_macs(self) -> dict[str, str]:
-        """IP → 裝置的主 MAC。有線、無線是同一台（網路頁「跟哪台是同一台」，same_as）的，都對到主 MAC。"""
+    def _remember_ips(self, now: float) -> None:
+        """記住最近 8 天每個 IP 是哪台裝置的（裝置換了 IP，舊 IP 的查詢紀錄還對得到名字）。"""
+        hist: dict[str, list[Any]] = self.s.setdefault("ip_hist", {})
+        # 每週掃描也記了當時每個 IP 的 MAC（比這份紀錄早開始的也補得到）
+        ports = ((getattr(self.hub, "secwatch", None) and self.hub.secwatch.s.get("ports")) or {})
+        for h in (ports.get("hosts") or {}).values():
+            if h.get("ip") and h.get("mac") and h["ip"] not in hist and ports.get("at"):
+                hist[h["ip"]] = [self.hub.router.canon(h["mac"]), round(ports["at"])]
+        for ip, mac in self._current_macs().items():
+            hist[ip] = [mac, round(now)]
+        for ip in [k for k, v in hist.items() if now - v[1] > IP_HIST_S]:
+            del hist[ip]
+
+    def _current_macs(self) -> dict[str, str]:
         r = self.hub.router
-        labels = self.hub.store.data.get("net_devices") or {}
         out: dict[str, str] = {}
         # DHCP 租約：同一台裝置可能有好幾個 IP（例如電腦的虛擬網卡），路由器的裝置清單只記一個
         for pair in csv_set((self.router_raw or {}).get("leases")):
@@ -405,12 +418,20 @@ class NetWatch:
         for mac, c in r.clients.items():
             if c.get("ip"):
                 out[c["ip"]] = mac
+        return out
+
+    def ip_macs(self, history: bool = False) -> dict[str, str]:
+        """IP → 裝置的主 MAC。有線、無線是同一台（網路頁「跟哪台是同一台」，same_as）的，都對到主 MAC。
+        history：也算最近 8 天用過、現在沒在用的 IP（看過去的紀錄用；掃描之類只要現在的）。"""
+        labels = self.hub.store.data.get("net_devices") or {}
+        out = {ip: v[0] for ip, v in (self.s.get("ip_hist") or {}).items()} if history else {}
+        out.update(self._current_macs())
         return {ip: (labels.get(m) or {}).get("same_as") or m for ip, m in out.items()}
 
-    def ip_names(self) -> dict[str, str]:
+    def ip_names(self, history: bool = False) -> dict[str, str]:
         r = self.hub.router
         labels = self.hub.store.data.get("net_devices") or {}
-        names = {ip: (labels.get(mac) or {}).get("label") or r.name_of(mac) for ip, mac in self.ip_macs().items()}
+        names = {ip: (labels.get(mac) or {}).get("label") or r.name_of(mac) for ip, mac in self.ip_macs(history).items()}
         names.update({"127.0.0.1": "樹莓派自己", "10.0.2.77": "樹莓派自己", "10.0.2.1": "路由器"})
         return names
 
@@ -439,6 +460,7 @@ class NetWatch:
                     base[c["id"]] = c["value"]
             self.checks, self.checked_at = checks, now
             self._notify(checks)
+            self._remember_ips(now)
             self.save()
             return checks
 
