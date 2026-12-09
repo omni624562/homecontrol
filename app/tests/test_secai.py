@@ -119,3 +119,28 @@ def test_accuracy_advice():
     assert sw.accuracy([mk("real")] * 3 + [mk("false")] * 2, "x")["advice"] == "wait"
     assert sw.accuracy([mk("false")] * 2 + [mk("real")], "x")["advice"] == "bad"
     assert sw.accuracy([], "x") == {"marked": 0, "false": 0, "advice": "wait"}
+
+
+def test_score_itemised(watch, monkeypatch):
+    """分數：100 往下扣，每項有幾分、原因、去哪裡；標成誤報的不扣，標真的扣比較多；沒事就是 100。"""
+    h = watch.hub
+    monkeypatch.setattr(h.netwatch, "checks", [])
+    for k in ("nas",):
+        monkeypatch.setitem(watch.s, k, [])
+    monkeypatch.setitem(watch.s, "cve", {"items": []})
+    monkeypatch.setitem(watch.s, "versions", {"items": []})
+    monkeypatch.setitem(watch.s, "deps", {})
+    monkeypatch.setitem(watch.s, "ports", {})
+    assert watch.score() == {"n": 100, "label": "狀態良好", "items": []}
+    watch.add("recon", "a", "A", "x")
+    watch.add("recon", "b", "B", "x")
+    watch.add("trap", "c", "C", "x")
+    watch.add("ports", "d", "D", "x", bg=True)
+    a, b, c, _ = watch.s["findings"]
+    watch.mark(a["t"], "A", "real")
+    watch.mark(b["t"], "B", "false")
+    monkeypatch.setitem(watch.s, "nas", [{"url": "u", "model": "DS218+", "version": "7.2.2-72806-3", "hits": 2}])
+    monkeypatch.setattr(h.netwatch, "checks", [{"status": "bad", "label": "防火牆"}, {"status": "ok", "label": "x"}])
+    sc = watch.score()
+    assert [(x["pts"], x["go"]) for x in sc["items"]] == [(10, "home"), (6, "net"), (5, "events"), (3, "events")]
+    assert sc["n"] == 76 and sc["label"] == "有幾項可以加強" and watch.status()["score"]["n"] == 76
