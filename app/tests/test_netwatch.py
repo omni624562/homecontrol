@@ -108,8 +108,32 @@ def test_ag_flags():
     days["2026-12-09"] = {"10.0.2.5": [5000, 10], "10.0.2.6": [3100, 0]}
     f = nw.ag_flags(days, {"10.0.2.5": "客廳插座"}, today)
     assert [x["ip"] for x in f] == ["10.0.2.5"]
-    assert f[0]["name"] == "客廳插座" and f[0]["usual"] == 800
+    assert f[0]["name"] == "客廳插座" and f[0]["usual"] == 790  # 被擋的不算
     assert nw.ag_flags({"2026-12-09": days["2026-12-09"]}, {}, today) == []  # 歷史不夠
+
+
+def test_ag_flags_rules():
+    today = date(2026, 12, 10)
+    def mk(last3):
+        days = {f"2026-12-0{i}": {"10.0.2.5": [300, 0], "10.0.2.6": [300, 0], "10.0.2.7": [100, 0]} for i in range(2, 10)}
+        for d, v in zip(("2026-12-07", "2026-12-08", "2026-12-09"), last3):
+            days[d] = dict(v)
+        return days
+    # 被封鎖的插座一直重試：幾乎全被擋，不算暴增
+    blocked = {"10.0.2.5": [300, 0], "10.0.2.6": [300, 0], "10.0.2.7": [2500, 2400]}
+    assert nw.ag_flags(mk([blocked] * 3), {}, today) == []
+    # 同一台電腦用兩個 IP：照裝置算
+    moved = {"10.0.2.5": [0, 0], "10.0.2.6": [2100, 0], "10.0.2.7": [100, 0]}
+    macs = {"10.0.2.5": "aa", "10.0.2.6": "aa"}
+    days = mk([{}, {}, moved])
+    assert [x["ip"] for x in nw.ag_flags(days, {}, today)] == ["10.0.2.6"]
+    assert nw.ag_flags(days, {}, today, macs) == []
+    # 連 3 天都高：新的正常；只有 2 天還會講
+    hi = {"10.0.2.5": [300, 0], "10.0.2.6": [300, 0], "10.0.2.7": [3000, 0]}
+    lo = {"10.0.2.5": [300, 0], "10.0.2.6": [300, 0], "10.0.2.7": [100, 0]}
+    assert nw.ag_flags(mk([hi, hi, hi]), {}, today) == []
+    f = nw.ag_flags(mk([lo, hi, hi]), {"10.0.2.7": "電腦"}, today)
+    assert [(x["ip"], x["name"]) for x in f] == [("10.0.2.7", "電腦")]
 
 
 def test_bucket():
