@@ -1,6 +1,6 @@
 // 攝影機頁：每台一張卡片（即時畫面、在做什麼、還差哪一步）；點進去同一頁：畫面＋偵測、要做什麼、紀錄、設定（電腦左右兩欄，手機上面有快速跳轉）
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Cat, ChevronLeft, ChevronRight, DoorOpen, Ear, HeartPulse, Lightbulb, Loader2, Play, Plus, PowerOff, ScanFace, ShieldAlert, Trash2, UserRoundX } from "lucide-react";
+import { ChevronDown, Cat, ChevronLeft, ChevronRight, DoorOpen, Ear, HeartPulse, ImagePlus, Lightbulb, Loader2, Play, Plus, PowerOff, ScanFace, ShieldAlert, Trash2, UserRoundX } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -40,6 +40,18 @@ async function call<T>(method: string, path: string, body?: unknown, ok?: string
     toast.error("沒有成功", { description: (e as Error).message });
     return null;
   }
+}
+
+// 用相片登記臉：在手機上縮小成最長 1600 像素的 JPEG 再送（相片本身樹莓派不留，只存臉的特徵）
+async function photoB64(f: File): Promise<string> {
+  const bmp = await createImageBitmap(f); // 會照 EXIF 轉正
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k);
+  c.height = Math.round(bmp.height * k);
+  c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  return c.toDataURL("image/jpeg", 0.9).split(",")[1];
 }
 
 // 攝影機現在的一張畫面（列表的縮圖）：幾秒換一張
@@ -382,11 +394,33 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setRules, setCams, upd, 
   const setSnd = (patch: Partial<Sound>, ok = "已更新") => upd({ sound: { ...snd, ...patch } }, ok);
   const e = faces?.enroll;
   const enroll = (person: string | null, name?: string) => facesCall("POST", "/api/faces/enroll", { person, name, camera: cam.id });
+  const photoIn = useRef<HTMLInputElement>(null);
+  const [photoFor, setPhotoFor] = useState<FacePerson | null>(null);
+  const [photoBusy, setPhotoBusy] = useState<string | null>(null);
+  const pickPhotos = (pp: FacePerson) => { setPhotoFor(pp); photoIn.current?.click(); };
+  const sendPhotos = async (files: FileList | null) => {
+    const pp = photoFor;
+    if (!pp || !files?.length) return;
+    if (files.length > 12) { toast.error("一次最多 12 張"); return; }
+    setPhotoBusy(pp.id);
+    try {
+      let images: string[];
+      try { images = await Promise.all([...files].map(photoB64)); } catch { toast.error("有相片打不開", { description: "這台瀏覽器讀不了這種格式（例如 HEIC），請換成 JPG 再試" }); return; }
+      const r = await call<FaceRep & { photo?: { msg: string } }>("POST", "/api/faces/photos", { person: pp.id, images });
+      if (r) { setFaces(r); toast.success("登記好了", { description: r.photo?.msg }); }
+    } finally {
+      setPhotoBusy(null);
+      if (photoIn.current) photoIn.current.value = "";
+    }
+  };
   const personRow = (pp: FacePerson, extra?: ReactNode) => (
     <div key={pp.id} className="flex flex-wrap items-center gap-2">
       <span className="min-w-0 flex-1 basis-32"><span className="font-medium">{pp.name}</span><span className="ml-2 text-sm text-muted-foreground">{pp.samples ? `已登記 ${pp.samples} 個角度` : "還沒登記臉"}</span></span>
       {extra}
       <Button variant="outline" size="sm" className="bg-background" disabled={!!e} onClick={() => enroll(pp.id)}><ScanFace />{pp.samples ? "重新登記" : "登記臉"}</Button>
+      <Button variant="outline" size="sm" className="bg-background" disabled={!!e || !!photoBusy} onClick={() => pickPhotos(pp)} title="選 2～12 張只有他一個人、看得清楚的正面相片；會加到原本登記的臉裡">
+        {photoBusy === pp.id ? <Loader2 className="animate-spin" /> : <ImagePlus />}用相片
+      </Button>
       {(pp.samples > 0 || pp.kind === "guest") && (
         <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" aria-label={`刪除 ${pp.name} 的臉`} onClick={() => facesCall("DELETE", `/api/faces/${pp.id}`, undefined, "已刪除")}><Trash2 /></Button>
       )}
@@ -394,6 +428,7 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setRules, setCams, upd, 
   );
   return (
     <>
+      <input ref={photoIn} type="file" accept="image/*" multiple hidden onChange={(ev) => void sendPhotos(ev.target.files)} />
       {e && e.cam === cam.id && (
         <Card className="gap-3 p-4">
           <div className="font-semibold">正在登記「{e.name}」</div>
