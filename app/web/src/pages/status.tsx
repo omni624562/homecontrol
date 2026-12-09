@@ -1,14 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Activity, AlertCircle, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, Plug, Server, ShieldCheck, Wifi } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
-import { GuardStatsView } from "@/components/guard-stats";
+import { GuardStatsView, OutsideLog } from "@/components/guard-stats";
 import { JetsonCard } from "@/components/jetson-card";
 import { NetLog, type NetEvent } from "@/components/net-log";
 import { NetWatch, type Check, type WatchData } from "@/components/net-watch";
 import { PlugHealth } from "@/components/plug-health";
 import { SecWatchView } from "@/components/sec-watch";
 import { SecEvents } from "@/components/sec-events";
-import { SecScore } from "@/components/sec-score";
 import { SecFootprint } from "@/components/sec-footprint";
 import { TrapView } from "@/components/trap-view";
 import { ReconView } from "@/components/recon-view";
@@ -29,7 +28,7 @@ type Area = "guard" | "plugs" | "net" | "host";
 type Tone = "ok" | "warn" | "bad" | "wait";
 type Row = [string, ReactNode, Tone?];
 const AREAS: Record<Area, { title: string; icon: React.ElementType; set: string }> = {
-  guard: { title: "安全", icon: ShieldCheck, set: "system" },
+  guard: { title: "安全", icon: ShieldCheck, set: "s-secwatch" },
   plugs: { title: "插座", icon: Plug, set: "home" },
   net: { title: "網路", icon: Wifi, set: "system" },
   host: { title: "主機", icon: Server, set: "system" },
@@ -195,12 +194,16 @@ function Pi() {
 function Detail({ area }: { area: Area }) {
   if (area === "guard") {
     return (
-      <GuardStatsView head={(go) => <SecScore go={(k) => (k === "net" ? (location.hash = "#status/net") : go(k))} />} tabs={[
-        { key: "events", label: "事件", node: <SecEvents /> },
-        { key: "trap", label: "陷阱與偵察", node: <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 [&>*]:min-w-0"><ReconView /><TrapView /></div> },
-        { key: "footprint", label: "裝置足跡", node: <SecFootprint /> },
-        { key: "home", label: "家裡", node: <SecWatchView /> },
-        { key: "evidence", label: "證據", node: <EvidenceView /> },
+      <GuardStatsView tabs={[
+        { key: "events", label: "待處理", node: <SecEvents /> },
+        { key: "out", label: "外面的人", node: (
+          <details className="rounded-xl border bg-card">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">陷阱（假網站）和長期觀察（慢慢偵察）</summary>
+            <div className="grid grid-cols-1 items-start gap-6 border-t p-4 lg:grid-cols-2 sm:p-5 [&>*]:min-w-0"><ReconView /><TrapView /></div>
+          </details>
+        ) },
+        { key: "home", label: "家裡的裝置", node: <><SecWatchView /><SecFootprint /></> },
+        { key: "log", label: "紀錄", node: <><OutsideLog /><EvidenceView /></> },
       ]} />
     );
   }

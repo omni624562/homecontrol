@@ -96,12 +96,13 @@ function Flow({ d }: { d: Data }) {
   const blockedShare = Math.round(((g.size[1].get(BLOCKED) || 0) / g.total) * 100);
   const topW = g.cols[2].find((w) => w !== "沒有連出去" && w !== "不知道" && w !== "家裡內網");
   return (
-    <section className="overflow-hidden rounded-xl border bg-card">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 pt-4 sm:px-5">
-        <h3 className="text-lg font-bold">連線關係圖</h3>
-        <p className="text-sm text-muted-foreground">裝置 → 查哪一類服務 → 服務在哪個國家。帶子越粗，查的次數越多。</p>
-        <span className="ml-auto text-sm tabular-nums text-muted-foreground">最近 {d.days} 天・共 {num(g.total)} 次查詢</span>
+    <section>
+      <div className="mb-1.5 flex min-h-6 flex-wrap items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground">
+        <h3>連到哪裡（連線關係圖）</h3>
+        <span className="font-normal">最近 {d.days} 天・共 {num(g.total)} 次查詢</span>
       </div>
+      <div className="overflow-hidden rounded-xl border bg-card">
+      <p className="px-4 pt-3 text-sm text-muted-foreground sm:px-5">裝置 → 查哪一類服務 → 服務在哪個國家。帶子越粗，查的次數越多。</p>
       <div className="flex gap-1.5 overflow-x-auto px-4 py-3 sm:px-5" role="group" aria-label="看哪一台裝置">
         {[null, ...chips].map((c) => (
           <button key={c ?? "all"} type="button" aria-pressed={dev === c} onClick={() => { setDev(c); setPick(null); }}
@@ -157,6 +158,7 @@ function Flow({ d }: { d: Data }) {
         <p>服務類別和公司是自己整理的對照表，沒列到的算「其他」。國家是用解析到的位址查的（樹莓派上的離線資料庫），常常是最近的機房，不一定是公司所在地；「不知道」是沒有拿到位址的。</p>
         <p>手機用行動網路、或裝置自己用加密 DNS 繞過家裡的時候，這裡看不到。全部在樹莓派上算，不送出去，也不放進備份。</p>
       </WhatIs>
+      </div>
     </section>
   );
 }
@@ -170,13 +172,13 @@ function Labels({ devices, days }: { devices: Dev[]; days: number }) {
   const shown = all ? list : list.slice(0, 9);
   return (
     <section>
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 px-1">
-        <h3 className="text-lg font-bold">隱私標籤</h3>
-        <span className="text-sm text-muted-foreground">{devices.length} 台裝置・最近 {days} 天</span>
+      <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-2 px-1 text-[13px] font-semibold text-muted-foreground">
+        <h3>每台裝置的隱私標籤</h3>
+        <span className="font-normal">{devices.length} 台・最近 {days} 天</span>
         <div className="ml-auto flex gap-1.5" role="group" aria-label="排序">
           {([["risk", "最需要注意"], ["n", "查最多"], ["name", "名稱"]] as [Sort, string][]).map(([k, t]) => (
             <button key={k} type="button" aria-pressed={sort === k} onClick={() => setSort(k)}
-              className={cn("rounded-full border px-3 py-1.5 text-sm", sort === k ? "border-foreground bg-foreground font-semibold text-background" : "text-muted-foreground hover:bg-muted")}>{t}</button>
+              className={cn("rounded-full border px-3 py-1.5 text-sm", sort === k ? "border-foreground bg-foreground font-semibold text-background" : "font-normal text-muted-foreground hover:bg-muted")}>{t}</button>
           ))}
         </div>
       </div>
@@ -203,7 +205,7 @@ function Label({ x }: { x: Dev }) {
     </div>
   );
   return (
-    <article className="rounded-xl border-2 border-foreground/80 bg-card p-4">
+    <article className="rounded-xl border bg-card p-4">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-xs text-muted-foreground">隱私標籤</div>
@@ -215,7 +217,7 @@ function Label({ x }: { x: Dev }) {
           <div className="mt-0.5 text-[11px] text-muted-foreground">隱私等級</div>
         </div>
       </div>
-      <div className="mt-3 flex items-baseline justify-between border-y-4 border-foreground/80 py-2">
+      <div className="mt-3 flex items-baseline justify-between border-y-2 border-foreground/20 py-2">
         <span className="text-sm">每天查詢</span>
         <span className="text-xl font-extrabold tabular-nums">{x.grade === "?" ? "觀察中" : `${num(x.per_day)} 次`}</span>
       </div>
@@ -230,7 +232,7 @@ function Label({ x }: { x: Dev }) {
           <div className="mt-1 flex flex-wrap gap-1.5">{x.cats.map(([c]) => <span key={c} className="rounded-full bg-muted px-2.5 py-0.5 text-xs">{c}</span>)}</div>
         </div>
       )}
-      <p className="mt-3 border-t-4 border-foreground/80 pt-2 text-xs leading-relaxed text-muted-foreground">{x.tip}</p>
+      <p className="mt-3 border-t-2 border-foreground/20 pt-2 text-xs leading-relaxed text-muted-foreground">{x.tip}</p>
     </article>
   );
 }
