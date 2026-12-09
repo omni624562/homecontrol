@@ -59,6 +59,7 @@ GET  /api/netwatch          網路監測（健康、設定被改、外網品質�
 GET  /api/trap              陷阱（外面直接敲 IP 的進假網站）：同一夥、試的帳密、病毒位址、假密碼被用；GET /api/trap/report/{ip} 檢舉信草稿
 GET  /api/recon             慢慢偵察：外面來源一年的精簡紀錄裡看得到的樣子
 GET  /api/evidence?ip=&from=&to=  證據：外面每一筆連線（永久存在 evidence.db）；ip 可用 1.2.3.*，日期 YYYY-MM-DD（台灣時間）；/api/evidence.csv 下載
+GET  /api/dnsflow           裝置足跡：每台裝置往外連到哪裡（AdGuard 查詢紀錄；隱私標籤、連線關係圖）
 GET  /api/guard/map?days=   敲門的來源在世界地圖上的位置（離線 IP 位置資料庫）
 GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/expect {"what":"port"/"self","value","why","minutes"} 預告樹莓派上等一下的變動（只收本機；只能是本機的埠或檢查程式更新）、POST /api/secwatch/nas {"url","user","password"} 加一台 NAS 讀 DSM 版本（{"url","remove":true} 拿掉）、POST /api/secwatch/mark {"t","title","v"} 標一筆是真的（real）還是誤報（false）、null 取消；POST /api/secwatch/ai {"on"} 每筆新紀錄請 Claude 看（只給意見）、POST /api/secwatch/run {"what": scan/cve} 現在掃
 POST /api/backup            立刻備份 data/
@@ -1316,6 +1317,17 @@ def guard_map(days: int = 7) -> dict[str, Any]:
     st = guard.stats(days)
     return {"ready": hub.geo.ready, "busy": hub.geo.busy, "error": hub.geo.error,
             "points": geoip.points(st.get("sources") or [], hub.geo, evidence.daily(time.time() - days * 86400)) if hub.geo.ready else []}
+
+
+@app.get("/api/dnsflow")
+def dnsflow_get() -> dict[str, Any]:
+    """裝置足跡：每台裝置往外連到哪裡（隱私標籤、連線關係圖）。資料是 AdGuard 的查詢紀錄，全部在樹莓派上算。"""
+    from . import dnsflow  # noqa: PLC0415
+
+    names = hub.netwatch.ip_names()
+    geo = hub.geo if hub.geo.ready else None
+    return dnsflow.build(dnsflow.load(DATA_DIR), lambda ip: hub.secwatch._dev_name(ip) if ip in names else None,
+                         lambda addr: ((geo.lookup(addr) or {}).get("country") if geo else None))
 
 
 @app.get("/api/trap")

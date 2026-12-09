@@ -34,6 +34,7 @@ SKIP = {
     "roads.json", "usage_cache.json", "weather_cache.json", "pair_code.json",
     "secret.key",  # 帳密的金鑰不放進備份：備份被拿走也解不開攝影機帳密（還原後要重新輸入）
     "tor-exits.txt",  # Tor 出口清單：每天重新下載
+    "dnsflows.json",  # 每台裝置查了哪些網站：每小時從 AdGuard 重算，瀏覽去向不放進備份
 }
 SKIP_DIRS = {"geo"}  # 地圖用的 IP 位置資料庫（120 MB）：重新啟動會再下載
 

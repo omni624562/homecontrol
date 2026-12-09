@@ -9,6 +9,7 @@ import { PlugHealth } from "@/components/plug-health";
 import { SecWatchView } from "@/components/sec-watch";
 import { SecEvents } from "@/components/sec-events";
 import { SecScore } from "@/components/sec-score";
+import { SecFootprint } from "@/components/sec-footprint";
 import { TrapView } from "@/components/trap-view";
 import { ReconView } from "@/components/recon-view";
 import { EvidenceView } from "@/components/evidence-view";
@@ -197,6 +198,7 @@ function Detail({ area }: { area: Area }) {
       <GuardStatsView head={(go) => <SecScore go={(k) => (k === "net" ? (location.hash = "#status/net") : go(k))} />} tabs={[
         { key: "events", label: "事件", node: <SecEvents /> },
         { key: "trap", label: "陷阱與偵察", node: <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 [&>*]:min-w-0"><ReconView /><TrapView /></div> },
+        { key: "footprint", label: "裝置足跡", node: <SecFootprint /> },
         { key: "home", label: "家裡", node: <SecWatchView /> },
         { key: "evidence", label: "證據", node: <EvidenceView /> },
       ]} />
