@@ -1324,15 +1324,18 @@ def dnsflow_get() -> dict[str, Any]:
     """裝置足跡：每台裝置往外連到哪裡（隱私標籤、連線關係圖）。資料是 AdGuard 的查詢紀錄，全部在樹莓派上算。"""
     from . import dnsflow  # noqa: PLC0415
 
-    names = hub.netwatch.ip_names()
-    macs = hub.netwatch.ip_macs()
+    names = hub.netwatch.ip_names(history=True)  # 7 天內換過 IP 的裝置，舊 IP 也對得到名字
+    macs = hub.netwatch.ip_macs(history=True)
     geo = hub.geo if hub.geo.ready else None
 
     def name_of(ip: str) -> str | None:
         first = ip.split("、")[0]  # 同一台的好幾個 IP 合在一起時，用第一個查名字
         if first.startswith("10.16."):
             return "VPN：從外面連進來的裝置"  # 路由器的 OpenVPN 伺服器發的位址
-        return hub.secwatch._dev_name(first) if first in names else None
+        if first not in names:
+            return None
+        cur = hub.secwatch._dev_name(first)
+        return names[first] if cur == first else cur  # 現在沒人用這個 IP：用以前那台的名字
     return dnsflow.build(dnsflow.merge(dnsflow.load(DATA_DIR), macs.get), name_of,
                          lambda addr: ((geo.lookup(addr) or {}).get("country") if geo else None))
 
