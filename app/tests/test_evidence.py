@@ -38,3 +38,18 @@ def test_api_evidence(app_module):
     # 守門的紀錄會自動存進來
     m.guard.fail("203.0.113.44", "bait", path="/wp-login.php")
     assert [r["kind"] for r in m.evidence.query("203.0.113.44")] == ["ban", "bait"]  # 踩誘餌就封
+
+
+def test_daily_counts(tmp_path):
+    """每個 IP 每天（台灣時間）幾筆：家人登入不算；台灣時間跨日要分對。"""
+    from plughub import evidence as ev
+
+    e = ev.Evidence(tmp_path)
+    base = 1796659200  # 2026-12-08 00:00 台灣時間
+    e.add("1.1.1.1", "probe", "/a", t=base - 10)      # 12/7 23:59:50
+    e.add("1.1.1.1", "probe", "/a", t=base + 10)      # 12/8
+    e.add("1.1.1.1", "bait", "/b", t=base + 20)
+    e.add("2.2.2.2", "login", t=base + 30)
+    d = e.daily(base - 100)
+    assert d == {"1.1.1.1": {"days": {"2026-12-07": 1, "2026-12-08": 2}, "last": base + 20}}
+    assert e.daily(base) == {"1.1.1.1": {"days": {"2026-12-08": 2}, "last": base + 20}}

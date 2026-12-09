@@ -112,6 +112,17 @@ class Evidence:
                                                                                     for k in COLS[1:]]])
         return buf.getvalue()
 
+    def daily(self, since: float) -> dict[str, dict[str, Any]]:
+        """每個 IP 每天（台灣時間）幾筆、最後一筆的時間：{ip: {"days": {"2026-12-08": 3}, "last": t}}。地圖的時間回放用。"""
+        with self._lock:
+            rows = self.db.execute("SELECT ip, date(t + 28800, 'unixepoch'), COUNT(*), MAX(t) FROM visits WHERE t >= ? AND kind != 'login' GROUP BY 1, 2", (since,)).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for ip, day, n, last in rows:
+            d = out.setdefault(ip, {"days": {}, "last": 0})
+            d["days"][day] = n
+            d["last"] = max(d["last"], last)
+        return out
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             n, first, ips = self.db.execute("SELECT COUNT(*), MIN(t), COUNT(DISTINCT ip) FROM visits").fetchone()

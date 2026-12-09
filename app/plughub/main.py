@@ -1315,7 +1315,7 @@ def guard_map(days: int = 7) -> dict[str, Any]:
 
     st = guard.stats(days)
     return {"ready": hub.geo.ready, "busy": hub.geo.busy, "error": hub.geo.error,
-            "points": geoip.points(st.get("sources") or [], hub.geo) if hub.geo.ready else []}
+            "points": geoip.points(st.get("sources") or [], hub.geo, evidence.daily(time.time() - days * 86400)) if hub.geo.ready else []}
 
 
 @app.get("/api/trap")
