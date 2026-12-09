@@ -93,8 +93,13 @@ def test_geo_points_and_months():
     src = [{"org": "A", "ips": ["1.1.1.1", "1.1.1.2"], "n": 10, "tag": "scan"},
            {"org": "Me", "ips": ["1.1.1.1"], "n": 50, "tag": "mine"},  # 家人不畫
            {"org": "B", "ips": ["9.9.9.9"], "n": 3, "tag": "cloud"}]  # 查不到
-    pts = geoip.points(src, FakeGeo())
+    src[0].update(paths=["/a", "/b"], c={"ai": 3}, banned=2)
+    pts = geoip.points(src, FakeGeo(), {"1.1.1.1": {"days": {"2026-12-08": 3}, "last": 50}, "1.1.1.2": {"days": {"2026-12-08": 1, "2026-12-09": 2}, "last": 90}})
     assert len(pts) == 1 and pts[0]["n"] == 10 and pts[0]["ips"] == 2 and pts[0]["orgs"] == ["A"]
+    # 足跡地圖的詳情：代表 IP、試過的網址、做的事、封鎖次數（單位的資料一個點只算一次）、每天幾次、最後一次
+    assert pts[0]["ip_list"] == ["1.1.1.1", "1.1.1.2"] and pts[0]["paths"] == ["/a", "/b"] and pts[0]["cats"] == ["ai"] and pts[0]["banned"] == 2
+    assert pts[0]["days"] == {"2026-12-08": 4, "2026-12-09": 2} and pts[0]["last"] == 90
+    assert geoip.points(src, FakeGeo())[0]["days"] == {}
     assert geoip.months_back(date(2026, 1, 3)) == ["2026-01", "2025-12"]
 
 
