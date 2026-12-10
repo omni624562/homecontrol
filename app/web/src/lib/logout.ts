@@ -46,7 +46,7 @@ export function useOutside(): boolean {
 }
 
 // 管理用的頁面（安全、網路、裝置權限、系統）：從外面連的時候不給看，要在家裡 Wi-Fi 或連 VPN
-export const ADMIN_TABS = new Set(["net", "status"]);
+export const ADMIN_TABS = new Set(["admin", "net", "status"]);
 export const ADMIN_AWAY = "管理用的（安全、網路、裝置權限、系統）只能在家裡 Wi-Fi 或連 VPN 時打開";
 
 // 登出這台：伺服器忘掉它按過指紋，畫面馬上換成「按指紋」那一頁

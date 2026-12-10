@@ -219,13 +219,13 @@ function Detail({ area }: { area: Area }) {
 
 export function StatusPage() {
   const area = useArea();
-  useEffect(() => { if (!area) location.replace("#settings/system"); }, [area]);
+  useEffect(() => { if (!area) location.replace("#admin"); }, [area]);
   if (!area) return <></>;
   const a = AREAS[area];
   return (
     <>
       <PageHeader title={a.title}
-        sub={<a href="#settings/system" className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />設定・系統</a>}
+        sub={<a href="#admin" className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />管理</a>}
         actions={<Button variant="outline" size="sm" asChild><a href={`#settings/${a.set}`}>相關設定</a></Button>} />
       <div className="no-grid mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
         <Detail area={area} />

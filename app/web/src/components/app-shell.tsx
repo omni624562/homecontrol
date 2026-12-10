@@ -1,6 +1,6 @@
 import { ADMIN_TABS, logout, useOutside } from "@/lib/logout";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
+import { BarChart3, Cctv, Home, LogOut, ShieldCheck, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Zap } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { useLook } from "@/lib/look";
 import { useAsk } from "@/components/ask-sheet";
@@ -18,7 +18,7 @@ export const TABS = [
   { key: "map", label: "家中地圖", icon: MapIcon },
   { key: "schedule", label: "自動化", icon: Zap },
   { key: "energy", label: "使用時間", icon: BarChart3 },
-  { key: "net", label: "網路裝置", icon: Wifi },
+  { key: "admin", label: "管理", icon: ShieldCheck },  // 網路裝置、家裡狀況、裝置權限、系統都從這裡進（只在家裡或 VPN）
   { key: "settings", label: "設定", icon: Settings },
 ] as const;
 
@@ -193,7 +193,7 @@ function BottomTabs({ tab }: { tab: string }) {
 }
 
 export function AppShell({ tab: raw, children }: { tab: string; children: ReactNode }) {
-  const tab = raw === "edit" ? "plugs" : raw === "status" ? "settings" : raw; // 家裡狀況的細節頁屬於設定 → 系統
+  const tab = raw === "edit" ? "plugs" : raw === "status" || raw === "net" ? "admin" : raw; // 家裡狀況、網路裝置都從「管理」進
   const { connected, state } = useHub();
   const mini = useRail();
   const nav = useNavStyle();
