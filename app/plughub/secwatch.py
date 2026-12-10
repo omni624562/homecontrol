@@ -181,6 +181,8 @@ def folded(f: dict[str, Any]) -> bool:
     return bool(f.get("bg")) or (f.get("mark") or {}).get("v") in ("false", "drill")
 
 
+MARK_TEXT = {"real": "真的", "false": "誤報", "drill": "演習"}
+_OUT_IP = re.compile(r"\b(?!10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)(?:\d{1,3}\.){3}\d{1,3}\b")
 MARK_MIN = 5  # 一類要標滿幾筆才給「準不準」的建議
 
 
@@ -299,6 +301,7 @@ class SecWatch:
         self.ai_error: str | None = None
         self._ai_busy = False
         self.recon_fn: Any = None  # 主程式接上：現在看得到的慢慢偵察樣子
+        self.ai_context: Any = None  # 主程式接上：紀錄裡外面的 IP 以前做過什麼（證據、慢慢偵察、網路業者）
         self.tor_fn: Any = None  # 主程式接上（Recon）：每天更新一次 Tor 出口清單
         self._tor_busy = False
 
@@ -469,7 +472,34 @@ class SecWatch:
 
         got = [f for f in self.s["findings"] if f["kind"] == kind and f.get("mark") and f is not skip][-6:]
         return [{"title": secai.redact(f["title"].removeprefix("誤報："), home, names)[:120], "detail": secai.redact(f["detail"], home, names)[:300],
-                 "family_says": "真的" if f["mark"]["v"] == "real" else "誤報"} for f in got]
+                 "family_says": MARK_TEXT[f["mark"]["v"]]} for f in got]
+
+    def _context(self, f: dict[str, Any]) -> dict[str, Any]:
+        """給 Claude 的前後文：同一個來源以前的紀錄和 Claude、家人的判斷；樹莓派變動前後自己做的事；外面的 IP 以前做過什麼。"""
+        ctx: dict[str, Any] = {}
+        ips = set(_OUT_IP.findall(f["title"] + " " + f["detail"]))
+        same = [x for x in self.s["findings"] if x is not f and x["t"] < f["t"] and (x["title"].removeprefix("預告過：").removeprefix("自己的改動：") == f["title"]
+                                                                                   or any(ip in x["detail"] for ip in ips))][-4:]
+        if same:
+            ctx["earlier_records"] = [{"when": time.strftime("%m/%d %H:%M", time.localtime(x["t"])), "title": x["title"][:80], "detail": x["detail"][:160],
+                                       **({"claude_said": x["ai"]["v"]} if x.get("ai") else {}),
+                                       **({"family_says": MARK_TEXT[x["mark"]["v"]]} if x.get("mark") else {})} for x in same]
+        if f["kind"] == "host":
+            near = [x for x in self.s["findings"] if x["kind"] == "host" and x is not f and abs(x["t"] - f["t"]) <= 7200
+                    and (x.get("bg") or (x.get("mark") or {}).get("v") == "drill")]
+            if near:
+                ctx["own_changes_nearby"] = [{"when": time.strftime("%H:%M", time.localtime(x["t"])), "title": x["title"][:80],
+                                              **({"drill": True} if (x.get("mark") or {}).get("v") == "drill" else {})} for x in near[-6:]]
+            live = [e for e in self.s["expect"] if e["at"] - 3600 <= f["t"] <= e["until"] + 3600]
+            if live:
+                ctx["announced_nearby"] = [{"what": e["what"], "value": e["value"], "why": e["why"][:80]} for e in live[-4:]]
+            ctx["app_restarted"] = time.strftime("%m/%d %H:%M", time.localtime(self._started))
+        if ips and self.ai_context:
+            try:
+                ctx["outside_sources"] = self.ai_context(sorted(ips)[:3])
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("整理外面 IP 的前後文失敗")
+        return ctx
 
     # ---- 請 Claude 看每一筆新紀錄（secai.py）：只給意見 ----
     def set_ai(self, on: bool) -> None:
@@ -503,8 +533,9 @@ class SecWatch:
         self._ai_busy = True
         try:
             home, names = set(self.ai_home() if self.ai_home else ()), self._ai_names()
+            ctx = secai.redact(json.dumps(self._context(f), ensure_ascii=False), home, names)
             got, usd = await secai.judge(self.hub.assistant, KINDS.get(f["kind"], f["kind"]), secai.redact(f["title"], home, names), secai.redact(f["detail"], home, names),
-                                         self._examples(f["kind"], home, names, f))
+                                         self._examples(f["kind"], home, names, f), ctx if ctx != "{}" else None)
             f["ai"] = {**got, "t": round(time.time()), "usd": round(usd, 4)}
             f.pop("ai_try", None)
             self.ai_error = None
