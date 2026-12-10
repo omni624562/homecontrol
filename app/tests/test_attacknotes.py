@@ -86,3 +86,73 @@ def test_run_respects_cap_and_retries_later(tmp_path, monkeypatch):
     assert n.s["error"] and not n.due()  # 失敗：6 小時後再試
     n.clock = lambda: 1797000000 + 6 * 3600 + 1
     assert n.due()
+
+
+def test_rules_and_baits_flow(tmp_path, monkeypatch):
+    """Claude 提的規則、假頁面：只收看過的指紋／業者、合法網址、已有範本；建議中只數不記；開了才記、才上線；關掉就停。"""
+    monkeypatch.setattr(an.anthropic, "AsyncAnthropic", FakeClient)
+    n = an.AttackNotes(tmp_path, _assistant(), clock=lambda: 1797000000)
+    n.taken = lambda p: p in ("/.env", "/api/x")
+    FakeClient.reply = {"week_summary": "s", "campaigns": [], "rule_ideas": [
+        {"type": "fp", "value": "aaaa1111", "why": "一直回來"}, {"type": "fp", "value": "notseen", "why": "x"},
+        {"type": "org", "value": "Evil Hosting", "why": "在找密碼"}, {"type": "path", "value": "/WP-Login.php", "why": "找 WordPress"},
+        {"type": "path", "value": "nope", "why": "x"}, {"type": "evil", "value": "/x", "why": "x"}],
+        "bait_ideas": [{"path": "/wp-login.php?x=1", "page": "login", "why": "常被找"}, {"path": "/.env", "page": "env", "why": "已經有"},
+                       {"path": "/api/x", "page": "login", "why": "App 的"}, {"path": "/y", "page": "html", "why": "沒有這種範本"}]}
+    asyncio.run(n.run(an.summarize(ROWS, INFO.get, lambda i: "scan"), [], lambda t: t))
+    assert [(r["type"], r["value"], r["state"]) for r in n.s["rules"]] == [("fp", "aaaa1111", "proposed"), ("org", "Evil Hosting", "proposed"), ("path", "/wp-login.php", "proposed")]
+    assert [(b["path"], b["page"]) for b in n.s["baits"]] == [("/wp-login.php", "login")]
+    # 建議中：只數，不記、不上線
+    assert n.check("5.5.5.9", "aaaa1111", "/", None) == [] and n.s["rules"][0]["hits"] == 1
+    assert n.bait("/wp-login.php") is None and n.s["baits"][0]["hits"] == 1
+    fp_rule = n.s["rules"][0]["id"]
+    n.set_state(fp_rule, "on")
+    n.set_state(n.s["baits"][0]["id"], "on")
+    assert [r["id"] for r in n.check("5.5.5.9", "aaaa1111", "/WP-LOGIN.php?a", "Other")] == [fp_rule]  # 網址規則還在建議中
+    assert n.bait("/wp-login.php?a=1") == "login"
+    n.flush()
+    again = an.AttackNotes(tmp_path, _assistant())
+    assert again.s["rules"][0]["hits"] == 2 and again.s["rules"][2]["hits"] == 1
+    n.set_state(fp_rule, "off")
+    assert n.check("5.5.5.9", "aaaa1111", "/", None) == []
+    try:
+        n.set_state(fp_rule, "maybe")
+        raise AssertionError
+    except ValueError:
+        pass
+    # 下一週 Claude 又提一樣的：不重複
+    n.clock = lambda: 1797000000 + an.EVERY
+    asyncio.run(n.run(an.summarize(ROWS, INFO.get, lambda i: "scan"), [], lambda t: t))
+    assert len(n.s["rules"]) == 3 and len(n.s["baits"]) == 1
+    assert "<rules>" in FakeClient.seen[-1]["messages"][0]["content"]
+
+
+def test_trap_uses_bait_page():
+    from plughub import honeypot as hp
+    t = hp.Trap.__new__(hp.Trap)
+    t.extra_page = lambda p: "env" if p == "/wp-config.php.bak" else None
+    assert (t.extra_page("/wp-config.php.bak") or hp.page_for("GET", "/wp-config.php.bak")) == "env"
+    assert hp.page_for("GET", "/wp-config.php.bak") == "slow"
+
+
+def test_api_bait_page_and_rule_record(app_module, monkeypatch):
+    """從外面直接敲 IP：家人開過的假頁面會用上；符合開著的規則 → 安全巡查記一筆（rule）。"""
+    from starlette.testclient import TestClient
+    m = app_module
+    out_ip = ("203.0.113.9", 5555)
+    monkeypatch.setattr(m.remotemod, "is_outside", lambda h, *a: h == out_ip[0])
+    monkeypatch.setattr(m.remote, "sync_host", lambda: "home.example.org")
+    monkeypatch.setattr(m.guardmod, "lookup", lambda ip, *a: {"country": "ZZ"})
+    added = []
+    monkeypatch.setattr(m.hub.secwatch, "add", lambda *a, **k: added.append(a) or True)
+    monkeypatch.setattr(m.notes, "save", lambda: None)
+    monkeypatch.setitem(m.notes.s, "baits", [{"id": "b1", "path": "/wp-config.php.bak", "page": "env", "why": "x", "state": "on", "at": 1, "hits": 0}])
+    monkeypatch.setitem(m.notes.s, "rules", [{"id": "r1", "type": "path", "value": "/wp-config", "why": "在找設定檔", "state": "on", "at": 1, "hits": 0}])
+
+    async def app(scope, receive, send):
+        await m.app({**scope, "client": out_ip}, receive, send)
+    c = TestClient(app, base_url="https://198.51.100.1:9443")  # 直接敲 IP → 陷阱
+    r = c.get("/wp-config.php.bak")
+    assert r.status_code == 200 and "=" in r.text  # 假的設定檔（裡面是假密碼）
+    assert any(a[0] == "rule" and "/wp-config.php.bak" in a[3] and "在找設定檔" in a[3] for a in added)
+    assert m.notes.s["baits"][0]["hits"] == 1

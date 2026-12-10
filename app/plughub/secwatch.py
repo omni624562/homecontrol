@@ -45,6 +45,7 @@ KINDS = {
     "recon": "有人在慢慢偵察",
     "host": "樹莓派上有變動（可能被闖進來）",
     "campaign": "攻擊行動對準家裡的裝置",
+    "rule": "符合 Claude 學到的規則",
 }
 RECON_FIND = ("trip", "app", "relay", "return", "grow")  # 「知道網址的陌生人」太多，只在畫面上列，不記成一筆
 OSV = "https://api.osv.dev/v1"
@@ -583,6 +584,8 @@ class SecWatch:
             self.hub._spawn(self._tor())
         if self.recon_fn and int(now) // 60 % 60 == 7:
             self._recon()
+        if self.notes:
+            self.notes.flush()
         if (self.notes_fn and self.notes and int(now) // 60 % 60 == 17 and up > 600 and (self.s.get("ai") or {}).get("on")
                 and self.hub.assistant.configured and self.notes.due()):
             self.hub._spawn(self.notes_fn())

@@ -176,6 +176,7 @@ def page_for(method: str, path: str) -> str:
 
 class Trap:
     def __init__(self, data_dir: Path, clock: Callable[[], float] = time.time) -> None:
+        self.extra_page: Callable[[str], str | None] | None = None  # 主程式接上：攻擊者筆記裡家人開過的假頁面（網址 → 範本名稱）
         self.path = Path(data_dir) / "honeypot.json"
         self.clock = clock
         self.events: list[dict[str, Any]] = []
@@ -332,7 +333,7 @@ class Trap:
                 if len(body) >= BODY_MAX:
                     break
         path, method = request.url.path, request.method
-        page = page_for(method, path)
+        page = (self.extra_page(path) if self.extra_page and method == "GET" else None) or page_for(method, path)  # 家人開過的假頁面（攻擊者筆記建議的）優先
         host = clean(host_of(request.headers.get("host")), 60) or "localhost"
         e = self.record(ip, method, path, request.url.query, [(k.decode("latin-1"), v.decode("latin-1")) for k, v in request.scope.get("headers", [])],
                         body, request.headers.get("content-type", ""), page, host)

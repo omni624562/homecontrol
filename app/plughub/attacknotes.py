@@ -5,9 +5,14 @@
 - 送出去的是整理過的數字、網址、工具名稱：這些字有一部分是攻擊者寫的，提示裡講明只當資料看
 - 家裡的對外 IP、網址先遮掉（secai.redact）；家裡有什麼只送型號（路由器、插座、NAS…），不送 IP、裝置名稱
 - 金鑰、模型、每月上限跟「問家裡」共用（assistant.py）；跟「請 Claude 看每一筆紀錄」同一個開關
+- 學到的東西變成偵測（要家人按「開」）：Claude 提規則（工具指紋、網址、網路業者），開了之後符合就在安全巡查記一筆（只記錄、
+  通知照安全巡查的開關）；還沒開的也偷偷數「如果開了會記幾次」，給家人決定。規則只是資料，不是程式，不會封鎖
+- 假頁面：Claude 建議某個常被找的網址要裝成哪一種已經有的假頁面（登入頁、設定檔…），家人按「開」才上線；
+  內容是寫死的範本，Claude 不會即時回應攻擊者
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -24,6 +29,10 @@ EVERY = 7 * 86400
 KEEP = 30  # 筆記最多記幾個行動
 RUNS_KEEP = 12
 GROUPS_MAX = 40
+RULES_KEEP = 40
+RULE_TYPES = {"fp": "工具指紋", "path": "網址", "org": "網路業者"}
+BAIT_PAGES = {"login": "路由器登入頁", "env": "網站設定檔（.env，裡面是假密碼）", "git": "程式碼設定（.git，裡面是假密碼）",
+              "mcp": "AI 工具的介面", "forti": "公司 VPN 登入頁", "luci": "OpenWrt 路由器登入頁"}
 STATUS = ("new", "ongoing", "quiet")
 AFFECTS = ("yes", "no", "maybe")
 
@@ -41,7 +50,11 @@ SYSTEM = """你是一個台灣家庭的資安助理，幫他們整理「攻擊�
 - affects_home：家裡有沒有裝置會中。yes 只在型號、版本真的對得上時用；不確定用 maybe；資安公司的普查、不相干的產品用 no
 - advice：要家人做的一件事；不用做就寫「不用處理」
 - match：用來認出同一個行動的線索（這週看到的工具指紋 fp、網路業者 org、代表性的網址），下次和每筆新紀錄都會拿來比對
-- week_summary：這週整體 2～3 句，先講結論（有沒有對準家裡的、有沒有新的行動）"""
+- week_summary：這週整體 2～3 句，先講結論（有沒有對準家裡的、有沒有新的行動）
+- rule_ideas（可以是空的）：值得盯的線索，之後再出現就記一筆。type 是 fp（這週看到的工具指紋）、path（網址，以 / 開頭）、org（這週看到的網路業者）；
+  why 一句話說為什麼值得盯。只提真的有用的（對準家裡、會回來、或在找密碼），資安公司的普查不要提；<rules> 裡已經有的不要重複
+- bait_ideas（可以是空的）：常被找、但現在只回慢慢吐字的網址，建議裝成哪一種假頁面，好讓對方露出下一步（下載位址、拿來試的密碼）。
+  page 只能是 login、env、git、mcp、forti、luci；<baits> 裡已經有的不要重複"""
 
 TOOL = {
     "name": "notebook",
@@ -72,6 +85,10 @@ TOOL = {
                     "required": ["id", "name", "what", "status", "affects_home", "advice"],
                 },
             },
+            "rule_ideas": {"type": "array", "items": {"type": "object", "properties": {
+                "type": {"type": "string", "enum": list(RULE_TYPES)}, "value": {"type": "string"}, "why": {"type": "string"}}, "required": ["type", "value", "why"]}},
+            "bait_ideas": {"type": "array", "items": {"type": "object", "properties": {
+                "path": {"type": "string"}, "page": {"type": "string", "enum": list(BAIT_PAGES)}, "why": {"type": "string"}}, "required": ["path", "page", "why"]}},
         },
         "required": ["week_summary", "campaigns"],
     },
@@ -82,6 +99,46 @@ _ID = re.compile(r"[^a-z0-9_-]")
 
 def _t(v: Any, n: int) -> str:
     return " ".join(str(v or "").split())[:n]
+
+
+def _rid(*parts: str) -> str:
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:10]
+
+
+def clean_rules(ideas: Any, old: list[dict[str, Any]], fps: set[str], orgs: set[str], now: float) -> list[dict[str, Any]]:
+    """Claude 提的規則 → 只收看過的指紋、業者，網址要以 / 開頭；已經有的不重複；新的先「建議」，要家人開。"""
+    out = list(old)
+    have = {(r["type"], r["value"]) for r in old}
+    for x in ideas if isinstance(ideas, list) else []:
+        if not isinstance(x, dict) or x.get("type") not in RULE_TYPES:
+            continue
+        v = _t(x.get("value"), 80)
+        if x["type"] == "path":
+            v = v.lower()
+        ok = (x["type"] == "fp" and v in fps) or (x["type"] == "org" and v in orgs) or (x["type"] == "path" and v.startswith("/") and len(v) >= 3)
+        if not ok or (x["type"], v) in have:
+            continue
+        have.add((x["type"], v))
+        out.append({"id": _rid(x["type"], v), "type": x["type"], "value": v, "why": _t(x.get("why"), 160), "state": "proposed", "at": now, "hits": 0})
+    # 建議了 30 天沒人理的拿掉；最多 RULES_KEEP 條（開著的優先留）
+    out = [r for r in out if r["state"] != "proposed" or now - r["at"] < 30 * 86400]
+    return sorted(out, key=lambda r: (r["state"] != "on", -r["at"]))[:RULES_KEEP]
+
+
+def clean_baits(ideas: Any, old: list[dict[str, Any]], now: float, taken: Callable[[str], bool]) -> list[dict[str, Any]]:
+    """Claude 建議的假頁面 → 只收已經有的範本；網址要以 / 開頭、不能是 App 自己的網址、已經有假頁面的不重複。"""
+    out = list(old)
+    have = {b["path"] for b in old}
+    for x in ideas if isinstance(ideas, list) else []:
+        if not isinstance(x, dict) or x.get("page") not in BAIT_PAGES:
+            continue
+        p = _t(x.get("path"), 80).split("?")[0]
+        if not p.startswith("/") or len(p) < 2 or p in have or taken(p):
+            continue
+        have.add(p)
+        out.append({"id": _rid("bait", p), "path": p, "page": x["page"], "why": _t(x.get("why"), 160), "state": "proposed", "at": now, "hits": 0})
+    out = [b for b in out if b["state"] != "proposed" or now - b["at"] < 30 * 86400]
+    return sorted(out, key=lambda b: (b["state"] != "on", -b["at"]))[:RULES_KEEP]
 
 
 def summarize(rows: list[dict[str, Any]], info_of: Callable[[str], dict[str, Any] | None], tag: Callable[[dict[str, Any] | None], str]) -> list[dict[str, Any]]:
@@ -153,8 +210,10 @@ class AttackNotes:
         self.path = data_dir / "attacknotes.json"
         self.assistant = assistant
         self.clock = clock
-        self.s: dict[str, Any] = {"at": 0, "campaigns": [], "runs": [], "error": None}
+        self.s: dict[str, Any] = {"at": 0, "campaigns": [], "runs": [], "error": None, "rules": [], "baits": []}
+        self.taken: Callable[[str], bool] = lambda p: False  # 主程式接上：這個網址是不是假頁面早就有的、或 App 自己的
         self.busy = False
+        self._dirty = False
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -190,9 +249,12 @@ class AttackNotes:
         try:
             old = self.s["campaigns"]
             notebook = [{k: c.get(k) for k in ("id", "name", "what", "targets", "status", "affects_home", "match")} for c in old]
+            rules = [{k: r[k] for k in ("type", "value", "state", "hits")} for r in self.s["rules"]]
+            baits = [{k: b[k] for k in ("path", "page", "state", "hits")} for b in self.s["baits"]]
             ask = (f"<week>\n{redact(json.dumps(groups, ensure_ascii=False))[:30000]}\n</week>\n"
                    f"<home_devices>\n{json.dumps(models, ensure_ascii=False)}\n</home_devices>\n"
-                   f"<notebook>\n{redact(json.dumps(notebook, ensure_ascii=False))[:20000]}\n</notebook>")
+                   f"<notebook>\n{redact(json.dumps(notebook, ensure_ascii=False))[:20000]}\n</notebook>\n"
+                   f"<rules>\n{redact(json.dumps(rules, ensure_ascii=False))[:5000]}\n</rules>\n<baits>\n{json.dumps(baits, ensure_ascii=False)[:3000]}\n</baits>")
             client = anthropic.AsyncAnthropic(api_key=self.assistant._secrets().get("anthropic_api_key"), timeout=180.0,
                                               base_url=self.assistant._secrets().get("anthropic_base_url") or None)
             msg = await client.messages.create(model=st["model"], max_tokens=8000, system=SYSTEM, tools=[TOOL],
@@ -205,7 +267,10 @@ class AttackNotes:
             new = clean(got.get("campaigns"), old, {g["fp"] for g in groups if g.get("fp")}, now)
             was = {c["id"]: c.get("affects_home") for c in old}
             alert = [c for c in new if c["affects_home"] == "yes" and was.get(c["id"]) != "yes"]
-            self.s.update(at=now, campaigns=new, error=None)
+            fps = {g["fp"] for g in groups if g.get("fp")}
+            orgs = {o for g in groups for o in g.get("orgs") or []}
+            self.s.update(at=now, campaigns=new, error=None, rules=clean_rules(got.get("rule_ideas"), self.s["rules"], fps, orgs, now),
+                          baits=clean_baits(got.get("bait_ideas"), self.s["baits"], now, self.taken))
             self.s["runs"] = (self.s["runs"] + [{"at": now, "summary": _t(got.get("week_summary"), 400), "groups": len(groups), "usd": round(usd, 4)}])[-RUNS_KEEP:]
             self.save()
             return alert
@@ -217,9 +282,55 @@ class AttackNotes:
         finally:
             self.busy = False
 
+    # ---- 學到的規則、假頁面 ----
+    def set_state(self, rid: str, state: str) -> None:
+        """家人按「開」「關」：state 是 on 或 off。"""
+        if state not in ("on", "off"):
+            raise ValueError("只能開或關")
+        x = next((x for x in self.s["rules"] + self.s["baits"] if x["id"] == rid), None)
+        if x is None:
+            raise ValueError("找不到這一條")
+        x["state"] = state
+        x["since"] = round(self.clock())
+        self.save()
+
+    def check(self, ip: str, fp: str | None, path: str | None, org: str | None) -> list[dict[str, Any]]:
+        """外面來的一筆 → 符合哪些開著的規則。還沒開的（建議中）也數一下，給家人看「開了會記幾次」。"""
+        p = (path or "").split("?")[0].lower()
+        hit = []
+        for r in self.s["rules"]:
+            if r["state"] == "off":
+                continue
+            if (r["type"] == "fp" and fp and r["value"] == fp) or (r["type"] == "org" and org and r["value"] == org) or (r["type"] == "path" and p and p.startswith(r["value"])):
+                r["hits"] = r.get("hits", 0) + 1
+                r["last"] = round(self.clock())
+                if r["state"] == "on":
+                    hit.append(r)
+        if hit or any(r["state"] == "proposed" for r in self.s["rules"]):
+            self._dirty = True
+        return hit
+
+    def bait(self, path: str) -> str | None:
+        """這個網址要不要裝成某種假頁面（家人開過的）→ 範本名稱。"""
+        p = path.split("?")[0]
+        b = next((b for b in self.s["baits"] if b["path"] == p and b["state"] != "off"), None)
+        if b is None:
+            return None
+        b["hits"] = b.get("hits", 0) + 1
+        self._dirty = True
+        return b["page"] if b["state"] == "on" else None
+
+    def flush(self) -> None:
+        """命中次數不用每次都寫檔：主程式每分鐘叫一次。"""
+        if getattr(self, "_dirty", False):
+            self._dirty = False
+            self.save()
+
     def status(self) -> dict[str, Any]:
         last = self.s["runs"][-1] if self.s["runs"] else None
         order = {"yes": 0, "maybe": 1, "no": 2}
         camps = sorted(self.s["campaigns"], key=lambda c: (order.get(c["affects_home"], 3), c["status"] == "quiet", -(c.get("seen") or 0)))
         return {"at": self.s["at"] or None, "next": (self.s["at"] + EVERY) if self.s["at"] else None, "busy": self.busy, "error": self.s.get("error"),
-                "summary": last["summary"] if last else None, "usd": last["usd"] if last else None, "campaigns": camps}
+                "summary": last["summary"] if last else None, "usd": last["usd"] if last else None, "campaigns": camps,
+                "rules": [{**r, "label": RULE_TYPES[r["type"]]} for r in self.s["rules"]],
+                "baits": [{**b, "label": BAIT_PAGES[b["page"]]} for b in self.s["baits"]]}
