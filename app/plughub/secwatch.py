@@ -46,6 +46,7 @@ KINDS = {
     "host": "樹莓派上有變動（可能被闖進來）",
     "campaign": "攻擊行動對準家裡的裝置",
     "rule": "符合 Claude 學到的規則",
+    "router": "路由器擋下的（AiProtection）",
 }
 RECON_FIND = ("trip", "app", "relay", "return", "grow")  # 「知道網址的陌生人」太多，只在畫面上列，不記成一筆
 OSV = "https://api.osv.dev/v1"
@@ -63,6 +64,12 @@ EXTRA_MODELS = ["Jetson Linux", "GS1200", DSM]  # 型號從設定讀不到的：
 PC_CMD = "iptables -L PControls -v -x -n"
 PC_EVERY = 3600
 PC_KEEP_DAYS = 21
+# 路由器（華碩 AiProtection，趨勢科技）自己擋下的事件：危險網站、雙向 IPS、受感染裝置。只讀它的紀錄資料庫
+AIP_DB = "/jffs/.sys/AiProtectionMonitor/AiProtectionMonitor.db"
+AIP_EVERY = 900
+AIP_FIRST = 30 * 86400  # 第一次：最近 30 天只拿來算統計，不記成紀錄（以前的已經看過了）
+AIP_TYPES = {"1": "受感染裝置的連線", "2": "危險網站", "3": "外面的攻擊（雙向 IPS）"}
+AIP_MINER = re.compile(r"xmrig|monero|\bxmr|nicehash|minexmr|nanopool|2miners|c3pool|hashvault|moneroocean|supportxmr|coinhive|cryptonight|minergate", re.I)
 PC_TIMES, PC_MIN = 5, 200  # 今天比平常（前 7 天中位數）多 5 倍以上、而且超過 200 個封包
 NIGHT_IN = (0, 5)
 NIGHT = (22, 6)
@@ -202,6 +209,37 @@ def port_text(ports: list[list[Any]]) -> str:
 
 # ---------- 網路：被擋的裝置 ----------
 
+def parse_aip(text: str) -> list[dict[str, Any]]:
+    """sqlite3 輸出（timestamp|type|mac|src|dst|id|dir|cat_id|severity）→ 一筆一筆。"""
+    out = []
+    for ln in text.splitlines():
+        f = ln.split("|")
+        if len(f) < 9 or not f[0].isdigit():
+            continue
+        out.append({"t": int(f[0]), "type": f[1], "mac": f[2].lower(), "src": f[3], "dst": f[4], "id": f[5], "sev": f[8]})
+    return out
+
+
+def aip_groups(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """同一天、同一台（或同一個外面來源）、同一種 → 一組；挖礦位址另外一組（最嚴重）。"""
+    groups: dict[tuple[str, ...], dict[str, Any]] = {}
+    for r in rows:
+        day = time.strftime("%Y-%m-%d", time.localtime(r["t"]))
+        if r["type"] == "3":
+            key = ("ips", r["src"], r["dst"], day)
+        elif AIP_MINER.search(r["dst"]):
+            key = ("miner", r["mac"], day)
+        else:
+            key = ("site" if r["type"] == "2" else "cc", r["mac"], day)
+        g = groups.setdefault(key, {"what": key[0], "mac": r["mac"], "src": r["src"], "dst": r["dst"], "day": day, "n": 0, "dsts": {}, "ids": set(),
+                                    "first": r["t"], "last": r["t"], "sev": r["sev"]})
+        g["n"] += 1
+        g["dsts"][r["dst"]] = g["dsts"].get(r["dst"], 0) + 1
+        g["ids"].add(r["id"])
+        g["first"], g["last"] = min(g["first"], r["t"]), max(g["last"], r["t"])
+    return list(groups.values())
+
+
 def parse_pcontrols(txt: str) -> dict[str, int]:
     """iptables -L PControls -v -x -n → {來源 IP 或 MAC: 擋掉的封包數}（只看 DROP）。"""
     out: dict[str, int] = {}
@@ -285,7 +323,8 @@ class SecWatch:
         self.path = data_dir / "secwatch.json"
         self.s: dict[str, Any] = {"since": time.time(), "notify": {}, "findings": [], "keys": [], "ports": {}, "port_base": {},
                                   "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": [],
-                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}, "nas": [], "expect": []}
+                                  "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}, "nas": [], "expect": [],
+                                  "aip": {"last": 0, "days": {}}}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -298,6 +337,8 @@ class SecWatch:
         self.cve_busy = False
         self.scan_error: str | None = None
         self._pc_at = 0.0
+        self._aip_at = 0.0
+        self.aip_error: str | None = None
         self._started = time.time()
         self.ai_home: Any = None  # 主程式接上：家裡的對外 IP、網址（送給 Claude 前遮掉）
         self.ai_error: str | None = None
@@ -569,6 +610,9 @@ class SecWatch:
         if now - self._pc_at >= PC_EVERY:
             self._pc_at = now
             await self._pcontrols()
+        if now - self._aip_at >= AIP_EVERY:
+            self._aip_at = now
+            await self._aiprot()
         up = now - self._started
         if up > 120 and not self.hub.geo.busy and not self.hub.geo.path.exists():
             self.hub._spawn(self.hub.geo.refresh())  # 安全頁地圖用的 IP 位置資料庫：第一次開機就下載
@@ -845,6 +889,54 @@ class SecWatch:
                      f"被路由器擋掉 {n} 次，平常一天大約 {round(usual)} 次。可能是韌體在找雲端，也可能是被入侵在往外連", where=self.where(k))
         self.save()
 
+    async def _aiprot(self) -> None:
+        """讀路由器 AiProtection 新擋下的事件 → 記到安全巡查（同一台同一天一筆；挖礦另外一筆、最嚴重）。"""
+        r = self.hub.router
+        if not r.configured:
+            return
+        st = self.s["aip"]
+        first = not st.get("last")
+        since = int(time.time() - AIP_FIRST) if first else int(st["last"])
+        cmd = f'sqlite3 -readonly {AIP_DB} "select timestamp,type,mac,src,dst,id,dir,cat_id,severity from monitor where timestamp > {since} order by timestamp limit 20000"'
+        try:
+            rows = parse_aip(await r.run_cmd(cmd, timeout=60))
+            self.aip_error = None
+        except Exception as err:  # noqa: BLE001
+            self.aip_error = str(err)[:200]
+            _LOGGER.info("讀路由器 AiProtection 紀錄失敗：%s", err)
+            return
+        st["last"] = max([since] + [x["t"] for x in rows]) if rows or not first else int(time.time())
+        for x in rows:  # 每天每台幾次（給狀態看）
+            d = st["days"].setdefault(time.strftime("%Y-%m-%d", time.localtime(x["t"])), {})
+            k = x["mac"] if x["type"] != "3" else x["src"]
+            d[k] = d.get(k, 0) + 1
+        for day in sorted(st["days"])[:-31]:
+            del st["days"][day]
+        if not first:
+            for g in aip_groups(rows):
+                self._aip_record(g)
+        self.save()
+
+    def _aip_record(self, g: dict[str, Any]) -> None:
+        when = f"{time.strftime('%m/%d %H:%M', time.localtime(g['first']))}" + (f"～{time.strftime('%H:%M', time.localtime(g['last']))}" if g["last"] - g["first"] > 60 else "")
+        top = "、".join(d for d, _ in sorted(g["dsts"].items(), key=lambda kv: -kv[1])[:4])
+        if g["what"] == "ips":
+            dev = self._dev_name(g["dst"])
+            self.add("router", f"aip-ips-{g['src']}-{g['dst']}-{g['day']}", f"路由器擋下外面打 {dev} 的攻擊",
+                     f"{g['src']} 打 {dev}（{g['dst']}）{g['n']} 次（{when}），路由器的雙向 IPS 都擋下了；特徵編號 {'、'.join(sorted(g['ids']))[:40]}。"
+                     "家裡的這台不應該從外面連得到：檢查路由器的連接埠轉送", where=self.where(g["dst"]))
+            return
+        dev = self._dev_name(g["mac"])
+        if g["what"] == "miner":
+            self.add("router", f"aip-miner-{g['mac']}-{g['day']}", f"{dev} 上可能有挖礦程式",
+                     f"{dev} 連挖礦程式內建的位址 {top} {g['n']} 次（{when}），路由器都擋下了。這表示那台裝置上很可能有挖礦程式在跑："
+                     "先拔掉它的網路，再找 Claude 一起查是怎麼裝上去的", where=self.where(g["mac"]), sev="high")
+            return
+        label = AIP_TYPES.get(g["what"] == "cc" and "1" or "2")
+        self.add("router", f"aip-{g['what']}-{g['mac']}-{g['day']}", f"{dev} 連到{label}，被路由器擋下",
+                 f"{dev} 連 {top} {g['n']} 次（{when}），路由器都擋下了。多半是網頁廣告、追蹤或惡意網頁；"
+                 "同一台常常出現的話，檢查它的瀏覽器擴充功能和最近裝的程式", where=self.where(g["mac"]), priority="default", sev="mid")
+
     # ---- 攝影機：半夜進門 ----
     def _night_in(self, now: float) -> None:
         log = self.hub.store.data.get("presence_log") or []
@@ -912,7 +1004,18 @@ class SecWatch:
             "nas": [{k: n.get(k) for k in ("url", "user", "model", "version", "at", "error", "hits")} for n in self.s["nas"]],
             "host": {"at": self.s["host_at"] or None, "watching": bool(self.s["host_base"])},
             "blocked": [{"name": self._dev_name(k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
+            "router_blocks": self._aip_stats(),
         }
+
+    def _aip_stats(self) -> dict[str, Any]:
+        """路由器 AiProtection 最近 30 天擋下的：哪幾台（或外面來源）幾次。"""
+        tot: dict[str, int] = {}
+        for d in (self.s["aip"].get("days") or {}).values():
+            for k, n in d.items():
+                tot[k] = tot.get(k, 0) + n
+        top = sorted(tot.items(), key=lambda kv: -kv[1])[:10]
+        return {"last": self.s["aip"].get("last") or None, "error": self.aip_error, "total": sum(tot.values()),
+                "top": [{"name": self._dev_name(k) if ":" in k else k, "n": n} for k, n in top]}
 
     def score(self) -> dict[str, Any]:
         """安全分數（自己算的參考分數，不是業界標準）：100 分往下扣，每一項寫明扣幾分、為什麼、去哪裡處理。
