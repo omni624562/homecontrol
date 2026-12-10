@@ -61,7 +61,7 @@ GET  /api/recon             慢慢偵察：外面來源一年的精簡紀錄裡�
 GET  /api/evidence?ip=&from=&to=  證據：外面每一筆連線（永久存在 evidence.db）；ip 可用 1.2.3.*，日期 YYYY-MM-DD（台灣時間）；/api/evidence.csv 下載
 GET  /api/dnsflow           裝置足跡：每台裝置往外連到哪裡（AdGuard 查詢紀錄；隱私標籤、連線關係圖）
 GET  /api/guard/map?days=   敲門的來源在世界地圖上的位置（離線 IP 位置資料庫）
-GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/expect {"what":"port"/"self","value","why","minutes"} 預告樹莓派上等一下的變動（只收本機；只能是本機的埠或檢查程式更新）、POST /api/secwatch/nas {"url","user","password"} 加一台 NAS 讀 DSM 版本（{"url","remove":true} 拿掉）、POST /api/secwatch/mark {"t","title","v"} 標一筆是真的（real）還是誤報（false）、null 取消；POST /api/secwatch/ai {"on"} 每筆新紀錄請 Claude 看（只給意見）、POST /api/secwatch/run {"what": scan/cve} 現在掃
+GET  /api/secwatch          安全巡查（試用中）；POST /api/secwatch/notify {"kind","on"} 某一項發不發通知、POST /api/secwatch/expect {"what":"port"/"self","value","why","minutes"} 預告樹莓派上等一下的變動（只收本機；只能是本機的埠或檢查程式更新）、POST /api/secwatch/nas {"url","user","password"} 加一台 NAS 讀 DSM 版本（{"url","remove":true} 拿掉）、POST /api/secwatch/mark {"t","title","v"} 標一筆是真的（real）還是誤報（false）、null 取消；POST /api/secwatch/ai {"on"} 每筆新紀錄請 Claude 看（只給意見）、POST /api/secwatch/run {"what": scan/cve} 現在掃；GET /api/secwatch/notes 攻擊者筆記、POST /api/secwatch/notes/run 現在更新、POST /api/secwatch/notes/state {"id","state":on/off} 開關建議的規則和假頁面
 POST /api/backup            立刻備份 data/
 
 除了 /api/auth*、/api/health、/api/tls/ca.crt，所有 /api/ 都要先配對（樹莓派本機除外）。
@@ -99,6 +99,7 @@ from . import guard as guardmod
 from . import honeypot as honeypotmod
 from . import recon as reconmod
 from . import evidence as evidencemod
+from . import attacknotes as notesmod
 from . import stuck as stuck_mod
 from . import auth as authmod
 from . import devices as devmod
@@ -208,6 +209,7 @@ trap = honeypotmod.Trap(DATA_DIR)  # 外面直接敲 IP 的：送進假網站、
 trap.on_visit = guard.note
 recon = reconmod.Recon(DATA_DIR)  # 每個外面來源留一年的精簡紀錄：看有沒有人慢慢偵察
 evidence = evidencemod.Evidence(DATA_DIR)  # 外面每一筆連線永久存成證據（可以依 IP、日期查，匯出 CSV）
+notes = notesmod.AttackNotes(DATA_DIR, hub.assistant)  # 攻擊者筆記：每週請 Claude 把外面來的分成攻擊行動、接著上週的更新
 if not evidence.status()["n"]:  # 第一次：手上已經有的紀錄先放進去
     for _e in guard.log:
         if _e["kind"] not in reconmod.TRAP_KINDS:
@@ -220,10 +222,28 @@ def _on_guard_event(ip: str, kind: str, path: str | None, device: str | None) ->
     recon.see(ip, kind, path, device)
     if kind not in reconmod.TRAP_KINDS:  # 陷阱的那幾種由 trap.on_record 存（細節比較多）
         evidence.add(ip, kind, path, device)
+        if kind != "login":
+            _learned(ip, None, path, f" {guardmod.KIND_TEXT.get(kind, kind)}")
+
+
+def _learned(ip: str, fp: str | None, path: str | None, what: str) -> None:
+    """外面來的一筆有沒有符合攻擊者筆記裡家人開過的規則 → 安全巡查記一筆（同一條規則、同一個 IP 一天一筆）。"""
+    if not remotemod.is_outside(ip) or ip in guard.mine:
+        return
+    org = (guard.info.get(ip) or {}).get("org")
+    for r in notes.check(ip, fp, path, org):
+        hub.secwatch.add("rule", f"rule-{r['id']}-{ip}-{time.strftime('%Y%m%d')}", f"符合學到的規則：{notesmod.RULE_TYPES[r['type']]} {r['value'][:40]}",
+                         f"{ip}{f'（{org}）' if org else ''}{what}{f' {path[:80]}' if path else ''}。為什麼盯它：{r['why']}")
+
+
+def _trap_record(e: dict[str, Any], ua: str | None) -> None:
+    evidence.trap(e, ua)
+    _learned(e["ip"], e.get("fp"), e.get("path"), " 在陷阱裡叫了")
 
 
 guard.on_event = _on_guard_event
-trap.on_record = evidence.trap
+trap.on_record = _trap_record
+trap.extra_page = notes.bait
 if not recon.hits:  # 第一次：陷阱裡已經有的紀錄也拿來找跳板輪換
     recon.hits = [[e["t"], e["ip"], e["fp"]] for e in trap.events if e.get("fp")][-reconmod.HITS_MAX :]
 hub.secwatch.ai_home = lambda: _public_names() | {e.get("to") or "" for e in trap.events}  # 送給 Claude 前遮掉家裡的對外 IP、網址
@@ -248,6 +268,9 @@ def _ai_context(ips: list[str]) -> list[dict[str, Any]]:
                      tool=next((r["ua"][:80] for r in rows if r.get("ua")), None))
         if guard.blocked(ip):
             d["blocked_now"] = True
+        camps = notes.match({r["fp"] for r in rows if r.get("fp")}, {info["org"]} if info.get("org") else set(), {r["path"] for r in rows if r.get("path")})
+        if camps:
+            d["known_campaigns"] = [{k: c.get(k) for k in ("name", "what", "targets", "affects_home", "status")} for c in camps]
         g = next((g for g in groups if ip in g["ips"] or (info.get("org") and g["org"] == info.get("org"))), None)
         if g:
             d["slow_scouting_group"] = {"signals": [reconmod.SIGNAL_TEXT.get(x, x) for x in g["signals"]], "ips": g["nips"], "days": g["days"], "weeks": g["weeks"]}
@@ -256,6 +279,38 @@ def _ai_context(ips: list[str]) -> list[dict[str, Any]]:
 
 
 hub.secwatch.ai_context = _ai_context
+
+
+def _home_models() -> list[str]:
+    """家裡有的裝置型號和版本（給攻擊者筆記判斷會不會中；不送 IP、名稱）。"""
+    sw = hub.secwatch.s
+    out = [f"{x['what']} {x.get('ver') or ''}".strip() for x in (sw.get("versions") or {}).get("items") or [] if x.get("what")]
+    out += [f"Synology {n.get('model') or 'NAS'} DSM {n['version']}" for n in sw.get("nas") or [] if n.get("version")]
+    out += sorted({c["model"] for c in (sw.get("cve") or {}).get("items") or [] if c.get("model")})
+    return out + ["Raspberry Pi 5（Debian 12）上的家庭中控 App（自己寫的 FastAPI）", "攝影機（只在家裡網路、被擋上網）"]
+
+
+async def _notes_run() -> None:
+    """更新攻擊者筆記；新出現、對準家裡的行動記到安全巡查。"""
+    rows = [r for r in evidence.query(since=time.time() - notesmod.EVERY, limit=5000)
+            if r["kind"] != "login" and remotemod.is_outside(r["ip"]) and r["ip"] not in guard.mine]
+    groups = notesmod.summarize(rows, guard.info.get, guardmod.source_tag)
+    from . import secai  # noqa: PLC0415
+
+    home, names = set(_public_names()), hub.secwatch._ai_names()
+    try:
+        alerts = await notes.run(groups, _home_models(), lambda t: secai.redact(t, home, names))
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.info("更新攻擊者筆記失敗：%s", err)
+        return
+    for c in alerts:
+        hub.secwatch.add("campaign", f"camp-{c['id']}-{time.strftime('%Y%m%d')}", f"攻擊行動對準家裡：{c['name']}",
+                         "。".join(x for x in (c["what"], c["affects_why"], c["advice"]) if x))
+
+
+hub.secwatch.notes = notes
+notes.taken = lambda p: honeypotmod.page_for("GET", p) != "slow" or p in reconmod.TRIP_PATHS or p.startswith(("/api/", "/assets/")) or _real_api(p)
+hub.secwatch.notes_fn = _notes_run
 trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
 _FALSE_URL = re.compile(r"^(\S+) 叫我們去下載 (\S+?)（沒有去連")
 
@@ -3611,6 +3666,34 @@ async def secwatch_notify(body: dict = Body(...)) -> dict[str, Any]:
     except ValueError as err:
         raise HTTPException(400, str(err)) from err
     return hub.secwatch.status()
+
+
+@app.get("/api/secwatch/notes")
+async def secwatch_notes() -> dict[str, Any]:
+    """攻擊者筆記：這週的結論、每個攻擊行動（要什麼、打什麼、家裡會不會中）。"""
+    return notes.status()
+
+
+@app.post("/api/secwatch/notes/run")
+async def secwatch_notes_run() -> dict[str, Any]:
+    """現在更新攻擊者筆記（要先打開「請 Claude 看」；在背景跑，約一分鐘）。"""
+    if not (hub.secwatch.s.get("ai") or {}).get("on") or not hub.assistant.configured:
+        raise HTTPException(400, "要先打開「請 Claude 看每一筆紀錄」")
+    if notes.busy:
+        raise HTTPException(409, "正在更新")
+    hub._spawn(_notes_run())
+    await asyncio.sleep(0.2)
+    return notes.status()
+
+
+@app.post("/api/secwatch/notes/state")
+async def secwatch_notes_state(body: dict = Body(...)) -> dict[str, Any]:
+    """攻擊者筆記建議的規則、假頁面：{"id", "state": "on"/"off"}。"""
+    try:
+        notes.set_state(str(body.get("id") or ""), str(body.get("state") or ""))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    return notes.status()
 
 
 @app.post("/api/secwatch/run")

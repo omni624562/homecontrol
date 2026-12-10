@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GuardRows } from "@/components/guard-rows";
+import { AttackNotes } from "@/components/attack-notes";
 import { More, WhatIs } from "@/components/sec-ui";
 import { SecScore, type Score } from "@/components/sec-score";
 import { api } from "@/lib/api";
@@ -155,7 +156,7 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
             <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
               <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
               <span>看詳細</span>
-              <span className="min-w-0 truncate font-normal text-muted-foreground">數字、地圖、什麼時候來的、在找什麼、誰在敲門（{others.length} 個）、陷阱</span>
+              <span className="min-w-0 truncate font-normal text-muted-foreground">數字、地圖、什麼時候來的、在找什麼、誰在敲門（{others.length} 個）、攻擊者筆記、陷阱</span>
             </summary>
             <div className="mt-4 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -247,6 +248,8 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
                   <p><b>自動掃描</b>：不認識的單位，程式在網路上到處試。</p>
                 </WhatIs>
               </Box>
+
+              <AttackNotes />
               {tabs.find((t) => t.key === "out")?.node}
             </div>
           </details>

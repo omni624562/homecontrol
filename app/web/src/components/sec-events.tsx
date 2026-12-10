@@ -14,7 +14,7 @@ interface Data { kinds: { id: string; label: string }[]; findings: Finding[]; ba
 interface Row { t: number; ip: string; kind: string; path?: string; method?: string; device?: string }
 
 type Sev = "high" | "mid" | "low";
-const SEV: Record<string, Sev> = { trap: "high", tripwire: "high", host: "high", night_in: "high", recon: "mid", loiter: "mid", nights: "mid", cve: "mid", callout: "low", ports: "low" };
+const SEV: Record<string, Sev> = { trap: "high", tripwire: "high", host: "high", campaign: "high", night_in: "high", recon: "mid", loiter: "mid", nights: "mid", cve: "mid", callout: "low", ports: "low" };
 const SEV_UI: Record<Sev, [string, string]> = {
   high: ["高", "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"],
   mid: ["中", "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"],
@@ -30,6 +30,7 @@ const ADVICE: Record<string, string> = {
   nights: "同一個人好幾個晚上出現：看錄影，需要的話留著當證據。",
   cve: "把這台裝置更新到最新版就會補好。",
   callout: "被擋上網的裝置突然一直往外連：看是哪一台，需要的話先拔掉。",
+  campaign: "這是 Claude 從整週的紀錄整理出來的：有一夥人在打家裡有的型號。照建議更新那台裝置；詳細在 外面的人 → 看詳細 → 攻擊者筆記。",
   ports: "用不到的話，在那台裝置上關掉，或只讓特定電腦連。",
 };
 const AI_UI = { real: "要注意", false: "應該是誤報", unsure: "不確定" } as const;
