@@ -44,6 +44,7 @@ KINDS = {
     "tripwire": "有人碰了絆線",
     "recon": "有人在慢慢偵察",
     "host": "樹莓派上有變動（可能被闖進來）",
+    "campaign": "攻擊行動對準家裡的裝置",
 }
 RECON_FIND = ("trip", "app", "relay", "return", "grow")  # 「知道網址的陌生人」太多，只在畫面上列，不記成一筆
 OSV = "https://api.osv.dev/v1"
@@ -301,6 +302,8 @@ class SecWatch:
         self.ai_error: str | None = None
         self._ai_busy = False
         self.recon_fn: Any = None  # 主程式接上：現在看得到的慢慢偵察樣子
+        self.notes: Any = None  # 主程式接上：攻擊者筆記（attacknotes.py）
+        self.notes_fn: Any = None  # 主程式接上：更新攻擊者筆記（每週一次）
         self.ai_context: Any = None  # 主程式接上：紀錄裡外面的 IP 以前做過什麼（證據、慢慢偵察、網路業者）
         self.tor_fn: Any = None  # 主程式接上（Recon）：每天更新一次 Tor 出口清單
         self._tor_busy = False
@@ -580,6 +583,9 @@ class SecWatch:
             self.hub._spawn(self._tor())
         if self.recon_fn and int(now) // 60 % 60 == 7:
             self._recon()
+        if (self.notes_fn and self.notes and int(now) // 60 % 60 == 17 and up > 600 and (self.s.get("ai") or {}).get("on")
+                and self.hub.assistant.configured and self.notes.due()):
+            self.hub._spawn(self.notes_fn())
 
     # ---- 樹莓派上的痕跡（hoststatus.timer 用 root 每 5 分鐘讀一次） ----
     def _host(self) -> None:
