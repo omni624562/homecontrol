@@ -297,7 +297,8 @@ async def _notes_run() -> None:
     groups = notesmod.summarize(rows, guard.info.get, guardmod.source_tag)
     from . import secai  # noqa: PLC0415
 
-    home, names = set(_public_names()), hub.secwatch._ai_names()
+    home, names = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else _public_names()), hub.secwatch._ai_names()  # 家裡的網址和對外 IP（陷阱記到的 to）
+    home |= {r["host"] for r in rows if r.get("host")}  # 對方敲的位址＝家裡的對外 IP 或網址
     try:
         alerts = await notes.run(groups, _home_models(), lambda t: secai.redact(t, home, names))
     except Exception as err:  # noqa: BLE001

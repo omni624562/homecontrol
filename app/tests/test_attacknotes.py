@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
 from plughub import attacknotes as an
@@ -156,3 +157,22 @@ def test_api_bait_page_and_rule_record(app_module, monkeypatch):
     assert r.status_code == 200 and "=" in r.text  # 假的設定檔（裡面是假密碼）
     assert any(a[0] == "rule" and "/wp-config.php.bak" in a[3] and "在找設定檔" in a[3] for a in added)
     assert m.notes.s["baits"][0]["hits"] == 1
+
+
+def test_notes_run_hides_home_ip(app_module, monkeypatch):
+    """送給 Claude 之前：家裡的對外 IP（對方敲的位址、陷阱記到的）和網址都遮掉。"""
+    m = app_module
+    home_ip = "198.51.100.7"
+    rows = [{"t": 1797000000, "ip": "203.0.113.9", "kind": "trap", "path": "/", "ua": "x", "fp": "f1", "host": home_ip,
+             "extra": {"urls": [f"https://{home_ip}:9443/"]}}]
+    monkeypatch.setattr(m.evidence, "query", lambda **k: rows)
+    monkeypatch.setattr(m.remotemod, "is_outside", lambda h, *a: h == "203.0.113.9")
+    monkeypatch.setattr(m.hub.secwatch, "ai_home", lambda: {"home.example.org"})
+    seen = {}
+
+    async def fake_run(groups, models, redact):
+        seen["text"] = redact(json.dumps(groups, ensure_ascii=False))
+        return []
+    monkeypatch.setattr(m.notes, "run", fake_run)
+    asyncio.run(m._notes_run())
+    assert home_ip not in seen["text"] and "家裡" in seen["text"]
