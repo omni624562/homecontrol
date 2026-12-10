@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useOutside } from "@/lib/logout";
 import { track } from "@/lib/usage";
 import { TodoBanner, TodoBell, useTodos } from "@/components/todo-card";
 import { SummaryCard } from "@/components/clip-player";
@@ -131,6 +132,7 @@ function HomeSkeleton() {
 
 export function HomePage() {
   const { state, failed, isOn, setPower, now } = useHub();
+  const away = useOutside();  // 在外面：網路裝置（誰在家的細節）是管理頁，打不開，就不放連結
   const ask = useAsk();
   useTick(30000);
   const [device, setDevice] = useState<string | null>(null);
@@ -435,7 +437,7 @@ export function HomePage() {
     it("bus", Bus, <><span className="tech-item-sub !ml-0">{soonList[0][0]}</span><b>{soonList[0][1] < 60 ? "進站" : Math.round(soonList[0][1] / 60)}</b>{soonList[0][1] >= 60 && <small>分</small>}</>,
       { onClick: () => setSheet("bus"), title: soonList.map(([n, sec]) => `${n} ${busEta(sec)}`).join("・") });
   if (people.length > 0)
-    it("pp", HomeIcon, <><b>{home}</b><small>人</small>{arrived && fun && <WalkIn />}</>, { href: "#net", tone: home ? "ok" : undefined, title: home ? `${home} 人在家` : "都出門了" });
+    it("pp", HomeIcon, <><b>{home}</b><small>人</small>{arrived && fun && <WalkIn />}</>, { href: away ? undefined : "#net", tone: home ? "ok" : undefined, title: home ? `${home} 人在家` : "都出門了" });
   if (roadOutages[0]) {
     const d0 = new Date(roadOutages[0].start);
     it("out", roadOutages[0].kind === "power" ? Zap : Droplets, <><b>{d0.getMonth() + 1}/{d0.getDate()}</b><span className="tech-item-sub">{roadOutages[0].kind === "power" ? "停電" : "停水"}{roadOutages.length > 1 ? ` 等 ${roadOutages.length} 件` : ""}</span></>,
