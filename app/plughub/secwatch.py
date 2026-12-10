@@ -474,10 +474,10 @@ class SecWatch:
         return [{"title": secai.redact(f["title"].removeprefix("誤報："), home, names)[:120], "detail": secai.redact(f["detail"], home, names)[:300],
                  "family_says": MARK_TEXT[f["mark"]["v"]]} for f in got]
 
-    def _context(self, f: dict[str, Any]) -> dict[str, Any]:
+    def _context(self, f: dict[str, Any], home: set[str] = frozenset()) -> dict[str, Any]:
         """給 Claude 的前後文：同一個來源以前的紀錄和 Claude、家人的判斷；樹莓派變動前後自己做的事；外面的 IP 以前做過什麼。"""
         ctx: dict[str, Any] = {}
-        ips = set(_OUT_IP.findall(f["title"] + " " + f["detail"]))
+        ips = set(_OUT_IP.findall(f["title"] + " " + f["detail"])) - set(home)  # 家裡自己的對外 IP 不算來源
         same = [x for x in self.s["findings"] if x is not f and x["t"] < f["t"] and (x["title"].removeprefix("預告過：").removeprefix("自己的改動：") == f["title"]
                                                                                    or any(ip in x["detail"] for ip in ips))][-4:]
         if same:
@@ -533,7 +533,7 @@ class SecWatch:
         self._ai_busy = True
         try:
             home, names = set(self.ai_home() if self.ai_home else ()), self._ai_names()
-            ctx = secai.redact(json.dumps(self._context(f), ensure_ascii=False), home, names)
+            ctx = secai.redact(json.dumps(self._context(f, home), ensure_ascii=False), home, names)
             got, usd = await secai.judge(self.hub.assistant, KINDS.get(f["kind"], f["kind"]), secai.redact(f["title"], home, names), secai.redact(f["detail"], home, names),
                                          self._examples(f["kind"], home, names, f), ctx if ctx != "{}" else None)
             f["ai"] = {**got, "t": round(time.time()), "usd": round(usd, 4)}
