@@ -75,9 +75,13 @@ def test_host_diff():
     assert host_diff(base, same, {"tcp 22", "tcp 8443"}) == []
     cur = dict(base, keys={"/home/nan/.ssh/authorized_keys": ["me abc", "evil def"]}, users=["nan", "root", "bob"], ports=["tcp 22", "tcp 8443", "tcp 4444"],
                cron={"/var/spool/cron/crontabs/nan": "x"}, units={"a.service": "2"}, container=["A /tmp2/x"], self="s2")
-    titles = [t for t, _ in host_diff(base, cur, {"tcp 22", "tcp 8443"})]
+    out = host_diff(base, cur, {"tcp 22", "tcp 8443"})
+    titles = [t for t, *_ in out]
     assert titles == ["樹莓派多了一把 SSH 金鑰", "樹莓派多了能登入的帳號", "樹莓派多了排程", "樹莓派的系統服務被改了", "樹莓派多開了埠",
                       "App 的容器裡有檔案被改了", "檢查樹莓派的那支程式被改了"]
+    assert [lv for *_, lv in out] == ["high", "high", "mid", "mid", "high", "high", "high"]  # 對外的新埠算嚴重
+    assert [it for _, _, it, _ in out] == [[], [], ["/var/spool/cron/crontabs/nan"], ["a.service"], ["tcp 4444"], [], ["self"]]
+    assert host_diff(base, dict(base, ports=["tcp 22", "tcp 4173 本機"]), {"tcp 22"})[0][3] == "mid"  # 只開在本機的
 
 
 def _client(mod, addr, base):

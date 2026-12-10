@@ -213,9 +213,71 @@ def _sha(path: Path) -> str | None:
         return None
 
 
-def tripwire() -> dict:
+DPKG_LOG = Path("/var/log/dpkg.log")
+_DPKG_ACTS = {"install": 3, "upgrade": 3, "configure": 3, "remove": 3, "purge": 3, "status": 4}  # 套件名稱在第幾欄
+
+
+def dpkg_recent(since: float, path: Path = DPKG_LOG) -> set[str]:
+    """since 之後裝過、升級過、移除過的套件（dpkg.log）。系統自動更新改到的檔案靠這個認出來。"""
+    out: set[str] = set()
+    try:
+        lines = path.read_text(errors="replace").splitlines()[-5000:]
+    except OSError:
+        return out
+    for ln in lines:
+        f = ln.split()
+        col = _DPKG_ACTS.get(f[2]) if len(f) >= 4 else None
+        if col is None or len(f) <= col:
+            continue
+        try:
+            t = datetime.strptime(f"{f[0]} {f[1]}", "%Y-%m-%d %H:%M:%S").timestamp()
+        except ValueError:
+            continue
+        if t >= since:
+            out.add(f[col].split(":")[0])
+    return out
+
+
+def dpkg_owner(path: str) -> set[str]:
+    """這個檔案是哪些套件裝的（dpkg -S）；不是套件的檔案就空的。"""
+    rc, out = sh(["dpkg", "-S", path], timeout=10)
+    if rc != 0:
+        return set()
+    pkgs = out.splitlines()[0].rsplit(": ", 1)[0] if out else ""
+    return {x.strip().split(":")[0] for x in pkgs.split(",") if x.strip()}
+
+
+def from_claude(pid: int, depth: int = 30) -> bool:
+    """這個程式是不是 Claude 的工作階段開的（往上找父程式，有 claude 就算）。"""
+    for _ in range(depth):
+        if pid <= 1:
+            return False
+        try:
+            if "claude" in Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").lower():
+                return True
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+    return False
+
+
+def same_as_git(path: Path) -> str | None:
+    """這個檔案跟 git 最新版本一模一樣 → 版本號（表示是跟著 App 更新的）；不一樣就 None。
+    git 用 nan 的身分跑、關掉 hooks 和 fsmonitor：不讓 repo 裡的設定拿到 root。"""
+    git = ["runuser", "-u", "nan", "--", "git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", str(path.parent)]
+    rc, _ = sh(git + ["diff", "--quiet", "HEAD", "--", path.name], timeout=15)
+    if rc != 0:
+        return None
+    rc, out = sh(git + ["rev-parse", "--short", "HEAD"], timeout=15)
+    return out.strip() or "?" if rc == 0 else None
+
+
+def tripwire(since: float | None = None) -> dict:
     """被闖進來時會留下的痕跡（安全巡查比對前後兩次，有變就記一筆）：
-    SSH 金鑰、能登入的帳號、sudo 設定、開著的埠、排程、自己裝的系統服務、App 容器裡被改的檔案。"""
+    SSH 金鑰、能登入的帳號、sudo 設定、開著的埠、排程、自己裝的系統服務、App 容器裡被改的檔案。
+    why：看得出是誰改的那幾項 → 原因（系統自動更新、跟著 App 更新、Claude 開的埠）。金鑰、帳號、容器不給原因，一律要人看。"""
+    why: dict = {}
+    since = since or time.time() - 600
     out: dict = {}
     keys: dict = {}
     homes = [Path("/root")] + sorted(p for p in Path("/home").glob("*") if p.is_dir())
@@ -236,7 +298,7 @@ def tripwire() -> dict:
     sudo = [Path("/etc/sudoers")] + sorted(Path("/etc/sudoers.d").glob("*"))
     out["sudo"] = {str(p): _sha(p) for p in sudo if p.is_file()}
     ports = set()
-    for ln in sh(["ss", "-Hlntu"])[1].splitlines():
+    for ln in sh(["ss", "-Hlntup"])[1].splitlines():
         f = ln.split()
         if len(f) < 5:
             continue
@@ -244,7 +306,11 @@ def tripwire() -> dict:
         if not port.isdigit() or int(port) >= 32768:
             continue
         local = addr in ("127.0.0.1", "[::1]") or addr.startswith("127.")
-        ports.add(f"{f[0]} {port}{' 本機' if local else ''}")
+        name = f"{f[0]} {port}{' 本機' if local else ''}"
+        ports.add(name)
+        pid = ln.split("pid=", 1)[1].split(",", 1)[0] if "pid=" in ln else ""
+        if local and pid.isdigit() and from_claude(int(pid)):  # 只認只開在本機的；對外的埠一律要人看
+            why[name] = "Claude 的工作階段開的"
     out["ports"] = sorted(ports)
     cron = [Path("/etc/crontab")] + sorted(Path("/etc/cron.d").glob("*")) + sorted(Path("/var/spool/cron/crontabs").glob("*"))
     out["cron"] = {str(p): _sha(p) for p in cron if p.is_file()}
@@ -252,6 +318,18 @@ def tripwire() -> dict:
     units += sorted(p for h in homes for p in (h / ".config/systemd/user").glob("*") if p.suffix in (".service", ".timer") and p.is_file())
     out["units"] = {(p.name if p.parent == Path("/etc/systemd/system") else str(p)): _sha(p) for p in units}
     out["self"] = _sha(Path(__file__))  # 這支用 root 跑：被改就等於有人拿到 root
+    ver = same_as_git(Path(__file__))
+    if ver:
+        why["self"] = f"跟著 App 更新（版本 {ver}）"
+    recent = dpkg_recent(since - 120)
+    if recent:  # 只在這 5 分鐘有裝更新時才查是哪個套件的檔案
+        for what in ("sudo", "cron", "units"):
+            for key in out[what]:
+                path = key if key.startswith("/") else f"/etc/systemd/system/{key}"
+                pkgs = dpkg_owner(path) & recent
+                if pkgs:
+                    why[key] = f"系統自動更新（{'、'.join(sorted(pkgs))}）"
+    out["why"] = why
     rc, diff = sh(["docker", "diff", "plughub"])
     if rc == 0:
         base = {"/backup", "/keys", "/keys/router", "/data"}
@@ -267,7 +345,7 @@ def main() -> int:
         pass
     data = {"at": time.time(), "pi": pi(), "jetson": jetson()}
     try:
-        data["tripwire"] = tripwire()
+        data["tripwire"] = tripwire(prev.get("at"))
     except Exception as err:  # noqa: BLE001
         data["tripwire"] = {"error": str(err)[:200]}
     ag = prev.get("adguard") or {}

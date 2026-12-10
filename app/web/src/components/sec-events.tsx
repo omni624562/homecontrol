@@ -8,7 +8,8 @@ import { EVIDENCE_KIND, outsideIp, whenFull, whenShort } from "@/lib/sec-kinds";
 // 安全頁「事件」分頁：左邊時間軸、右邊這一筆的詳情（發生經過、Claude 的看法、怎麼處理、標真的／誤報）。
 // 資料是安全巡查的紀錄（後端 plughub/secwatch.py）；發生經過從證據資料庫查同一個 IP
 
-interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; bg?: boolean; ai?: { v: "real" | "false" | "unsure"; text: string }; mark?: { v: "real" | "false"; by?: string } }
+interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; bg?: boolean; sev?: Sev; ai?: { v: "real" | "false" | "unsure"; text: string }; mark?: { v: Mark; by?: string } }
+type Mark = "real" | "false" | "drill";
 interface Data { kinds: { id: string; label: string }[]; findings: Finding[]; background?: Finding[] }
 interface Row { t: number; ip: string; kind: string; path?: string; method?: string; device?: string }
 
@@ -22,7 +23,7 @@ const SEV_UI: Record<Sev, [string, string]> = {
 const ADVICE: Record<string, string> = {
   trap: "對方在假的登入頁裡，碰不到真的 App。有用到假密碼的話，可以到「陷阱與偵察」寫檢舉信。",
   tripwire: "正常使用不會碰到絆線。是家裡的裝置的話，先看是哪一台、最近裝了什麼。",
-  host: "想一下最近有沒有自己或 Claude 在樹莓派上裝東西、改設定；想不起來就要查。",
+  host: "系統更新、App 更新、Claude 開的埠會自動認出來，不會出現在這裡。這一筆沒人預告過：想不起來是誰做的，就當成有人闖進來，先拔掉樹莓派的網路線，再找 Claude 一起查。",
   night_in: "先看錄影確認是誰。不認得的話，檢查門鎖和其他攝影機。",
   recon: "對方還在外面試探，沒有進來。不用處理；同一個來源一直回來的話，可以到「外面」看它試了什麼。",
   loiter: "看錄影確認是誰。常出現的話，留意是不是同一個人。",
@@ -33,7 +34,7 @@ const ADVICE: Record<string, string> = {
 };
 const AI_UI = { real: "要注意", false: "應該是誤報", unsure: "不確定" } as const;
 type Filter = "todo" | "real" | "done" | "all";
-const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的", "real"] : f.mark?.v === "false" ? ["誤報", "done"] : f.bg ? ["原本就這樣", "done"] : ["待處理", "todo"]);
+const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的", "real"] : f.mark?.v === "false" ? ["誤報", "done"] : f.mark?.v === "drill" ? ["演習", "done"] : f.bg ? ["原本就這樣", "done"] : ["待處理", "todo"]);
 const keyOf = (f: Finding) => `${f.t}|${f.title}`;
 
 export function SecEvents() {
@@ -54,11 +55,11 @@ export function SecEvents() {
   const list = filter === "all" ? all : all.filter((f) => state(f)[1] === filter);
   const cur = list.find((f) => keyOf(f) === sel) || list[0] || null;
   const label = Object.fromEntries(d.kinds.map((k) => [k.id, k.label]));
-  const mark = async (f: Finding, v: "real" | "false") => {
+  const mark = async (f: Finding, v: Mark) => {
     setBusy(true);
     try {
       setD(await api<Data>("POST", "/api/secwatch/mark", { t: f.t, title: f.title, v: f.mark?.v === v ? null : v }));
-      toast.success(f.mark?.v === v ? "好，取消標記" : v === "real" ? "好，記成真的" : "好，記成誤報");
+      toast.success(f.mark?.v === v ? "好，取消標記" : v === "real" ? "好，記成真的" : v === "drill" ? "好，記成演習" : "好，記成誤報");
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
     } finally {
@@ -84,7 +85,7 @@ export function SecEvents() {
           <ol className="min-w-0 overflow-hidden rounded-xl border bg-card">
             {list.map((f) => {
               const on = cur !== null && keyOf(f) === keyOf(cur);
-              const sev = SEV[f.kind] || "low";
+              const sev = f.sev || SEV[f.kind] || "low";
               return (
                 <li key={keyOf(f)} className="border-b last:border-b-0">
                   <button type="button" aria-expanded={on} onClick={() => setSel(keyOf(f))}
@@ -110,7 +111,7 @@ export function SecEvents() {
   );
 }
 
-function Detail({ f, kind, busy, onMark }: { f: Finding; kind: string; busy: boolean; onMark: (v: "real" | "false") => void }) {
+function Detail({ f, kind, busy, onMark }: { f: Finding; kind: string; busy: boolean; onMark: (v: Mark) => void }) {
   const ip = outsideIp(f.detail);
   const [rows, setRows] = useState<Row[] | null>(null);
   useEffect(() => {
@@ -120,7 +121,7 @@ function Detail({ f, kind, busy, onMark }: { f: Finding; kind: string; busy: boo
     api<{ rows: Row[] }>("GET", `/api/evidence?ip=${encodeURIComponent(ip)}`).then((r) => { if (live) setRows(r.rows.slice(0, 8).reverse()); }).catch(() => {});
     return () => { live = false; };
   }, [ip, f.t]);
-  const sev = SEV[f.kind] || "low";
+  const sev = f.sev || SEV[f.kind] || "low";
   const H = ({ children }: { children: string }) => <h4 className="mb-1 text-xs font-semibold text-muted-foreground">{children}</h4>;
   return (
     <div className="space-y-4 p-4 sm:p-5">
@@ -161,14 +162,14 @@ function Detail({ f, kind, busy, onMark }: { f: Finding; kind: string; busy: boo
       )}
       <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
         <H>建議怎麼處理</H>
-        <p className="text-sm leading-relaxed">{f.mark?.v === "false" ? "已經標成誤報，不用處理。" : ADVICE[f.kind] || "看過之後，標成「真的」或「誤報」。"}</p>
+        <p className="text-sm leading-relaxed">{f.mark?.v === "false" ? "已經標成誤報，不用處理。" : f.mark?.v === "drill" ? "這是故意測試偵測器的演習，不用處理。" : ADVICE[f.kind] || "看過之後，標成「真的」或「誤報」。"}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-muted-foreground">{f.mark?.by === "auto" ? "系統確認：" : "這一筆是"}</span>
-        {(["real", "false"] as const).map((v) => (
+        {([...(["real", "false"] as const), ...(f.mark?.v === "drill" ? (["drill"] as const) : [])] as Mark[]).map((v) => (
           <button key={v} type="button" aria-pressed={f.mark?.v === v} disabled={busy} onClick={() => onMark(v)}
             className={cn("min-h-10 rounded-full border px-5 text-sm font-semibold", f.mark?.v === v ? (v === "real" ? "border-red-600 bg-red-600 text-white" : "border-foreground bg-foreground text-background") : "hover:bg-muted")}>
-            {v === "real" ? "真的" : "誤報"}
+            {v === "real" ? "真的" : v === "drill" ? "演習" : "誤報"}
           </button>
         ))}
         {f.mark && <span className="text-xs text-muted-foreground">再按一次取消</span>}
