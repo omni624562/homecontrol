@@ -521,6 +521,19 @@ PROOF_PATHS = {"/api/auth/proof/challenge", "/api/auth/proof"}  # 用裝置金�
 PASSKEY_BOOT = {"/api/passkeys", "/api/passkeys/register/options", "/api/passkeys/register"}
 BROWSER_ASKS = {"/favicon.ico", "/robots.txt", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"}  # 瀏覽器自己會來要的，沒有也不算猜網址
 HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff", "/matterbridge"}  # 從外面不能配對、不能要配對碼、不能開 Matterbridge 管理頁
+# 管理用的（安全、網路、裝置權限、系統、Claude 設定）：只能在家裡 Wi-Fi 或 VPN 用；外面就算過關了也不給
+ADMIN_PREFIXES = ("/api/secwatch", "/api/evidence", "/api/guard", "/api/trap", "/api/recon", "/api/dnsflow", "/api/netwatch",
+                  "/api/net", "/api/backup", "/api/devices", "/api/remote", "/api/setup", "/api/discover", "/api/matter",
+                  "/api/kasa/auth", "/api/tls")
+ADMIN_EXACT = {"/api/assistant", "/api/evidence.csv"}
+ADMIN_OPEN = {"/api/tls/ca.crt", "/api/net/plug-health"}  # 根憑證公開；插座連線狀況是日常的
+
+
+def admin_only(path: str) -> bool:
+    """這個位址是不是管理用的（外面不能用，要在家裡或連 VPN）。"""
+    if path in ADMIN_OPEN:
+        return False
+    return path in ADMIN_EXACT or any(path == p or path.startswith(p + "/") for p in ADMIN_PREFIXES)
 
 
 def _is_local(request: Request) -> bool:
@@ -640,6 +653,8 @@ async def require_pairing(request: Request, call_next):
         if not opening and (request.method != "GET" or path == "/api/auth/active") and path != "/api/auth/logout" and passkeys.touch(device):
             auth.save()
         request.state.device = device
+        if admin_only(path):
+            return JSONResponse({"detail": "這是管理用的，只能在家裡或連 VPN 用", "outside": True, "admin": True}, status_code=403)
     elif guarded and path not in OPEN_PATHS and not _is_local(request):
         device = auth.check(token)
         if device and request.client:

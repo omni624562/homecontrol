@@ -9,6 +9,8 @@ import { PageMenu } from "@/components/context-menu";
 import { useLook } from "@/lib/look";
 import { track } from "@/lib/usage";
 import { useAutoUpdate } from "@/lib/auto-update";
+import { ADMIN_AWAY, ADMIN_TABS, useOutside } from "@/lib/logout";
+import { AdminAway } from "@/components/admin-away";
 
 // 首頁以外的頁面用到才載入（首頁比較快出現）；首頁出來後趁空檔先載好，切換時就不用等
 const load = {
@@ -49,11 +51,12 @@ export default function App() {
   }, [look]);
   useEffect(() => { track(tab); }, [tab]);
   useAutoUpdate();
+  const away = useOutside();
   const Page = tab in PAGES ? PAGES[tab as keyof typeof load] : null;
   return (
     <AskProvider>
       <AppShell tab={tab}>
-        {Page ? <Suspense fallback={<div className="min-h-[60vh]" />}><Page /></Suspense> : <HomePage />}
+        {away && ADMIN_TABS.has(tab) ? <AdminAway text={ADMIN_AWAY} /> : Page ? <Suspense fallback={<div className="min-h-[60vh]" />}><Page /></Suspense> : <HomePage />}
       </AppShell>
       <FxLayer />
       <Standby />

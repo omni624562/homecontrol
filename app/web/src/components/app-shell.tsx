@@ -1,4 +1,4 @@
-import { logout, useOutside } from "@/lib/logout";
+import { ADMIN_TABS, logout, useOutside } from "@/lib/logout";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { BarChart3, Cctv, Home, LogOut, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Wifi, Zap } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
@@ -23,6 +23,12 @@ export const TABS = [
 ] as const;
 
 const href = (t: (typeof TABS)[number]) => `#${t.key}`;
+
+// 從外面連的時候，管理用的頁面不放在選單裡
+function useTabs() {
+  const away = useOutside();
+  return away ? TABS.filter((t) => !ADMIN_TABS.has(t.key)) : TABS;
+}
 
 // 左側選單收合成只有圖示（存在這台裝置上）；沒選過的話，科技感預設收合、原本的外觀預設展開
 const RAIL = "rail";
@@ -81,6 +87,7 @@ function Logo() {
 function MobileMenu({ tab, status }: { tab: string; status: ReactNode }) {
   const open = useMenu();
   const away = useOutside();
+  const tabs = useTabs();
   useEffect(() => {
     const close = () => setMenu(false);
     addEventListener("hashchange", close);
@@ -100,7 +107,7 @@ function MobileMenu({ tab, status }: { tab: string; status: ReactNode }) {
           </div>
         </div>
         <nav className="flex flex-col gap-1 overflow-y-auto" aria-label="全部頁面">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <a
               key={t.key}
               href={href(t)}
@@ -140,8 +147,9 @@ function LogoutRow({ onDone, mini }: { onDone?: () => void; mini?: boolean }) {
 function BottomTabs({ tab }: { tab: string }) {
   const open = useMenu();
   const chosen = useBarTabs();
-  const bar = TABS.filter((t) => chosen.includes(t.key));
-  const more = TABS.filter((t) => !chosen.includes(t.key));
+  const tabs = useTabs();
+  const bar = tabs.filter((t) => chosen.includes(t.key));
+  const more = tabs.filter((t) => !chosen.includes(t.key));
   const inMore = more.some((t) => t.key === tab);
   const away = useOutside();
   const item = "flex h-16 flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted-foreground transition-colors active:bg-muted";
@@ -190,6 +198,7 @@ export function AppShell({ tab: raw, children }: { tab: string; children: ReactN
   const mini = useRail();
   const nav = useNavStyle();
   const away = useOutside();
+  const tabs = useTabs();
   const connText = connected ? "已連線" : state ? "重新連線中…" : "連線中…";
   const statusEl = (small: boolean) => (
     <div className={cn("flex items-center gap-2 text-sm text-muted-foreground", small && "justify-center")} role="status" title={small ? connText : undefined}>
@@ -212,7 +221,7 @@ export function AppShell({ tab: raw, children }: { tab: string; children: ReactN
           )}
         </div>
         <nav className="flex flex-col gap-1" aria-label="主選單">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <a
               key={t.key}
               href={href(t)}

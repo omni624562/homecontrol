@@ -13,6 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { PageHeader, TABS } from "@/components/app-shell";
+import { ADMIN_AWAY, useOutside } from "@/lib/logout";
+import { AdminAway } from "@/components/admin-away";
 import { AskSetup, fmtUsd, useAsk } from "@/components/ask-sheet";
 import { CloudSheet, cloudBound } from "@/components/cloud-sheet";
 import { Sheet } from "@/components/responsive-sheet";
@@ -1403,7 +1405,11 @@ function useSettingsView(ready: boolean): string {
   return view;
 }
 
+// 從外面連的時候不給看的分類（管理用的，要在家裡或連 VPN）
+const ADMIN_CATS = new Set<string>(["devices", "system"]);
+
 function SettingsHome({ view, go, state }: { view: string; go: (to: string) => void; state: HubState }) {
+  const away = useOutside();
   const [q, setQ] = useState("");
   const setup = useSetup();
   const [rec, setRec] = useState<{ configured: boolean; cams?: Record<string, { recording: boolean }> } | null>(null);
@@ -1458,7 +1464,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
             </button>
           )}
           <div className="grid gap-2">
-            {CATS.map((c) => {
+            {CATS.filter((c) => !(away && ADMIN_CATS.has(c.key))).map((c) => {
               const ch = chip[c.key];
               return (
                 <button key={c.key} type="button" onClick={() => go(c.key)} aria-current={view === c.key ? "page" : undefined}
@@ -1522,6 +1528,7 @@ function PrivacyView({ go }: { go: (to: string) => void }) {
 
 export function SettingsPage() {
   const look = useLook();
+  const away = useOutside();
   const { state: hubState } = useHub();
   const view = useSettingsView(!!hubState);
   const navStyle = useNavStyle();
@@ -1685,7 +1692,7 @@ export function SettingsPage() {
     notify: notifyCard,
     cam: <CameraLinkCard />,
     home: <>{powerCard}{devCard}</>,
-    services: <><PrivacyView go={go} /><AskCard /><GoogleCard />{lifeCard}</>,
+    services: <><PrivacyView go={go} />{!away && <AskCard />}<GoogleCard />{lifeCard}</>,
     look: lookCard,
     system: (
       <>
@@ -1700,7 +1707,7 @@ export function SettingsPage() {
       </>
     ),
   };
-  const content = view === "setup" ? <SetupCard /> : view in cards ? cards[view as CatKey] : null;
+  const content = away && ADMIN_CATS.has(view) ? <AdminAway text={ADMIN_AWAY} /> : view === "setup" ? <SetupCard /> : view in cards ? cards[view as CatKey] : null;
   const title = view === "setup" ? "設定進度" : CATS.find((c) => c.key === view)?.title;
 
   return (
