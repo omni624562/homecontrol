@@ -163,3 +163,31 @@ def test_expect_api_local_only_and_limits(watch, app_module):
     r = TestClient(app_module.app, base_url="https://hub:8443").post("/api/secwatch/expect", json={"what": "port", "value": "4173", "why": "x"})
     assert r.status_code in (401, 403)
     watch.s["expect"].clear()
+
+
+def test_context_sent_with_record(watch, monkeypatch):
+    """前後文：同一個 IP 以前的紀錄和判斷、外面 IP 的歷史（從主程式來），一起送給 Claude，家裡的位址一樣遮掉。"""
+    watch.set_ai(True)
+    watch.add("recon", "k1", "有人在慢慢偵察：跳板輪換", "5.5.5.5 從 3 個網路來")
+    watch.s["findings"][0]["mark"] = {"v": "false", "by": "user", "t": 1}
+    watch.s["findings"][0]["ai"] = {"v": "real", "text": "x"}
+    watch.s["findings"][0]["t"] -= 100
+    watch.add("trap", "k2", "有人拿陷阱裡的假密碼回來用", "5.5.5.5 用了假密碼，連 9.9.9.9")
+    asked = []
+    monkeypatch.setattr(watch, "ai_context", lambda ips: asked.append(ips) or [{"ip": "5.5.5.5", "network": "Evil Net", "days": 4, "home": "9.9.9.9"}])
+    FakeClient.reply = {"verdict": "real", "text": "同一夥人"}
+    asyncio.run(watch._ai())
+    msg = FakeClient.seen[-1]["messages"][0]["content"]
+    assert asked == [["5.5.5.5"]]
+    assert "<context>" in msg and "Evil Net" in msg and "earlier_records" in msg and "誤報" in msg and "9.9.9.9" not in msg
+
+
+def test_context_for_host_changes(watch):
+    """樹莓派變動：前後兩小時內自己做的改動、演習、預告、App 重新啟動時間。"""
+    watch.add("host", "h1", "自己的改動：樹莓派的系統服務被改了", "a.service。看得出是系統自動更新（systemd）", bg=True)
+    watch.add("host", "h2", "樹莓派多了排程", "/var/spool/cron/crontabs/nan")
+    watch.s["findings"][-1]["mark"] = {"v": "drill", "by": "user", "t": 1}
+    watch.add("host", "h3", "樹莓派多了系統服務", "x.service")
+    ctx = watch._context(watch.s["findings"][-1])
+    assert [x["title"] for x in ctx["own_changes_nearby"]] == ["自己的改動：樹莓派的系統服務被改了", "樹莓派多了排程"]
+    assert ctx["own_changes_nearby"][1]["drill"] and "app_restarted" in ctx and "outside_sources" not in ctx

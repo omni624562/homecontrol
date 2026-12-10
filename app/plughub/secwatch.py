@@ -177,16 +177,18 @@ def expected(expects: list[dict[str, Any]], title: str, new_ports: list[str], at
 
 
 def folded(f: dict[str, Any]) -> bool:
-    """收在「原本就這樣、或確認是誤報的」：原本就這樣的，或家人標成誤報的。"""
-    return bool(f.get("bg")) or (f.get("mark") or {}).get("v") == "false"
+    """收在「原本就這樣、或確認是誤報的」：原本就這樣的，或標成誤報、演習的。"""
+    return bool(f.get("bg")) or (f.get("mark") or {}).get("v") in ("false", "drill")
 
 
+MARK_TEXT = {"real": "真的", "false": "誤報", "drill": "演習"}
+_OUT_IP = re.compile(r"\b(?!10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)(?:\d{1,3}\.){3}\d{1,3}\b")
 MARK_MIN = 5  # 一類要標滿幾筆才給「準不準」的建議
 
 
 def accuracy(findings: list[dict[str, Any]], kind: str) -> dict[str, Any]:
     """這一類被標過幾筆、其中幾筆誤報，和要不要開通知的建議（ok 夠準／bad 誤報多／wait 還在觀察）。"""
-    marks = [f["mark"]["v"] for f in findings if f["kind"] == kind and f.get("mark")]
+    marks = [f["mark"]["v"] for f in findings if f["kind"] == kind and (f.get("mark") or {}).get("v") in ("real", "false")]  # 演習不算
     n, bad = len(marks), marks.count("false")
     advice = "bad" if n >= 2 and bad / n > 0.5 else "ok" if n >= MARK_MIN and bad / n <= 0.2 else "wait"
     return {"marked": n, "false": bad, "advice": advice}
@@ -299,6 +301,7 @@ class SecWatch:
         self.ai_error: str | None = None
         self._ai_busy = False
         self.recon_fn: Any = None  # 主程式接上：現在看得到的慢慢偵察樣子
+        self.ai_context: Any = None  # 主程式接上：紀錄裡外面的 IP 以前做過什麼（證據、慢慢偵察、網路業者）
         self.tor_fn: Any = None  # 主程式接上（Recon）：每天更新一次 Tor 出口清單
         self._tor_busy = False
 
@@ -308,8 +311,8 @@ class SecWatch:
         tmp.replace(self.path)
 
     # ---- 記一筆 ----
-    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high", where: str | None = None, bg: bool = False) -> bool:
-        """記一筆。bg：不是「發生了事」，是原本就這樣的狀況（第一次掃到就開著的埠、第一次查到的舊漏洞）→ 收在「原本就這樣」，不通知。"""
+    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high", where: str | None = None, bg: bool = False, sev: str | None = None) -> bool:
+        """記一筆。sev：同一類裡有輕重之分時，這一筆的嚴重程度（high/mid/low，畫面上的標籤），沒給就照類別。bg：不是「發生了事」，是原本就這樣的狀況（第一次掃到就開著的埠、第一次查到的舊漏洞）→ 收在「原本就這樣」，不通知。"""
         if key in self.s["keys"]:
             return False
         self.s["keys"] = (self.s["keys"] + [key])[-2000:]
@@ -320,6 +323,8 @@ class SecWatch:
             f["link"] = link
         if where:
             f["where"] = where
+        if sev:
+            f["sev"] = sev
         self.s["findings"] = (self.s["findings"] + [f])[-FIND_KEEP:]
         _LOGGER.info("安全巡查：%s・%s", title, detail)
         if self.s["notify"].get(kind) and not bg:
@@ -449,9 +454,9 @@ class SecWatch:
         return e
 
     def mark(self, t: int, title: str, v: str | None) -> None:
-        """家人標一筆是「真的」還是「誤報」（None＝取消）。標成誤報的收到下面，紀錄留著。"""
-        if v not in ("real", "false", None):
-            raise ValueError("只能標真的或誤報")
+        """家人標一筆是「真的」、「誤報」還是「演習」（故意測試偵測器的；None＝取消）。標成誤報的收到下面，紀錄留著。"""
+        if v not in ("real", "false", "drill", None):
+            raise ValueError("只能標真的、誤報或演習")
         f = next((f for f in self.s["findings"] if f["t"] == t and f["title"] == title), None)
         if f is None:
             raise ValueError("找不到這一筆")
@@ -467,7 +472,34 @@ class SecWatch:
 
         got = [f for f in self.s["findings"] if f["kind"] == kind and f.get("mark") and f is not skip][-6:]
         return [{"title": secai.redact(f["title"].removeprefix("誤報："), home, names)[:120], "detail": secai.redact(f["detail"], home, names)[:300],
-                 "family_says": "真的" if f["mark"]["v"] == "real" else "誤報"} for f in got]
+                 "family_says": MARK_TEXT[f["mark"]["v"]]} for f in got]
+
+    def _context(self, f: dict[str, Any], home: set[str] = frozenset()) -> dict[str, Any]:
+        """給 Claude 的前後文：同一個來源以前的紀錄和 Claude、家人的判斷；樹莓派變動前後自己做的事；外面的 IP 以前做過什麼。"""
+        ctx: dict[str, Any] = {}
+        ips = set(_OUT_IP.findall(f["title"] + " " + f["detail"])) - set(home)  # 家裡自己的對外 IP 不算來源
+        same = [x for x in self.s["findings"] if x is not f and x["t"] < f["t"] and (x["title"].removeprefix("預告過：").removeprefix("自己的改動：") == f["title"]
+                                                                                   or any(ip in x["detail"] for ip in ips))][-4:]
+        if same:
+            ctx["earlier_records"] = [{"when": time.strftime("%m/%d %H:%M", time.localtime(x["t"])), "title": x["title"][:80], "detail": x["detail"][:160],
+                                       **({"claude_said": x["ai"]["v"]} if x.get("ai") else {}),
+                                       **({"family_says": MARK_TEXT[x["mark"]["v"]]} if x.get("mark") else {})} for x in same]
+        if f["kind"] == "host":
+            near = [x for x in self.s["findings"] if x["kind"] == "host" and x is not f and abs(x["t"] - f["t"]) <= 7200
+                    and (x.get("bg") or (x.get("mark") or {}).get("v") == "drill")]
+            if near:
+                ctx["own_changes_nearby"] = [{"when": time.strftime("%H:%M", time.localtime(x["t"])), "title": x["title"][:80],
+                                              **({"drill": True} if (x.get("mark") or {}).get("v") == "drill" else {})} for x in near[-6:]]
+            live = [e for e in self.s["expect"] if e["at"] - 3600 <= f["t"] <= e["until"] + 3600]
+            if live:
+                ctx["announced_nearby"] = [{"what": e["what"], "value": e["value"], "why": e["why"][:80]} for e in live[-4:]]
+            ctx["app_restarted"] = time.strftime("%m/%d %H:%M", time.localtime(self._started))
+        if ips and self.ai_context:
+            try:
+                ctx["outside_sources"] = self.ai_context(sorted(ips)[:3])
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("整理外面 IP 的前後文失敗")
+        return ctx
 
     # ---- 請 Claude 看每一筆新紀錄（secai.py）：只給意見 ----
     def set_ai(self, on: bool) -> None:
@@ -501,8 +533,9 @@ class SecWatch:
         self._ai_busy = True
         try:
             home, names = set(self.ai_home() if self.ai_home else ()), self._ai_names()
+            ctx = secai.redact(json.dumps(self._context(f, home), ensure_ascii=False), home, names)
             got, usd = await secai.judge(self.hub.assistant, KINDS.get(f["kind"], f["kind"]), secai.redact(f["title"], home, names), secai.redact(f["detail"], home, names),
-                                         self._examples(f["kind"], home, names, f))
+                                         self._examples(f["kind"], home, names, f), ctx if ctx != "{}" else None)
             f["ai"] = {**got, "t": round(time.time()), "usd": round(usd, 4)}
             f.pop("ai_try", None)
             self.ai_error = None
@@ -564,12 +597,18 @@ class SecWatch:
         self.s["host_base"] = cur
         self.s["host_ports"] = sorted(known | set(cur.get("ports") or []))
         new_ports = [p for p in cur.get("ports") or [] if p not in known and p not in ((base or {}).get("ports") or [])]
-        for i, (title, detail) in enumerate(changes):
-            why = expected(self.s["expect"], title, new_ports, at)
-            if why:  # 預告過的：紀錄照留，收到「原本就這樣」，不通知
-                self.add("host", f"host-{round(at)}-{i}", f"預告過：{title}", f"{detail}。事先預告過：{why}", bg=True)
+        why = cur.get("why") or {}
+        for i, (title, detail, items, level) in enumerate(changes):
+            key = f"host-{round(at)}-{i}"
+            own = [why.get(x) for x in items]
+            exp = expected(self.s["expect"], title, new_ports, at)
+            if items and all(own):  # 看得出是誰改的（系統更新、App 更新、Claude 開的）：紀錄照留，收到「原本就這樣」，不通知
+                self.add("host", key, f"自己的改動：{title}", f"{detail}。看得出是{'；'.join(dict.fromkeys(own))}", bg=True)
+            elif exp:  # 預告過的：同上
+                self.add("host", key, f"預告過：{title}", f"{detail}。事先預告過：{exp}", bg=True)
             else:
-                self.add("host", f"host-{round(at)}-{i}", title, detail + "。是你（或 Claude）剛裝、剛改的就不用理")
+                self.add("host", key, title, detail + (HOST_SERIOUS if level == "high" else HOST_CHECK),
+                         priority="high" if level == "high" else "default", sev=level)
         self.save()
 
     async def _tor(self) -> None:
@@ -910,32 +949,37 @@ class SecWatch:
 SEV_TEXT = {"CRITICAL": "非常嚴重", "HIGH": "嚴重", "MODERATE": "中等", "MEDIUM": "中等", "LOW": "輕微"}
 
 
-def host_diff(base: dict[str, Any], cur: dict[str, Any], known_ports: set[str]) -> list[tuple[str, str]]:
-    """前後兩次樹莓派痕跡的差別 → [(標題, 內容)]。埠只報以前從沒開過的（重新部署時短暫關掉再開不算）。"""
-    out: list[tuple[str, str]] = []
+HOST_SERIOUS = "。沒有人預告過這個改動：如果不是你剛做的，要當成有人闖進來，先拔掉樹莓派的網路線，再找 Claude 一起查"
+HOST_CHECK = "。沒有人預告過：不是你裝的話，要查是誰加的"
+
+
+def host_diff(base: dict[str, Any], cur: dict[str, Any], known_ports: set[str]) -> list[tuple[str, str, list[str], str]]:
+    """前後兩次樹莓派痕跡的差別 → [(標題, 內容, 變動的項目, 嚴重程度 high/mid)]。埠只報以前從沒開過的（重新部署時短暫關掉再開不算）。
+    項目是檔案路徑、埠或 "self"，用來對 hoststatus.py 寫的 why（看得出是誰改的）；SSH 金鑰、帳號、容器沒有項目＝一律不當成自己的改動。"""
+    out: list[tuple[str, str, list[str], str]] = []
     for f, lines in (cur.get("keys") or {}).items():
         new = set(lines) - set((base.get("keys") or {}).get(f) or [])
         for ln in sorted(new):
-            out.append(("樹莓派多了一把 SSH 金鑰", f"{f} 多了「{ln}」：有它就能不用密碼登入樹莓派"))
+            out.append(("樹莓派多了一把 SSH 金鑰", f"{f} 多了「{ln}」：有它就能不用密碼登入樹莓派", [], "high"))
     users = set(cur.get("users") or []) - set(base.get("users") or [])
     if users:
-        out.append(("樹莓派多了能登入的帳號", "、".join(sorted(users))))
-    for what, title in (("sudo", "sudo 權限設定"), ("cron", "排程"), ("units", "系統服務")):
+        out.append(("樹莓派多了能登入的帳號", "、".join(sorted(users)), [], "high"))
+    for what, title, level in (("sudo", "sudo 權限設定", "high"), ("cron", "排程", "mid"), ("units", "系統服務", "mid")):
         b, c = base.get(what) or {}, cur.get(what) or {}
         added = [k for k in c if k not in b]
         changed = [k for k in c if k in b and c[k] != b[k]]
         if added:
-            out.append((f"樹莓派多了{title}", "、".join(added[:6])))
+            out.append((f"樹莓派多了{title}", "、".join(added[:6]), added, level))
         if changed:
-            out.append((f"樹莓派的{title}被改了", "、".join(changed[:6])))
+            out.append((f"樹莓派的{title}被改了", "、".join(changed[:6]), changed, level))
     ports = [p for p in cur.get("ports") or [] if p not in known_ports and p not in (base.get("ports") or [])]
     if ports:
-        out.append(("樹莓派多開了埠", "、".join(ports[:8]) + "（以前沒開過）"))
+        out.append(("樹莓派多開了埠", "、".join(ports[:8]) + "（以前沒開過）", ports, "mid" if all(p.endswith(" 本機") for p in ports) else "high"))
     cont = [x for x in cur.get("container") or [] if x not in (base.get("container") or [])]
     if cont:
-        out.append(("App 的容器裡有檔案被改了", "、".join(cont[:5]) + "：正常運作不會改容器裡的程式，可能有人從 App 闖進來"))
+        out.append(("App 的容器裡有檔案被改了", "、".join(cont[:5]) + "：正常運作不會改容器裡的程式，可能有人從 App 闖進來", [], "high"))
     if base.get("self") and cur.get("self") and base["self"] != cur["self"]:
-        out.append(("檢查樹莓派的那支程式被改了", "hoststatus.py 是用 root 跑的；不是更新程式造成的話，表示有人拿到很高的權限"))
+        out.append(("檢查樹莓派的那支程式被改了", "hoststatus.py 是用 root 跑的；不是更新程式造成的話，表示有人拿到很高的權限", ["self"], "high"))
     return out
 
 

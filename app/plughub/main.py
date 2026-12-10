@@ -229,6 +229,33 @@ if not recon.hits:  # 第一次：陷阱裡已經有的紀錄也拿來找跳板�
 hub.secwatch.ai_home = lambda: _public_names() | {e.get("to") or "" for e in trap.events}  # 送給 Claude 前遮掉家裡的對外 IP、網址
 hub.secwatch.tor_fn = recon  # 每天更新一次 Tor 出口清單
 hub.secwatch.recon_fn = lambda: _recon_signals()  # 每小時看一次，有樣子就記到安全巡查
+
+def _ai_context(ips: list[str]) -> list[dict[str, Any]]:
+    """安全巡查請 Claude 看紀錄時的前後文：這幾個外面的 IP 以前在這裡做過什麼（只給整理過的數字和網址，送出前 secwatch 還會遮家裡的東西）。"""
+    from collections import Counter  # noqa: PLC0415
+
+    groups = _recon_signals()
+    out = []
+    for ip in ips:
+        rows = evidence.query(ip=ip, limit=2000)
+        info = guard.info.get(ip) or {}
+        d: dict[str, Any] = {"ip": ip, "network": info.get("org") or info.get("name"), "country": info.get("country"), "type": guardmod.source_tag(info) if info else None}
+        if rows:
+            days = {time.strftime("%m/%d", time.localtime(r["t"])) for r in rows}
+            d.update(first=time.strftime("%Y/%m/%d", time.localtime(rows[-1]["t"])), last=time.strftime("%Y/%m/%d", time.localtime(rows[0]["t"])),
+                     visits=len(rows), days=len(days), what=dict(Counter(guardmod.KIND_TEXT.get(r["kind"], r["kind"]) for r in rows).most_common(5)),
+                     paths=[p for p, _ in Counter((r.get("path") or "")[:60] for r in rows if r.get("path")).most_common(6)],
+                     tool=next((r["ua"][:80] for r in rows if r.get("ua")), None))
+        if guard.blocked(ip):
+            d["blocked_now"] = True
+        g = next((g for g in groups if ip in g["ips"] or (info.get("org") and g["org"] == info.get("org"))), None)
+        if g:
+            d["slow_scouting_group"] = {"signals": [reconmod.SIGNAL_TEXT.get(x, x) for x in g["signals"]], "ips": g["nips"], "days": g["days"], "weeks": g["weeks"]}
+        out.append({k: v for k, v in d.items() if v not in (None, [], {})})
+    return out
+
+
+hub.secwatch.ai_context = _ai_context
 trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
 _FALSE_URL = re.compile(r"^(\S+) 叫我們去下載 (\S+?)（沒有去連")
 
