@@ -224,6 +224,7 @@ class Hub(PresenceMixin, OwedMixin):
         self._stuck: dict[str, list[dict[str, Any]]] = {}  # 攝影機 → 一直沒動的「人」框（多半是東西被認成人，stuck.py）
         self._door_in_pending: dict[str, Any] | None = None  # 沒人在家時有人進了家門：{"t","cam","out","sent"}
         self._door_out = 0.0  # 上次看到有人從大門出去的時間
+        self._door_people: list[float] = []  # 大門口的攝影機看到人的時間（最近 2 小時）：方向沒算出來時，至少知道門口有人
         self._door_outs: list[tuple[float, str]] = []  # 大門口看到有人出去：(時間, 攝影機)，一筆一個人；配給一個手機斷線的家人就拿掉
         self.store.data.pop("home_count", None)  # 舊版的「家裡估計幾個人」：不準，拿掉了
         self._sound_seen: dict[str, float] = {}  # 攝影機 → 已經處理過的最後一個聲音事件
@@ -2248,6 +2249,8 @@ class Hub(PresenceMixin, OwedMixin):
         name = cam.get("name") or cam["host"]
         _LOGGER.info("攝影機 %s 看到人", name)
         people = self.people_report()
+        if self._home_door(cam) is not None:
+            self._door_people = [t for t in self._door_people if now - t < 7200] + [now]
         if self._home_door(cam) is not None and any(p.get("home") is False for p in people):
             self._probe_fast = now + PROBE_FAST_FOR  # 可能是家人回來：手機一連上 Wi-Fi 就要知道，不要等一分鐘
         if any(p.get("home") for p in people):

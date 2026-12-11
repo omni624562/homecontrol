@@ -205,8 +205,8 @@ def test_push_cat_rules(mod):
     assert mod.push_cat("插座功率過高", "urgent", None) == "urgent"
     assert mod.push_cat("大門口：同一個不認得的人今天第 2 次出現", "default", "door") == "door"
     assert mod.push_cat("May回到家了", "default", "family") == "family"
-    assert mod.push_cat("這週的家", "default", None) is None  # 其他類別還沒做：不推播
-    assert mod.push_cat("電器開很久了", "default", "nope") is None
+    assert mod.push_cat("這週的家", "default", None) == "other"  # 原本只送 LINE 的：其他通知
+    assert mod.push_cat("電器開很久了", "default", "nope") == "other"
 
 
 def test_notify_reaches_only_devices_that_chose_the_category(mod, monkeypatch):
@@ -218,7 +218,7 @@ def test_notify_reaches_only_devices_that_chose_the_category(mod, monkeypatch):
     other["push"] = b2.sub
     mod.hub.cameras.viewers = [dev["id"]]
     info = home.get("/api/push").json()
-    assert info["cats"] == [] and [c["id"] for c in info["all"]] == ["urgent", "door", "family"] and not any(c["locked"] for c in info["all"])
+    assert info["cats"] == [] and [c["id"] for c in info["all"]] == ["urgent", "door", "family", "other"] and not any(c["locked"] for c in info["all"])
     assert home.put("/api/push", json={"cats": ["door", "urgent", "nope"]}).json()["cats"] == ["urgent", "door"]
     other["push_cats"] = ["urgent", "door"]  # 客人的手機沒有看攝影機的權限
 
@@ -238,7 +238,7 @@ def test_notify_reaches_only_devices_that_chose_the_category(mod, monkeypatch):
     mod.pushed.clear()
     n.mark("family", "/#cameras")
     n.send("May回到家了", "門口攝影機 18:02 認出 May")  # 沒人選「家人動態」
-    n.send("這週的家", "…")  # 沒分類的不推播；而且上一則的分類不會留到這一則
+    n.send("這週的家", "…")  # 沒分類的算「其他通知」，沒人選；而且上一則的分類不會留到這一則
     assert mod.pushed == []
 
     # 「誰收得到」的清單

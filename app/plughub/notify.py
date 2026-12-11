@@ -58,6 +58,7 @@ class Notifier:
         # 其他通道（網頁推播）：每則通知都會叫一次 (標題, 內容, 重要程度, 分類, 點了要開哪裡)
         self.listeners: list[Callable[[str, str, str, str | None, str | None], None]] = []
         self._mark = threading.local()
+        self.covered: Callable[[], bool] = lambda: False  # 有手機用推播收「其他通知」：LINE 則數用完也不用處理
 
     def mark(self, cat: str, link: str | None = None) -> None:
         """下一則通知（同一個執行緒裡的下一次 send）是哪一類、點了要開哪個畫面。給推播用；LINE 不看這個。"""
@@ -105,7 +106,7 @@ class Notifier:
 
     def status(self) -> dict[str, Any]:
         s = self._secrets()
-        return {"line": bool(s.get("line_token")), "name": s.get("line_name") or "", "error": self.error}
+        return {"line": bool(s.get("line_token")), "name": s.get("line_name") or "", "error": self.error, "covered": self.covered()}
 
     def usage(self) -> dict[str, Any]:
         """這個月用了幾則、上限幾則、幾個好友會收到（問 LINE，10 分鐘內不重問）。"""

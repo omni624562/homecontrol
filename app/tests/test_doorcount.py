@@ -76,7 +76,7 @@ def hub(app_module, monkeypatch):
     h.ran = []
     monkeypatch.setattr(h, "_presence_scene", lambda sid, why: h.ran.append(why))
     monkeypatch.setattr(h.cameras, "state", {})
-    h._door_outs, h._door_out, h._door_live, h._room_seen = [], 0.0, 0.0, (0.0, "")
+    h._door_outs, h._door_out, h._door_live, h._room_seen, h._door_people = [], 0.0, 0.0, (0.0, ""), []
     return h
 
 
@@ -278,3 +278,44 @@ def test_two_leave_together_counted_once(hub):
     whys = [e["why"] for e in hub.store.data["presence_log"] if e.get("home") is False]
     assert len(whys) == 2 and any("一起" in w for w in whys)
     assert not any(e.get("stay") for e in hub.store.data["presence_log"])
+
+
+def test_door_seen_without_direction_counts_after_quiet_ten_minutes(hub):
+    """2026-12-11：ERIC 坐在門口穿鞋、回門裡一下再搭電梯，追蹤沒算出方向。
+    門口在手機斷線前有看到人、之後家裡沒動靜 → 10 分鐘就算出門（不用等 30 分鐘）。"""
+    now = time.time()
+    home(hub, now, ("ERIC", PIXEL))
+    hub.cameras.state["outdoor"] = {"engine": "stream", "samples": []}
+    hub._room_seen = (now - 300, "IN_HOUSE")
+    hub._camera_seen(CAM, now - 180)  # 門口看到人，方向沒算出來
+    hub.router.clients[PIXEL]["seen"] = now
+    hub._door_feed(CAM, now + 400)
+    hub._router_presence(now + 400)
+    assert hub._presence["p0"]["home"] and hub._presence["p0"].get("stay")  # 還不到 10 分鐘
+    hub._door_feed(CAM, now + 700)
+    hub._router_presence(now + 700)
+    assert hub._presence["p0"]["home"] is False and hub.ran == ["大家都出門了"]
+    assert "有看到人" in hub._presence["p0"]["why"]
+
+
+def test_door_seen_explained_by_counted_exit_not_reused(hub):
+    """May 出門（門口算到出去），ERIC 的手機之後睡著：門口那次看到的是 May，不能拿來說 ERIC 出門了。"""
+    now = time.time()
+    home(hub, now, ("May", PIXEL), ("ERIC", "AA:BB:CC:00:00:01"))
+    hub._room_seen = (now - 3000, "IN_HOUSE")
+    hub._camera_seen(CAM, now)
+    t = feed(hub, now, 7, OUT)
+    hub.router.clients[PIXEL]["seen"] = t - 700
+    hub.router.clients["AA:BB:CC:00:00:01"]["seen"] = t + 100
+    hub._door_feed(CAM, t + 1)
+    hub._router_presence(t + 1)
+    hub._door_feed(CAM, t + 1000)
+    hub._router_presence(t + 1000)
+    eric = hub._presence["p1"]
+    assert eric["home"] and eric.get("stay")
+
+
+def test_skipped_tracks_listed():
+    dc = DoorCount()
+    end = walk(dc, 2, 100, [0.1] * 12)  # 出來拿鞋又進去
+    assert dc.flush(end + 4, near) == [] and dc.skipped and dc.skipped[0][2:] == ("home", "home")
