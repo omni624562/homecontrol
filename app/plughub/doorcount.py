@@ -28,6 +28,7 @@ Pt = tuple[float, float]
 class DoorCount:
     def __init__(self) -> None:
         self.tracks: dict[Any, dict[str, Any]] = {}  # 編號 → {"t0", "t1", "first": [腳], "last": [腳]}
+        self.skipped: list[tuple[float, float, str | None, str | None]] = []  # 上次 flush 沒算方向的：(出現, 消失, 出現在哪, 消失在哪)，記錄用
 
     def feed(self, t: float, pts: list[tuple[Any, float, float]]) -> None:
         """一筆追蹤結果：這個時間，每個人（編號）的腳在哪。"""
@@ -45,6 +46,7 @@ class DoorCount:
     def flush(self, now: float, where: Callable[[Pt], str | None]) -> list[tuple[str, float]]:
         """離開畫面的人：回傳 [("in" 或 "out", 時間)]。where(腳) = "home"（大門旁邊）、"away"（電梯、樓梯那頭）、None（說不準）。"""
         out: list[tuple[str, float]] = []
+        self.skipped = []
         for tid in [k for k, tr in self.tracks.items() if now - tr["t1"] >= GONE]:
             tr = self.tracks.pop(tid)
             if tr["t1"] - tr["t0"] < MIN_LIFE or tr["n"] < 2 * EDGE:  # 太短：出現跟消失是同一段路，分不出方向
@@ -52,17 +54,21 @@ class DoorCount:
             way = classify(tr["first"], tr["last"], where)
             if way:
                 out.append((way, tr["t1"]))
+            else:
+                self.skipped.append((tr["t0"], tr["t1"], place(tr["first"], where), place(tr["last"], where)))
         return out
+
+
+def place(pts: list[Pt], where: Callable[[Pt], str | None]) -> str | None:
+    """這幾個腳的位置算在哪：過半在同一個地方才算（腳的位置會抖）。"""
+    got = [where(p) for p in pts]
+    return next((w for w in ("home", "away") if got.count(w) * 2 > len(got)), None)
 
 
 def classify(first: list[Pt], last: list[Pt], where: Callable[[Pt], str | None]) -> str | None:
     """出現的地方、消失的地方 → "out"（從大門出去）、"in"（走進大門）、None（不算）。
     出現看最早那 1 秒、消失看最後那 1 秒；過半在同一個地方才算在那裡（腳的位置會抖）。"""
-    def place(pts: list[Pt]) -> str | None:
-        got = [where(p) for p in pts]
-        return next((w for w in ("home", "away") if got.count(w) * 2 > len(got)), None)
-
-    a, b = place(first), place(last)
+    a, b = place(first, where), place(last, where)
     if a == "home" and b == "away":
         return "out"
     if a == "away" and b == "home":

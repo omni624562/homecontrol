@@ -1201,15 +1201,16 @@ PUSH_CATS: dict[str, tuple[str, str]] = {
     "urgent": ("緊急", "跌倒、警報聲、沒人在家卻有人進門、高風險電器關不掉"),
     "door": ("門口和攝影機", "有人來、陌生人、訪客、偵測到的事"),
     "family": ("家人動態", "家人回家、要出門了"),
+    "other": ("其他通知", "垃圾車、天氣、插座和安全提醒、每週摘要：原本只有 LINE 收的"),
 }
 PUSH_NEED_VIEW = {"door"}  # 這幾類跟攝影機畫面有關：只有可以看攝影機的裝置才收
 
 
 def push_cat(title: str, priority: str, cat: str | None) -> str | None:
-    """這則通知算哪一類（None = 目前不推播）。重要程度是 urgent、或標題有警示符號的，一律算緊急。"""
+    """這則通知算哪一類。重要程度是 urgent、或標題有警示符號的，一律算緊急。"""
     if priority == "urgent" or title.lstrip().startswith(("⚠️", "🔥")):
         return "urgent"
-    return cat if cat in PUSH_CATS else None
+    return cat if cat in PUSH_CATS else "other"  # 沒分類的（原本只送 LINE 的）都算「其他通知」
 
 
 def _push_one(device: dict[str, Any], payload: dict[str, Any]) -> None:
@@ -1239,6 +1240,7 @@ def _push_fanout(title: str, message: str, priority: str, cat: str | None, link:
 
 
 hub.notifier.listeners.append(_push_fanout)
+hub.notifier.covered = lambda: any(d.get("push") and "other" in (d.get("push_cats") or []) for d in auth.devices)
 
 
 def _is_mobile(ua: str) -> bool:

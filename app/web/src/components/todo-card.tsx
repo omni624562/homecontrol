@@ -102,7 +102,8 @@ export function useTodos() {
   const all: Todo[] = [];
   if (state) {
     if (state.router?.configured && !state.router.ok) all.push({ key: "router", tone: "bad", title: "路由器連不上", why: state.router.error || "看不到誰在家、家裡有哪些裝置", act: <Go href="#net">看看</Go> });
-    if (state.notify?.error) all.push({ key: "line", tone: "bad", title: "LINE 通知送不出去", why: state.notify.error, act: <Go href="#settings/s-notify">去設定</Go> });
+    // LINE 則數用完，但手機推播已經收「其他通知」：通知照樣收得到，不用提醒
+    if (state.notify?.error && !(state.notify.covered && state.notify.error.includes("免費則數"))) all.push({ key: "line", tone: "bad", title: "LINE 通知送不出去", why: state.notify.error, act: <Go href="#settings/s-notify">去設定</Go> });
     if (state.backup?.ok === false) all.push({ key: "backup", tone: "bad", title: "備份失敗", why: "最近一次備份沒有成功", act: <Go href="#settings/s-sys">看細節</Go> });
     for (const c of (w?.checks || []).filter((x) => x.status !== "ok" && x.status !== "unknown")) {
       const own = (c.kind === "drift" && c.status === "drift") || (c.kind === "failed" && c.status === "bad");

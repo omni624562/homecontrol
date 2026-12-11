@@ -29,6 +29,8 @@ ARRIVE_KEEP_OFF = 2 * 3600  # 秒：家裡有人時，這麼久內被人手動�
 ARRIVE_SOURCES = ("app", "matter", "button")
 DOOR_BEFORE = 600  # 秒：手機最後連線前這麼久內（到現在）大門口看到人出去，這個人才算出門（手機常比人早睡著）
 DOOR_WAIT = 1800  # 秒：大門口沒看到人出去，手機斷線這麼久、家裡也沒動靜，還是算出門（門口漏看）
+DOOR_SEEN_WAIT = 600  # 秒：大門口在手機斷線前後有看到人（只是沒算出方向），斷線這麼久、之後家裡沒動靜，就算出門
+DOOR_SEEN_AFTER = 120  # 秒：手機最後連線後這麼久內大門口看到人，也算「斷線前後」
 TOGETHER = 180  # 秒：兩支手機斷線的時間差在這以內、其中一個大門口有看到出去 → 當作一起出門（兩個人貼著走只會算到一個）
 PIN_MAX = 12 * 3600  # 秒：手動改成「其實在家」最多維持這麼久
 DOOR_LIVE = 60  # 秒：門口的攝影機這麼久內有在追蹤（Jetson 串流），進出人數才算數
@@ -218,6 +220,12 @@ class PresenceMixin:
                 st.pop("stay", None)
                 st.update(door_t=o["door_t"], door_cam=o.get("door_cam"))
                 return f"，大門口 {datetime.fromtimestamp(o['door_t']).strftime('%H:%M')} 看到人出去（跟{q['name']}一起，手機幾乎同時斷線）"
+        # 大門口有看到人、只是沒算出是進是出（坐在門口穿鞋、追蹤跟丟，2026-12-11 早上）：
+        # 斷線前後門口有人，而且之後家裡的攝影機都沒看到人在動 → 10 分鐘就算出門，不用等 30 分鐘
+        seen = [t for t in self._door_people if last - DOOR_BEFORE <= t <= last + DOOR_SEEN_AFTER]
+        if seen and now - last >= DOOR_SEEN_WAIT and self._room_seen[0] < last:
+            st.pop("stay", None)
+            return f"；大門口 {datetime.fromtimestamp(seen[-1]).strftime('%H:%M')} 有看到人（沒算出是進是出），之後家裡也沒動靜"
         if now - last >= DOOR_WAIT and now - self._room_seen[0] >= ROOM_SEEN_HOLD:
             st.pop("stay", None)
             return f"；大門口沒看到人出去，但 {DOOR_WAIT // 60} 分鐘了家裡也沒動靜"
@@ -350,8 +358,13 @@ class PresenceMixin:
                 last = float(t)
         self._door_seen[cam["id"]] = last
         ways = [w for w, _ in dc.flush(max(now, last), lambda f: self._door_where(cam, door, f))]
+        hm = lambda t: datetime.fromtimestamp(t).strftime("%H:%M:%S")  # noqa: E731
+        for t0, t1, a, b in dc.skipped:  # 沒算方向的追蹤：記下來，漏算時才查得到原因
+            _LOGGER.info("%s：一段追蹤沒算方向（%s～%s，出現在 %s、消失在 %s）", cam.get("name") or cam["id"], hm(t0), hm(t1), a or "說不準", b or "說不準")
         if not ways:
             return
+        # 門口這次有人算出了方向：剛剛「看到人」就是他，不能再拿來當別人出門的證據（May 出門，ERIC 的手機睡著）
+        self._door_people = [t for t in self._door_people if t < now - 180]
         n_in, n_out = ways.count("in"), ways.count("out")
         if n_out:
             self._door_out = now
