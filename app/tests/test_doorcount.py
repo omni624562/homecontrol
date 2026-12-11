@@ -285,15 +285,16 @@ def test_door_seen_without_direction_counts_after_quiet_ten_minutes(hub):
     門口在手機斷線前有看到人、之後家裡沒動靜 → 10 分鐘就算出門（不用等 30 分鐘）。"""
     now = time.time()
     home(hub, now, ("ERIC", PIXEL))
+    hub.store.data["settings"]["presence"] = {"grace_min": 5}
     hub.cameras.state["outdoor"] = {"engine": "stream", "samples": []}
-    hub._room_seen = (now - 300, "IN_HOUSE")
-    hub._camera_seen(CAM, now - 180)  # 門口看到人，方向沒算出來
-    hub.router.clients[PIXEL]["seen"] = now
-    hub._door_feed(CAM, now + 400)
-    hub._router_presence(now + 400)
-    assert hub._presence["p0"]["home"] and hub._presence["p0"].get("stay")  # 還不到 10 分鐘
-    hub._door_feed(CAM, now + 700)
-    hub._router_presence(now + 700)
+    hub._room_seen = (now - 900, "IN_HOUSE")
+    hub._camera_seen(CAM, now - 480)  # 門口看到人，方向沒算出來
+    hub.router.clients[PIXEL]["seen"] = now - 400
+    hub._door_feed(CAM, now)
+    hub._router_presence(now)
+    assert hub._presence["p0"]["home"] and hub._presence["p0"].get("stay")  # 斷線還不到 10 分鐘
+    hub._door_feed(CAM, now + 300)
+    hub._router_presence(now + 300)
     assert hub._presence["p0"]["home"] is False and hub.ran == ["大家都出門了"]
     assert "有看到人" in hub._presence["p0"]["why"]
 
