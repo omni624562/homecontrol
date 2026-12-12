@@ -46,7 +46,7 @@ KINDS = {
     "host": "樹莓派上有變動（可能被闖進來）",
     "campaign": "攻擊行動對準家裡的裝置",
     "rule": "符合 Claude 學到的規則",
-    "router": "路由器擋下的（AiProtection）",
+    "router": "路由器（擋下的攻擊、有人登入）",
 }
 RECON_FIND = ("trip", "app", "relay", "return", "grow")  # 「知道網址的陌生人」太多，只在畫面上列，不記成一筆
 OSV = "https://api.osv.dev/v1"
@@ -209,6 +209,37 @@ def port_text(ports: list[list[Any]]) -> str:
 
 # ---------- 網路：被擋的裝置 ----------
 
+# 路由器的登入：管理頁（httpd）和 SSH（dropbear）寫在系統紀錄裡。樹莓派自己（App、VPN 看門狗）用 SSH 登入是正常的，不算
+RLOG_CMD = ("cat /tmp/syslog.log-1 /tmp/syslog.log 2>/dev/null | grep -E "
+            "'\\[LOGIN\\]|dropbear\\[[0-9]+\\]: (Pubkey auth succeeded|Password auth succeeded|Bad password attempt|Login attempt for nonexistent)'")
+_RLOG_T = re.compile(r"^([A-Z][a-z]{2}) +(\d{1,2}) (\d\d):(\d\d):(\d\d) ")
+_RLOG_WEB = re.compile(r"\[LOGIN\]\[[^\]]*\]\[[^\]]*\] (successful|failed|captcha error) \(([^)]+)\)")
+_RLOG_SSH = re.compile(r"dropbear\[\d+\]: (Pubkey auth succeeded|Password auth succeeded|Bad password attempt|Login attempt for nonexistent user)\b.*? from ([0-9a-fA-F.:]+?)(?::\d+)?(?:,|$)")
+_MON = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
+
+
+def parse_router_logins(text: str, now: float) -> list[dict[str, Any]]:
+    """路由器系統紀錄 → [{t, what: web_ok/web_fail/ssh_ok/ssh_fail, ip}]。紀錄沒有年份：比現在晚一天以上的算去年。"""
+    year = time.localtime(now).tm_year
+    out = []
+    for ln in text.splitlines():
+        m = _RLOG_T.match(ln)
+        if not m or m.group(1) not in _MON:
+            continue
+        mon, day, hh, mm, ss = _MON[m.group(1)], int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))
+        t = time.mktime((year, mon, day, hh, mm, ss, 0, 0, -1))
+        if t > now + 86400:
+            t = time.mktime((year - 1, mon, day, hh, mm, ss, 0, 0, -1))
+        w = _RLOG_WEB.search(ln)
+        if w:
+            out.append({"t": int(t), "what": "web_ok" if w.group(1) == "successful" else "web_fail", "ip": w.group(2)})
+            continue
+        s = _RLOG_SSH.search(ln)
+        if s:
+            out.append({"t": int(t), "what": "ssh_ok" if "succeeded" in s.group(1) else "ssh_fail", "ip": s.group(2)})
+    return out
+
+
 def parse_aip(text: str) -> list[dict[str, Any]]:
     """sqlite3 輸出（timestamp|type|mac|src|dst|id|dir|cat_id|severity）→ 一筆一筆。"""
     out = []
@@ -324,7 +355,7 @@ class SecWatch:
         self.s: dict[str, Any] = {"since": time.time(), "notify": {}, "findings": [], "keys": [], "ports": {}, "port_base": {},
                                   "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": [],
                                   "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}, "nas": [], "expect": [],
-                                  "aip": {"last": 0, "days": {}}}
+                                  "aip": {"last": 0, "days": {}}, "rlog": {"last": 0}}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -613,6 +644,7 @@ class SecWatch:
         if now - self._aip_at >= AIP_EVERY:
             self._aip_at = now
             await self._aiprot()
+            await self._router_logins()
         up = now - self._started
         if up > 120 and not self.hub.geo.busy and not self.hub.geo.path.exists():
             self.hub._spawn(self.hub.geo.refresh())  # 安全頁地圖用的 IP 位置資料庫：第一次開機就下載
@@ -916,6 +948,56 @@ class SecWatch:
             for g in aip_groups(rows):
                 self._aip_record(g)
         self.save()
+
+    async def _router_logins(self) -> None:
+        """路由器有人登入（管理頁、SSH）、或有人試密碼 → 記到安全巡查。第一次只記下讀到哪裡（以前的不補記）。"""
+        r = self.hub.router
+        if not r.configured:
+            return
+        st = self.s.setdefault("rlog", {"last": 0})
+        try:
+            rows = parse_router_logins(await r.run_cmd(RLOG_CMD, timeout=30), time.time())
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.info("讀路由器登入紀錄失敗：%s", err)
+            return
+        first = not st.get("last")
+        new = [x for x in rows if x["t"] > (st.get("last") or 0)]
+        st["last"] = max([st.get("last") or 0, int(time.time()) if first else 0] + [x["t"] for x in rows])
+        if not first:
+            pi = set(self.hub_ips())
+            for x in new:
+                self._router_login_record(x, pi)
+        self.save()
+
+    def hub_ips(self) -> list[str]:
+        """樹莓派自己的 IP（它用 SSH 讀路由器是正常的）。"""
+        try:
+            from . import tls as tlsmod
+            return list(tlsmod.local_ips())
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _router_login_record(self, x: dict[str, Any], pi: set[str]) -> None:
+        ip, t = x["ip"], x["t"]
+        if x["what"] == "ssh_ok" and ip in pi:
+            return
+        when = time.strftime("%m/%d %H:%M", time.localtime(t))
+        day = time.strftime("%Y-%m-%d", time.localtime(t))
+        dev = self._dev_name(ip) if ip.startswith(LAN) else ("VPN 連進來的裝置" if ip.startswith("10.16.") else ip)
+        who = dev if dev == ip else f"{dev}（{ip}）"
+        if x["what"] == "web_ok":
+            self.add("router", f"rlog-web-{t}-{ip}", "有人登入路由器的管理頁",
+                     f"{when} 從 {who} 登入。是你就不用理；不是你的話，馬上改路由器的密碼，再找 Claude 一起查",
+                     where=self.where(ip) if ip.startswith(LAN) else None, priority="default", sev="mid")
+        elif x["what"] == "ssh_ok":
+            self.add("router", f"rlog-ssh-{t}-{ip}", "有人用 SSH 登入路由器",
+                     f"{when} 從 {who} 用 SSH 登入路由器（不是樹莓派自己）。是你就不用理；不是你的話，要當成路由器被闖進來：馬上找 Claude 一起查",
+                     where=self.where(ip) if ip.startswith(LAN) else None, sev="high")
+        else:
+            how = "管理頁" if x["what"] == "web_fail" else "SSH"
+            self.add("router", f"rlog-fail-{how}-{ip}-{day}", f"有人在試路由器{how}的密碼",
+                     f"{when} 起 {who} 登入路由器{how}失敗。不是你打錯的話，表示家裡有裝置（或連進 VPN 的人）在猜密碼：查是哪一台",
+                     where=self.where(ip) if ip.startswith(LAN) else None, sev="high")
 
     def _aip_record(self, g: dict[str, Any]) -> None:
         when = f"{time.strftime('%m/%d %H:%M', time.localtime(g['first']))}" + (f"～{time.strftime('%H:%M', time.localtime(g['last']))}" if g["last"] - g["first"] > 60 else "")
