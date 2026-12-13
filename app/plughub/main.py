@@ -486,17 +486,6 @@ async def _fw_push() -> dict[str, Any]:
     return fw.status()
 
 
-@app.get("/api/routerfw")
-def routerfw_get() -> dict[str, Any]:
-    """路由器的主動防禦：台灣清單幾段、封鎖幾段、擋下幾次。"""
-    return {**fw.status(), "n_tw": fw.s.get("n_tw"), "n_block": fw.s.get("n_block"), "n_attack": fw.s.get("n_attack")}
-
-
-@app.post("/api/routerfw/push")
-async def routerfw_push() -> dict[str, Any]:
-    return await _fw_push()
-
-
 async def _tls_renew(srv: uvicorn.Server) -> None:
     """每 10 分鐘檢查一次：IP、外面的網址變了、快到期就重簽，直接換上（新的連線就用新的憑證，不用重開）。
     每 6 小時（開機後 1 分鐘先一次）從路由器讀 Let's Encrypt 憑證，有換新就換上。"""
@@ -1515,6 +1504,17 @@ def _tw_day(s: str | None, end: bool = False) -> float | None:
     except ValueError as err:
         raise HTTPException(400, "日期要寫成 2026-12-08") from err
     return t + 86400 if end else t
+
+
+@app.get("/api/routerfw")
+def routerfw_get() -> dict[str, Any]:
+    """路由器的主動防禦：台灣清單幾段、封鎖幾段、擋下幾次。"""
+    return {**fw.status(), "n_tw": fw.s.get("n_tw"), "n_block": fw.s.get("n_block"), "n_attack": fw.s.get("n_attack")}
+
+
+@app.post("/api/routerfw/push")
+async def routerfw_push() -> dict[str, Any]:
+    return await _fw_push()
 
 
 @app.get("/api/evidence")
