@@ -1003,16 +1003,18 @@ class SecWatch:
         when = f"{time.strftime('%m/%d %H:%M', time.localtime(g['first']))}" + (f"～{time.strftime('%H:%M', time.localtime(g['last']))}" if g["last"] - g["first"] > 60 else "")
         top = "、".join(d for d, _ in sorted(g["dsts"].items(), key=lambda kv: -kv[1])[:4])
         if g["what"] == "ips":
-            dev = self._dev_name(g["dst"])
-            if g["dst"] in self.hub_ips():  # 樹莓派本來就開給外面（App 的 9443）：被打是預期的，路由器擋下就好，不是設定錯
-                self.add("router", f"aip-ips-{g['src']}-{g['dst']}-{g['day']}", f"路由器擋下外面打 {dev} 的攻擊",
-                         f"{g['src']} 打 {dev}（{g['dst']}）{g['n']} 次（{when}），路由器的雙向 IPS 都擋下了；特徵編號 {'、'.join(sorted(g['ids']))[:40]}。"
-                         "樹莓派本來就開放給外面用 App（9443），被掃是預期的，不用改連接埠轉送；同一個來源一直回來，可以請 Claude 在路由器封鎖它",
+            pi = g["dst"] in self.hub_ips()
+            dev = "樹莓派" if pi else self._dev_name(g["dst"])
+            head = (f"外面的 {g['src']} 在 {when} 對{dev}（{g['dst']}）發動 {g['n']} 次攻擊，路由器的雙向 IPS 全部擋下了"
+                    f"（特徵編號 {'、'.join(sorted(g['ids']))[:40]}）。")
+            if pi:  # 樹莓派本來就開給外面（App 的 9443）：被打是預期的，路由器擋下就好，不是設定錯
+                self.add("router", f"aip-ips-{g['src']}-{g['dst']}-{g['day']}", f"路由器擋下外面對{dev}的攻擊",
+                         head + "樹莓派本來就開放給外面使用 App（9443 埠），被掃描是正常的，不需要改連接埠轉送；"
+                         "如果同一個來源一直回來，可以請 Claude 在路由器封鎖它",
                          where=self.where(g["dst"]), priority="default", sev="mid")
                 return
-            self.add("router", f"aip-ips-{g['src']}-{g['dst']}-{g['day']}", f"路由器擋下外面打 {dev} 的攻擊",
-                     f"{g['src']} 打 {dev}（{g['dst']}）{g['n']} 次（{when}），路由器的雙向 IPS 都擋下了；特徵編號 {'、'.join(sorted(g['ids']))[:40]}。"
-                     "家裡的這台不應該從外面連得到：檢查路由器的連接埠轉送", where=self.where(g["dst"]))
+            self.add("router", f"aip-ips-{g['src']}-{g['dst']}-{g['day']}", f"路由器擋下外面對{dev}的攻擊",
+                     head + "這台裝置不應該從外面連得到，請檢查路由器的連接埠轉送", where=self.where(g["dst"]))
             return
         dev = self._dev_name(g["mac"])
         if g["what"] == "miner":
