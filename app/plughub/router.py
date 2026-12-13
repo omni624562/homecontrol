@@ -345,7 +345,7 @@ class Router:
         parts = out.decode(errors="replace").split(sep + "\n")
         return [x.strip() for x in parts[:len(paths)]] + [""] * (len(paths) - len(parts[:len(paths)]))
 
-    async def run_cmd(self, cmd: str, host: str | None = None, timeout: float = 30) -> str:
+    async def run_cmd(self, cmd: str, host: str | None = None, timeout: float = 30, data: bytes | None = None) -> str:
         """用同一把金鑰在路由器（或 AiMesh 節點）上跑一段只讀的指令，回傳輸出（網路監測讀設定、測速用）。"""
         c = self._cfg()
         proc = await asyncio.create_subprocess_exec(
@@ -353,10 +353,10 @@ class Router:
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10",
             "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self._known_hosts}",
             f"{c['user']}@{host or c['host']}", cmd,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            stdin=asyncio.subprocess.DEVNULL if data is None else asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout)
+            out, err = await asyncio.wait_for(proc.communicate(data), timeout)
         except asyncio.TimeoutError:
             proc.kill()
             raise RuntimeError("路由器沒有回應")

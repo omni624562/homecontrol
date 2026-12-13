@@ -113,6 +113,7 @@ from . import vision as vision_mod
 from . import segment as segment_mod
 from . import tls as tlsmod
 from . import remote as remotemod
+from . import routerfw as routerfwmod
 from .locate import MIN_SAMPLES as LOCATE_MIN, TRAIN_CHOICES as LOCATE_CHOICES, TRAIN_S as LOCATE_TRAIN_S
 from .assistant import MODELS as ASSISTANT_MODELS, Assistant
 from .claude_vision import FEATURES as CV_FEATURES, ClaudeVision
@@ -209,6 +210,7 @@ trap = honeypotmod.Trap(DATA_DIR)  # 外面直接敲 IP 的：送進假網站、
 trap.on_visit = guard.note
 recon = reconmod.Recon(DATA_DIR)  # 每個外面來源留一年的精簡紀錄：看有沒有人慢慢偵察
 evidence = evidencemod.Evidence(DATA_DIR)  # 外面每一筆連線永久存成證據（可以依 IP、日期查，匯出 CSV）
+fw = routerfwmod.RouterFw(DATA_DIR)  # 路由器的主動防禦清單：App 的埠只給台灣連、封鎖已知攻擊來源
 notes = notesmod.AttackNotes(DATA_DIR, hub.assistant)  # 攻擊者筆記：每週請 Claude 把外面來的分成攻擊行動、接著上週的更新
 if not evidence.status()["n"]:  # 第一次：手上已經有的紀錄先放進去
     for _e in guard.log:
@@ -441,6 +443,60 @@ async def _https(app_: FastAPI) -> tuple[uvicorn.Server, asyncio.Task] | None:
         return None
 
 
+FW_EVERY = 6 * 3600
+
+
+async def _fw_loop() -> None:
+    """每 6 小時（開機後 3 分鐘先一次）：更新台灣清單、Spamhaus、陷阱攻擊者，推到路由器，讀回擋下幾次。"""
+    await asyncio.sleep(180)
+    while True:
+        await _fw_push()
+        await asyncio.sleep(FW_EVERY)
+
+
+async def _fw_push() -> dict[str, Any]:
+    if not hub.router.configured or fw.busy:
+        return fw.status()
+    fw.busy = True
+    try:
+        now = time.time()
+        await asyncio.to_thread(fw.fetch, now)
+
+        def rows() -> tuple[list[str], list[tuple[str, str, str | None]]]:
+            with evidence._lock:
+                return _rows(evidence.db)
+
+        def _rows(db: Any) -> tuple[list[str], list[tuple[str, str, str | None]]]:
+            fam = [r[0] for r in db.execute("SELECT DISTINCT ip FROM visits WHERE device IS NOT NULL AND device != '' AND t >= ?", (now - routerfwmod.FAMILY_DAYS * 86400,))]
+            hits = db.execute("SELECT ip, kind, path FROM visits WHERE kind IN ('trap','cred','canary') AND t >= ?", (now - routerfwmod.TRAP_DAYS * 86400,)).fetchall()
+            return fam, hits
+
+        fam, hits = await asyncio.to_thread(rows)
+        fam = [ip for ip in fam if remotemod.is_outside(ip)]
+        attack = routerfwmod.attackers(hits, lambda ip: remotemod.is_outside(ip) and ip not in guard.mine)
+        tw, block = fw.lists(fam, attack)
+        out = await hub.router.run_cmd(routerfwmod.PUSH_CMD + routerfwmod.COUNT_CMD, timeout=90, data=fw.push_input(tw, block))
+        fw.s.update(pushed_at=round(now), error=None, counts=routerfwmod.parse_counts(out), n_tw=len(tw), n_block=len(block), n_attack=len(attack))
+    except Exception as err:  # noqa: BLE001
+        fw.s["error"] = str(err)[:200]
+        _LOGGER.warning("更新路由器防禦清單失敗：%s", err)
+    finally:
+        fw.busy = False
+        fw.save()
+    return fw.status()
+
+
+@app.get("/api/routerfw")
+def routerfw_get() -> dict[str, Any]:
+    """路由器的主動防禦：台灣清單幾段、封鎖幾段、擋下幾次。"""
+    return {**fw.status(), "n_tw": fw.s.get("n_tw"), "n_block": fw.s.get("n_block"), "n_attack": fw.s.get("n_attack")}
+
+
+@app.post("/api/routerfw/push")
+async def routerfw_push() -> dict[str, Any]:
+    return await _fw_push()
+
+
 async def _tls_renew(srv: uvicorn.Server) -> None:
     """每 10 分鐘檢查一次：IP、外面的網址變了、快到期就重簽，直接換上（新的連線就用新的憑證，不用重開）。
     每 6 小時（開機後 1 分鐘先一次）從路由器讀 Let's Encrypt 憑證，有換新就換上。"""
@@ -474,7 +530,9 @@ async def lifespan(app_: FastAPI):
     await hub.start()
     https = await _https(app_) if HTTPS_PORT else None
     renew = asyncio.create_task(_tls_renew(https[0])) if https else None
+    fwtask = asyncio.create_task(_fw_loop())
     yield
+    fwtask.cancel()
     if renew:
         renew.cancel()
     if https:
@@ -524,7 +582,7 @@ HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff", "/mat
 # 管理用的（安全、網路、裝置權限、系統、Claude 設定）：只能在家裡 Wi-Fi 或 VPN 用；外面就算過關了也不給
 ADMIN_PREFIXES = ("/api/secwatch", "/api/evidence", "/api/guard", "/api/trap", "/api/recon", "/api/dnsflow", "/api/netwatch",
                   "/api/net", "/api/backup", "/api/devices", "/api/remote", "/api/setup", "/api/discover", "/api/matter",
-                  "/api/kasa/auth", "/api/tls")
+                  "/api/kasa/auth", "/api/tls", "/api/routerfw")
 ADMIN_EXACT = {"/api/assistant", "/api/evidence.csv"}
 ADMIN_OPEN = {"/api/tls/ca.crt", "/api/net/plug-health"}  # 根憑證公開；插座連線狀況是日常的
 
