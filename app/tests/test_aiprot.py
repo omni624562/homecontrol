@@ -75,3 +75,21 @@ def test_router_error_kept(tmp_path):
     w.hub.router.run_cmd = boom
     asyncio.run(w._aiprot())
     assert w.aip_error == "連不上路由器" and w.s["aip"]["last"] == 0
+
+
+def test_ips_on_pi_is_expected_not_port_forward_mistake():
+    from plughub import secwatch as sw
+    w = sw.SecWatch.__new__(sw.SecWatch)
+    got = []
+    w.add = lambda kind, key, title, detail, **k: got.append((detail, k.get("sev"))) or True
+    w._dev_name = lambda k: "樹莓派自己"
+    w.where = lambda k: None
+    w.hub_ips = lambda: ["10.0.2.77"]
+    g = {"what": "ips", "src": "45.61.187.99", "dst": "10.0.2.77", "day": "2026-12-12", "n": 7, "ids": {"1059905"}, "dsts": {"10.0.2.77": 7},
+         "first": 1797000000, "last": 1797000100, "mac": ""}
+    w._aip_record(g)
+    assert got and "不用改連接埠轉送" in got[0][0] and got[0][1] == "mid"
+    got.clear()
+    w.hub_ips = lambda: []
+    w._aip_record({**g, "dst": "10.0.2.99"})
+    assert "檢查路由器的連接埠轉送" in got[0][0]
