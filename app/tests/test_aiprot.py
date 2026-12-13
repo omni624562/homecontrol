@@ -57,7 +57,7 @@ def test_first_run_is_baseline_then_records(tmp_path):
     f = {x["title"]: x for x in w.s["findings"]}
     miner = next(x for t, x in f.items() if "挖礦" in t)
     assert miner["sev"] == "high" and "xmrig" in miner["detail"] and "Jetson" in miner["title"]
-    ips = next(x for t, x in f.items() if "外面打" in t)
+    ips = next(x for t, x in f.items() if "擋下外面" in t)
     assert "36.229.186.236" in ips["detail"] and "Jetson" in ips["title"]
     site = next(x for t, x in f.items() if "危險網站" in t)
     assert site["sev"] == "mid" and "fozekikikiminu.com" in site["detail"]
@@ -88,7 +88,7 @@ def test_ips_on_pi_is_expected_not_port_forward_mistake():
     g = {"what": "ips", "src": "45.61.187.99", "dst": "10.0.2.77", "day": "2026-12-12", "n": 7, "ids": {"1059905"}, "dsts": {"10.0.2.77": 7},
          "first": 1797000000, "last": 1797000100, "mac": ""}
     w._aip_record(g)
-    assert got and "不用改連接埠轉送" in got[0][0] and got[0][1] == "mid"
+    assert got and "不需要改連接埠轉送" in got[0][0] and "對樹莓派（10.0.2.77）發動 7 次攻擊" in got[0][0] and got[0][1] == "mid"
     got.clear()
     w.hub_ips = lambda: []
     w._aip_record({**g, "dst": "10.0.2.99"})
