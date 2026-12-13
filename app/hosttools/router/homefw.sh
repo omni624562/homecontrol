@@ -1,0 +1,55 @@
+#!/bin/sh
+# 家裡的路由器防火牆（App 管理，裝在 /jffs/scripts/homefw.sh，firewall-start 會叫它；App 更新清單後也會叫它）
+#   1. App 的埠（轉送到樹莓派）只讓台灣的 IP 連：hc_tw（APNIC 登記在台灣的位址，App 每週更新）
+#   2. 封鎖清單：hc_block（Spamhaus DROP＋掉進陷阱帶著攻擊的 IP，30 天）：進來、出去都擋
+#   3. Jetson 只能往外連 80/443/22（挖礦、後門常用的其他埠都不行）；DNS 由 DNS Director 導到樹莓派
+# 設定在 /jffs/homefw/conf；清單在 /jffs/homefw/tw.txt、block.txt。清單是空的那一項就不開（避免把家人擋在外面）。
+# 關掉：touch /jffs/homefw/off 再跑一次這支（或 rm /jffs/scripts/homefw.sh 後 service restart_firewall）
+D=/jffs/homefw
+[ -f $D/conf ] && . $D/conf
+WAN=${WAN:-$(nvram get wan0_pppoe_ifname)}
+[ -n "$WAN" ] || WAN=$(nvram get wan0_ifname)
+
+load() {  # load 集合名稱 檔案：換成新的內容（先建好再對調，中間不會空掉）
+  ipset -! create "$1" hash:net maxelem 65536 2>/dev/null
+  ipset -! create "$1.new" hash:net maxelem 65536 2>/dev/null
+  ipset flush "$1.new"
+  [ -f "$2" ] && sed -n "s/^\([0-9][0-9.\/]*\)$/add $1.new \1/p" "$2" | ipset -! restore
+  ipset swap "$1.new" "$1"
+  ipset destroy "$1.new"
+}
+
+iptables -D FORWARD -j HC_FWD 2>/dev/null
+iptables -D INPUT -j HC_IN 2>/dev/null
+iptables -F HC_FWD 2>/dev/null; iptables -X HC_FWD 2>/dev/null
+iptables -F HC_IN 2>/dev/null; iptables -X HC_IN 2>/dev/null
+iptables -F HC_JET 2>/dev/null; iptables -X HC_JET 2>/dev/null
+[ -f $D/off ] && { logger -t homefw "off"; exit 0; }
+
+load hc_tw $D/tw.txt
+load hc_block $D/block.txt
+ntw=$(grep -c "^[0-9]" $D/tw.txt 2>/dev/null || echo 0)
+nbl=$(grep -c "^[0-9]" $D/block.txt 2>/dev/null || echo 0)
+
+iptables -N HC_FWD
+iptables -A HC_FWD -m state --state RELATED,ESTABLISHED -j RETURN
+if [ "$nbl" -gt 0 ]; then
+  iptables -A HC_FWD -i "$WAN" -m set --match-set hc_block src -j DROP
+  iptables -A HC_FWD -o "$WAN" -m set --match-set hc_block dst -j DROP
+fi
+if [ "$ntw" -ge 300 ] && [ -n "$PI" ] && [ -n "$PIPORT" ]; then
+  iptables -A HC_FWD -i "$WAN" -d "$PI" -p tcp --dport "$PIPORT" -m set ! --match-set hc_tw src -j DROP
+fi
+if [ -n "$JET_MACS" ]; then
+  iptables -N HC_JET
+  iptables -A HC_JET -p tcp -m multiport --dports 80,443,22 -j RETURN
+  iptables -A HC_JET -j DROP
+  for m in $JET_MACS; do iptables -A HC_FWD -i br0 -o "$WAN" -m mac --mac-source "$m" -j HC_JET; done
+fi
+iptables -I FORWARD 1 -j HC_FWD
+
+iptables -N HC_IN
+iptables -A HC_IN -m state --state RELATED,ESTABLISHED -j RETURN
+[ "$nbl" -gt 0 ] && iptables -A HC_IN -i "$WAN" -m set --match-set hc_block src -j DROP
+iptables -I INPUT 1 -j HC_IN
+logger -t homefw "on: tw=$ntw block=$nbl jetson=$(echo $JET_MACS | wc -w) wan=$WAN"
