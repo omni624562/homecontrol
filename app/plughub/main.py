@@ -235,7 +235,7 @@ def _learned(ip: str, fp: str | None, path: str | None, what: str) -> None:
     org = (guard.info.get(ip) or {}).get("org")
     for r in notes.check(ip, fp, path, org):
         hub.secwatch.add("rule", f"rule-{r['id']}-{ip}-{time.strftime('%Y%m%d')}", f"符合學到的規則：{notesmod.RULE_TYPES[r['type']]} {r['value'][:40]}",
-                         f"{ip}{f'（{org}）' if org else ''}{what}{f' {path[:80]}' if path else ''}。為什麼盯它：{r['why']}")
+                         f"{ip}{f'（{org}）' if org else ''}{what}{f' {path[:80]}' if path else ''}。為什麼盯它：{r['why']}", src=ip)
 
 
 def _trap_record(e: dict[str, Any], ua: str | None) -> None:
@@ -314,7 +314,7 @@ async def _notes_run() -> None:
 hub.secwatch.notes = notes
 notes.taken = lambda p: honeypotmod.page_for("GET", p) != "slow" or p in reconmod.TRIP_PATHS or p.startswith(("/api/", "/assets/")) or _real_api(p)
 hub.secwatch.notes_fn = _notes_run
-trap.on_find = lambda kind, key, title, text: hub.secwatch.add("trap", f"{kind}:{key}", title, text)
+trap.on_find = lambda kind, key, title, text, ip=None: hub.secwatch.add("trap", f"{kind}:{key}", title, text, src=ip if ip and remotemod.is_outside(ip) else None)
 _FALSE_URL = re.compile(r"^(\S+) 叫我們去下載 (\S+?)（沒有去連")
 
 
@@ -400,7 +400,7 @@ def _tripped(request: Request) -> Response:
         where = hub.secwatch.where(ip)
     hub.secwatch.add("tripwire", f"trip-{ip}-{time.strftime('%Y%m%d')}", "有人碰了絆線",
                      f"{who} 叫了 {path}。這個位址只寫在登入頁的程式碼裡、從來沒有東西在用；會來叫的是在研究這個網站的人"
-                     + ("" if out else "。是家裡的裝置：它可能被入侵了，或有人在家裡的網路上"), where=where)
+                     + ("" if out else "。是家裡的裝置：它可能被入侵了，或有人在家裡的網路上"), where=where, src=ip if out else None)
     return JSONResponse({"detail": "Unauthorized"}, status_code=401)
 
 
@@ -454,6 +454,70 @@ async def _fw_loop() -> None:
         await asyncio.sleep(FW_EVERY)
 
 
+def _fw_family(now: float) -> list[str]:
+    """家人的裝置最近 90 天從外面連過的 IP（在執行緒裡跑）。"""
+    with evidence._lock:
+        fam = [r[0] for r in evidence.db.execute("SELECT DISTINCT ip FROM visits WHERE device IS NOT NULL AND device != '' AND t >= ?", (now - routerfwmod.FAMILY_DAYS * 86400,))]
+    return [ip for ip in fam if remotemod.is_outside(ip)]
+
+
+async def _ai_real(f: dict[str, Any]) -> dict[str, Any] | None:
+    """Claude 判定某一筆是真的攻擊 → 來源馬上加進路由器的封鎖清單（30 天）。
+    來源是 App 記的 f["src"]，不是 Claude 講的；家人用過的、標過是家人的、家裡自己的對外 IP、公共 DNS 不封。"""
+    ip = f.get("src")
+    if f["kind"] not in routerfwmod.AI_KINDS or not ip or not hub.router.configured or not remotemod.is_outside(ip):
+        return None
+    now = time.time()
+    fam = await asyncio.to_thread(_fw_family, now)
+    home = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else ())
+    if not routerfwmod.can_block(ip, fam, set(guard.mine) | home) or not fw.ai_add(ip, f["title"], now):
+        return None
+    await hub.router.run_cmd(routerfwmod.quick_cmd(ip, True), timeout=30)  # 失敗也沒關係：已經記下來，下次更新清單會帶上
+    _LOGGER.info("Claude 判定是真的攻擊，路由器封鎖 %s（%s）", ip, f["title"])
+    return {"ip": ip, "t": round(now), "days": routerfwmod.AI_DAYS}
+
+
+def _ai_unblock(ip: str) -> None:
+    """家人把那一筆標成誤報：解除封鎖，之後也不再自動封這個 IP。"""
+    fw.ai_del(ip, time.time())
+    if hub.router.configured:
+        hub._spawn(hub.router.run_cmd(routerfwmod.quick_cmd(ip, False), timeout=30))
+
+
+async def _daily_run() -> dict[str, Any]:
+    """每天一次：過去 24 小時外面連進來的狀況整理成數字，請 Claude 合起來看（只回「有沒有不尋常」和一小段話）。"""
+    from collections import Counter  # noqa: PLC0415
+
+    from . import secai  # noqa: PLC0415
+    from .secwatch import KINDS as kinds  # noqa: PLC0415
+
+    now = time.time()
+    week = [r for r in evidence.query(since=now - 7 * 86400, limit=20000) if r["kind"] != "login" and remotemod.is_outside(r["ip"]) and r["ip"] not in guard.mine and not r.get("device")]
+    rows = [r for r in week if r["t"] >= now - 86400]
+    per_day = Counter(time.strftime("%m/%d", time.localtime(r["t"])) for r in week)
+    sw = hub.secwatch
+    day = {
+        "strangers": {"visits": len(rows), "ips": len({r["ip"] for r in rows}), "countries": dict(Counter((guard.info.get(r["ip"]) or {}).get("country") or "?" for r in rows).most_common(6))},
+        "per_day": dict(sorted(per_day.items())),
+        "groups": notesmod.summarize(rows, guard.info.get, guardmod.source_tag)[:15],
+        "records": [{"when": time.strftime("%H:%M", time.localtime(f["t"])), "kind": kinds.get(f["kind"], f["kind"]), "title": f["title"][:80], "detail": f["detail"][:200],
+                     **({"claude_said": f["ai"]["v"]} if f.get("ai") else {}), **({"family_says": f["mark"]["v"]} if f.get("mark") else {})}
+                    for f in sw.s["findings"] if f["t"] >= now - 86400 and not f.get("bg") and f["kind"] != "daily"][-25:],
+        "router": {"since_last_list_update": fw.s.get("counts"), "ips_30_days": sw._aip_stats().get("total")},
+        "auto_blocked": [ip for ip, v in fw.s["ai_block"].items() if v["t"] >= now - 86400],
+        "yesterday": (sw.s.get("daily") or {}).get("text"),
+    }
+    home, names = set(sw.ai_home() if sw.ai_home else _public_names()), sw._ai_names()
+    home |= {r["host"] for r in rows if r.get("host")}
+    got, _usd = await secai.daily(assistant, secai.redact(json.dumps(day, ensure_ascii=False), home, names))
+    return got
+
+
+hub.secwatch.on_real = _ai_real
+hub.secwatch.on_unblock = _ai_unblock
+hub.secwatch.daily_fn = _daily_run
+
+
 async def _fw_push() -> dict[str, Any]:
     if not hub.router.configured or fw.busy:
         return fw.status()
@@ -462,17 +526,11 @@ async def _fw_push() -> dict[str, Any]:
         now = time.time()
         await asyncio.to_thread(fw.fetch, now)
 
-        def rows() -> tuple[list[str], list[tuple[str, str, str | None]]]:
+        def rows() -> list[tuple[str, str, str | None]]:
             with evidence._lock:
-                return _rows(evidence.db)
+                return evidence.db.execute("SELECT ip, kind, path FROM visits WHERE kind IN ('trap','cred','canary') AND t >= ?", (now - routerfwmod.TRAP_DAYS * 86400,)).fetchall()
 
-        def _rows(db: Any) -> tuple[list[str], list[tuple[str, str, str | None]]]:
-            fam = [r[0] for r in db.execute("SELECT DISTINCT ip FROM visits WHERE device IS NOT NULL AND device != '' AND t >= ?", (now - routerfwmod.FAMILY_DAYS * 86400,))]
-            hits = db.execute("SELECT ip, kind, path FROM visits WHERE kind IN ('trap','cred','canary') AND t >= ?", (now - routerfwmod.TRAP_DAYS * 86400,)).fetchall()
-            return fam, hits
-
-        fam, hits = await asyncio.to_thread(rows)
-        fam = [ip for ip in fam if remotemod.is_outside(ip)]
+        fam, hits = await asyncio.to_thread(_fw_family, now), await asyncio.to_thread(rows)
         attack = routerfwmod.attackers(hits, lambda ip: remotemod.is_outside(ip) and ip not in guard.mine)
         tw, block = fw.lists(fam, attack)
         out = await hub.router.run_cmd(routerfwmod.PUSH_CMD + routerfwmod.COUNT_CMD, timeout=90, data=fw.push_input(tw, block))

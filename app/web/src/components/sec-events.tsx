@@ -8,7 +8,7 @@ import { EVIDENCE_KIND, outsideIp, whenFull, whenShort } from "@/lib/sec-kinds";
 // 安全頁「事件」分頁：左邊時間軸、右邊這一筆的詳情（發生經過、Claude 的看法、怎麼處理、標真的／誤報）。
 // 資料是安全巡查的紀錄（後端 plughub/secwatch.py）；發生經過從證據資料庫查同一個 IP
 
-interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; bg?: boolean; sev?: Sev; ai?: { v: "real" | "false" | "unsure"; text: string }; mark?: { v: Mark; by?: string } }
+interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; bg?: boolean; sev?: Sev; ai?: { v: "real" | "false" | "unsure"; text: string }; mark?: { v: Mark; by?: string }; block?: { ip: string; t: number; days: number; off?: number } }
 type Mark = "real" | "false" | "drill";
 interface Data { kinds: { id: string; label: string }[]; findings: Finding[]; background?: Finding[] }
 interface Row { t: number; ip: string; kind: string; path?: string; method?: string; device?: string }
@@ -21,6 +21,7 @@ const SEV_UI: Record<Sev, [string, string]> = {
   low: ["低", "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200"],
 };
 const ADVICE: Record<string, string> = {
+  daily: "Claude 把過去 24 小時合起來看覺得不尋常。看下面的紀錄確認；拿不定主意就找 Claude 一起查。",
   trap: "對方在假的登入頁裡，碰不到真的 App。有用到假密碼的話，可以到「陷阱與偵察」寫檢舉信。",
   tripwire: "正常使用不會碰到絆線。是家裡的裝置的話，先看是哪一台、最近裝了什麼。",
   host: "系統更新、App 更新、Claude 開的埠會自動認出來，不會出現在這裡。這一筆沒人預告過：想不起來是誰做的，就當成有人闖進來，先拔掉樹莓派的網路線，再找 Claude 一起查。",
@@ -158,9 +159,14 @@ function Detail({ f, kind, busy, onMark }: { f: Finding; kind: string; busy: boo
       )}
       {f.ai && (
         <div>
-          <H>Claude 的看法（只是意見）</H>
+          <H>Claude 的看法</H>
           <p className="text-sm leading-relaxed"><span className="mr-1.5 font-semibold">{AI_UI[f.ai.v]}：</span>{f.ai.text}</p>
         </div>
+      )}
+      {f.block && (
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {f.block.off ? `標成誤報後，已經解除路由器對 ${f.block.ip} 的封鎖，之後也不會再自動封它。` : `因為 Claude 判斷是真的，路由器已經自動封鎖 ${f.block.ip}（${f.block.days} 天）。封錯了就標成「誤報」，會馬上解除。`}
+        </p>
       )}
       <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
         <H>建議怎麼處理</H>

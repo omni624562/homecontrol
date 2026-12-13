@@ -4,6 +4,9 @@
   家人的裝置從外面連過的 IP（最近 90 天）一定放進去（所在的 /24），清單抓壞也不會把家人擋在外面。
 - 封鎖清單（hc_block）：Spamhaus DROP（每天）＋掉進陷阱、帶著攻擊的 IP（30 天）。進來、出去都擋。
 - Jetson：只能往外連 80/443/22（設定在 conf，腳本自己套用）。
+- Claude 判定是真的攻擊的來源（ai_block，30 天）：馬上加進封鎖清單，不等 6 小時一次的更新。
+  IP 是紀錄裡 App 自己記的來源，不是 Claude 講的；Claude 只能讓它「被封鎖」，不能解除、不能改別的。
+  家人用過的 IP（所在的 /24）、常用的公共 DNS、不是公開位址的，一律不封（can_block）。家人標成誤報就解除，之後也不再封（ai_allow）。
 這裡不碰其他路由器設定。關掉：/jffs/homefw/off（見 homefw.sh）。
 """
 from __future__ import annotations
@@ -29,6 +32,12 @@ TW_MIN = 300  # 少於這麼多段就當成抓壞了，不換
 DIR = "/jffs/homefw"
 SCRIPT = "/jffs/scripts/homefw.sh"
 # 陷阱裡「帶著攻擊」的網址：讀系統檔、穿越路徑、塞指令（只是亂逛首頁的不算）
+AI_DAYS = 30
+AI_MAX = 500
+AI_KINDS = ("trap", "tripwire", "rule", "router")  # 這幾類紀錄的來源是外面打進來的
+# 就算被判成攻擊也不封：常用的公共 DNS（來源位址可以假造，封了會害自己連不上）
+NEVER = [ipaddress.IPv4Network(n) for n in ("1.1.1.0/24", "1.0.0.0/24", "8.8.8.0/24", "8.8.4.0/24", "9.9.9.0/24", "149.112.112.0/24",
+                                            "208.67.222.0/24", "208.67.220.0/24", "168.95.1.0/24", "168.95.192.0/24", "101.101.101.0/24", "101.102.103.0/24")]
 ATTACK = re.compile(r"\.\./|\.\.;|%2e%2e|\.\.%2f|etc/passwd|win\.ini|boot\.ini|/bin/(ba)?sh|cmd=|exec\(|eval\(|base64_decode|\$\{jndi|wget\s|curl\s|;stok=", re.I)
 
 
@@ -79,6 +88,31 @@ def attackers(rows: Iterable[tuple[str, str, str | None]], keep: Callable[[str],
     return sorted(out)
 
 
+def can_block(ip: str, family_ips: Iterable[str], extra: Iterable[str] = ()) -> bool:
+    """這個 IP 可不可以自動封：公開的 IPv4、不是家人用過的（同一個 /24 也不行）、不是公共 DNS、不在 extra（家裡的對外 IP、標過「是家人」的）。"""
+    try:
+        a = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return False
+    if not a.is_global or ip in set(extra) or any(a in n for n in NEVER):
+        return False
+    for f in family_ips:
+        try:
+            if a in ipaddress.IPv4Network(f"{f}/24", strict=False):
+                return False
+        except ValueError:
+            continue
+    return True
+
+
+def quick_cmd(ip: str, add: bool) -> str:
+    """馬上封／解除一個 IP（清單檔也改，路由器重開防火牆時還在）。ip 一定要先過 ipaddress 檢查。"""
+    ip = str(ipaddress.IPv4Address(ip))
+    if add:
+        return f"ipset -! add hc_block {ip}; grep -qx {ip} {DIR}/block.txt 2>/dev/null || echo {ip} >> {DIR}/block.txt"
+    return f"ipset -! del hc_block {ip}; sed -i '/^{ip.replace('.', chr(92) + '.')}$/d' {DIR}/block.txt"
+
+
 def _get(url: str, timeout: float = 120) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "homehub-routerfw"})
     return urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", "replace")
@@ -87,7 +121,8 @@ def _get(url: str, timeout: float = 120) -> str:
 class RouterFw:
     def __init__(self, data_dir: Path) -> None:
         self.path = Path(data_dir) / "routerfw.json"
-        self.s: dict[str, Any] = {"tw": [], "tw_at": 0, "spam": [], "spam_at": 0, "pushed_at": 0, "error": None, "counts": {}}
+        self.s: dict[str, Any] = {"tw": [], "tw_at": 0, "spam": [], "spam_at": 0, "pushed_at": 0, "error": None, "counts": {},
+                                  "ai_block": {}, "ai_allow": {}}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -120,11 +155,30 @@ class RouterFw:
             except Exception as err:  # noqa: BLE001
                 _LOGGER.info("抓 Spamhaus DROP 失敗：%s", err)
 
+    def ai_add(self, ip: str, why: str, now: float) -> bool:
+        """Claude 判定是真的攻擊的來源：記下來（30 天）。家人說過是誤報的不再加。"""
+        if ip in self.s["ai_allow"]:
+            return False
+        live = {k: v for k, v in self.s["ai_block"].items() if now - v["t"] < AI_DAYS * 86400}
+        live[ip] = {"t": round(now), "why": why[:80]}
+        self.s["ai_block"] = dict(sorted(live.items(), key=lambda kv: kv[1]["t"])[-AI_MAX:])
+        self.save()
+        return True
+
+    def ai_del(self, ip: str, now: float) -> None:
+        """家人說是誤報：解除，之後任何清單都不再封它。"""
+        self.s["ai_block"].pop(ip, None)
+        self.s["ai_allow"][ip] = round(now)
+        self.save()
+
     def lists(self, family_ips: Iterable[str], attack_ips: Iterable[str]) -> tuple[list[str], list[str]]:
         tw = with_family(self.s["tw"], family_ips) if len(self.s["tw"]) >= TW_MIN else []
         fam = {ipaddress.ip_address(i) for i in family_ips if ":" not in i}
         block = [n for n in self.s["spam"] if not any(a in ipaddress.IPv4Network(n) for a in fam)]
-        block += [ip for ip in attack_ips if ":" not in ip and ipaddress.ip_address(ip) not in fam]
+        now = time.time()
+        ai = [ip for ip, v in self.s["ai_block"].items() if now - v["t"] < AI_DAYS * 86400 and can_block(ip, family_ips)]
+        allow = set(self.s["ai_allow"])
+        block += [ip for ip in dict.fromkeys([*attack_ips, *ai]) if ":" not in ip and ipaddress.ip_address(ip) not in fam and ip not in allow]
         return tw, block
 
     @staticmethod
@@ -134,7 +188,8 @@ class RouterFw:
 
     def status(self) -> dict[str, Any]:
         return {"tw": len(self.s["tw"]), "tw_at": self.s["tw_at"] or None, "spam": len(self.s["spam"]), "spam_at": self.s["spam_at"] or None,
-                "pushed_at": self.s["pushed_at"] or None, "error": self.s["error"], "counts": self.s["counts"]}
+                "pushed_at": self.s["pushed_at"] or None, "error": self.s["error"], "counts": self.s["counts"],
+                "ai_block": [{"ip": ip, **v} for ip, v in sorted(self.s["ai_block"].items(), key=lambda kv: -kv[1]["t"])], "ai_allow": sorted(self.s["ai_allow"])}
 
 
 # 從標準輸入讀兩份清單（中間一行「--」）→ 寫檔、跑腳本、回報計數
