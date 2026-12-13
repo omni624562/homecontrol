@@ -17,6 +17,7 @@ interface SecData {
   kinds: { id: string; label: string; notify: boolean; n: number; marked?: number; false?: number; advice?: "ok" | "bad" | "wait" }[];
   findings: Finding[];
   ai?: { on: boolean; configured: boolean; error: string | null; compared?: number; agree?: number };
+  daily?: { at?: number | null; unusual?: boolean | null; text?: string | null; error?: string | null };
   background?: Finding[];
   ports: { at?: number; count?: number; busy: boolean; error?: string | null; hosts: { ip: string; name: string; where?: string | null; ports: [number, string, boolean][] }[] };
   versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
@@ -238,10 +239,15 @@ export function SecWatchSettings() {
       </details>
       {d.ai && (
         <div className="border-t">
-          <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `只給意見：一句白話，加上「要注意／應該是誤報／不確定」${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
+          <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `一句白話，加上「要注意／應該是誤報／不確定」；外面來的攻擊判斷是真的，路由器會自動封鎖來源 30 天（標成誤報就解除）；每天早上再合起來看一次${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
             <Switch checked={d.ai.on} disabled={busy === "ai" || (!d.ai.configured && !d.ai.on)} aria-label="每筆新紀錄請 Claude 看"
               onCheckedChange={(on) => post("ai", "/api/secwatch/ai", { on }, on ? "好，新紀錄會請 Claude 看" : "好，不送了")} />
           </SRow>
+          {d.ai.on && d.daily?.text && (
+            <div className="px-4 pb-3 text-sm leading-relaxed text-muted-foreground sm:px-5">
+              <span className={cn("mr-1.5 font-semibold", d.daily.unusual ? "text-destructive" : "text-foreground")}>{d.daily.unusual ? "今天不尋常" : "今天的總結"}：</span>{d.daily.text}
+            </div>
+          )}
         </div>
       )}
       <p className="border-t px-4 py-3 text-sm sm:px-5">

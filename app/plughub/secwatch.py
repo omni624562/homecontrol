@@ -47,7 +47,9 @@ KINDS = {
     "campaign": "攻擊行動對準家裡的裝置",
     "rule": "符合 Claude 學到的規則",
     "router": "路由器（擋下的攻擊、有人登入）",
+    "daily": "每天總結：Claude 覺得不尋常",
 }
+DAILY_HOUR = 8  # 每天幾點以後做一次總結
 RECON_FIND = ("trip", "app", "relay", "return", "grow")  # 「知道網址的陌生人」太多，只在畫面上列，不記成一筆
 OSV = "https://api.osv.dev/v1"
 FIND_KEEP = 300
@@ -355,7 +357,7 @@ class SecWatch:
         self.s: dict[str, Any] = {"since": time.time(), "notify": {}, "findings": [], "keys": [], "ports": {}, "port_base": {},
                                   "versions": {}, "cve": {}, "pc": {}, "night_done": [], "loiter_done": [], "nights_done": [],
                                   "host_base": None, "host_ports": [], "host_at": 0, "deps": {}, "ai": {"on": False}, "nas": [], "expect": [],
-                                  "aip": {"last": 0, "days": {}}, "rlog": {"last": 0}}
+                                  "aip": {"last": 0, "days": {}}, "rlog": {"last": 0}, "daily": {}}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -364,6 +366,11 @@ class SecWatch:
             _LOGGER.exception("讀 secwatch.json 失敗，重新開始")
         if tidy(self.s["findings"]):
             self.save()
+        self.s["notify"].setdefault("daily", True)  # 一天最多一則、有異常才有：預設就通知
+        self.on_real: Any = None  # 主程式接上：Claude 判定是真的 → 在路由器封鎖來源（回傳 {"ip","t","days"} 或 None）
+        self.on_unblock: Any = None  # 主程式接上：家人把封鎖過的那一筆標成誤報 → 解除
+        self.daily_fn: Any = None  # 主程式接上：每天一次的總結
+        self.daily_busy = False
         self.scan_busy = False
         self.cve_busy = False
         self.scan_error: str | None = None
@@ -387,7 +394,8 @@ class SecWatch:
         tmp.replace(self.path)
 
     # ---- 記一筆 ----
-    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high", where: str | None = None, bg: bool = False, sev: str | None = None) -> bool:
+    def add(self, kind: str, key: str, title: str, detail: str, link: str | None = None, priority: str = "high", where: str | None = None, bg: bool = False, sev: str | None = None,
+            src: str | None = None) -> bool:
         """記一筆。sev：同一類裡有輕重之分時，這一筆的嚴重程度（high/mid/low，畫面上的標籤），沒給就照類別。bg：不是「發生了事」，是原本就這樣的狀況（第一次掃到就開著的埠、第一次查到的舊漏洞）→ 收在「原本就這樣」，不通知。"""
         if key in self.s["keys"]:
             return False
@@ -401,6 +409,8 @@ class SecWatch:
             f["where"] = where
         if sev:
             f["sev"] = sev
+        if src:  # 外面的來源 IP（App 自己記的，不是從文字裡抓的：文字有一部分是攻擊者寫的）
+            f["src"] = src
         self.s["findings"] = (self.s["findings"] + [f])[-FIND_KEEP:]
         _LOGGER.info("安全巡查：%s・%s", title, detail)
         if self.s["notify"].get(kind) and not bg:
@@ -540,6 +550,9 @@ class SecWatch:
             f.pop("mark", None)
         else:
             f["mark"] = {"v": v, "by": "user", "t": round(time.time())}
+        if v == "false" and f.get("block") and self.on_unblock:
+            self.on_unblock(f["block"]["ip"])
+            f["block"]["off"] = round(time.time())
         self.save()
 
     def _examples(self, kind: str, home: set[str], names: set[str], skip: dict[str, Any]) -> list[dict[str, str]]:
@@ -614,6 +627,13 @@ class SecWatch:
                                          self._examples(f["kind"], home, names, f), ctx if ctx != "{}" else None)
             f["ai"] = {**got, "t": round(time.time()), "usd": round(usd, 4)}
             f.pop("ai_try", None)
+            if got["v"] == "real" and f.get("src") and self.on_real and not (f.get("mark") or {}).get("v") in ("false", "drill"):
+                try:
+                    blk = await self.on_real(f)
+                    if blk:
+                        f["block"] = blk
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("封鎖 Claude 判定的來源失敗")
             self.ai_error = None
             self.hub.store.save()
         except Exception as err:  # noqa: BLE001
@@ -622,6 +642,21 @@ class SecWatch:
             _LOGGER.info("請 Claude 看安全巡查紀錄失敗：%s", err)
         finally:
             self._ai_busy = False
+            self.save()
+
+    async def _daily(self) -> None:
+        """每天一次：Claude 把過去 24 小時合起來看。不尋常才記一筆（會通知）；平常只留一句話在畫面上。失敗就明天再試。"""
+        today = date.today().isoformat()
+        try:
+            got = await self.daily_fn()
+            self.s["daily"] = {"day": today, "at": round(time.time()), "unusual": bool(got["unusual"]), "text": got["text"]}
+            if got["unusual"]:
+                self.add("daily", f"daily-{today}", "每天總結：有不尋常的地方", got["text"], priority="default", sev="mid")
+        except Exception as err:  # noqa: BLE001
+            self.s["daily"] = {**(self.s.get("daily") or {}), "day": today, "error": str(err)[:200]}
+            _LOGGER.info("每天總結失敗：%s", err)
+        finally:
+            self.daily_busy = False
             self.save()
 
     def set_notify(self, kind: str, on: bool) -> None:
@@ -646,6 +681,10 @@ class SecWatch:
             await self._aiprot()
             await self._router_logins()
         up = now - self._started
+        if (self.daily_fn and not self.daily_busy and up > 600 and (self.s.get("ai") or {}).get("on") and self.hub.assistant.configured
+                and datetime.now().hour >= DAILY_HOUR and (self.s.get("daily") or {}).get("day") != date.today().isoformat()):
+            self.daily_busy = True
+            self.hub._spawn(self._daily())
         if up > 120 and not self.hub.geo.busy and not self.hub.geo.path.exists():
             self.hub._spawn(self.hub.geo.refresh())  # 安全頁地圖用的 IP 位置資料庫：第一次開機就下載
         last_scan = (self.s["ports"] or {}).get("at") or 0
@@ -1014,7 +1053,7 @@ class SecWatch:
                          where=self.where(g["dst"]), priority="default", sev="mid")
                 return
             self.add("router", f"aip-ips-{g['src']}-{g['dst']}-{g['day']}", f"路由器擋下外面對{dev}的攻擊",
-                     head + "這台裝置不應該從外面連得到，請檢查路由器的連接埠轉送", where=self.where(g["dst"]))
+                     head + "這台裝置不應該從外面連得到，請檢查路由器的連接埠轉送", where=self.where(g["dst"]), src=g["src"])
             return
         dev = self._dev_name(g["mac"])
         if g["what"] == "miner":
@@ -1095,6 +1134,7 @@ class SecWatch:
             "host": {"at": self.s["host_at"] or None, "watching": bool(self.s["host_base"])},
             "blocked": [{"name": self._dev_name(k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
             "router_blocks": self._aip_stats(),
+            "daily": {k: (self.s.get("daily") or {}).get(k) for k in ("at", "unusual", "text", "error")},
         }
 
     def _aip_stats(self) -> dict[str, Any]:

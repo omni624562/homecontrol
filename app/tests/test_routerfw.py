@@ -1,5 +1,9 @@
 """路由器主動防禦清單：台灣清單、封鎖清單、陷阱攻擊者、計數。"""
 
+import time
+
+import pytest
+
 from plughub import routerfw as fw
 
 APNIC = """2|apnic|20261213|x
@@ -53,3 +57,38 @@ HC_FWD|40|      40     2400 DROP       tcp  --  ppp0   *       0.0.0.0/0        
 HC_IN|5|        5      300 DROP       all  --  ppp0   *       0.0.0.0/0            0.0.0.0/0            match-set hc_block src
 HC_JET|2|       2      120 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0"""
     assert fw.parse_counts(out) == {"block_in": 17, "block_out": 3, "geo": 40, "jetson": 2}
+
+
+def test_can_block_guards():
+    fam = ["61.10.20.30"]
+    assert fw.can_block("45.61.187.99", fam)
+    assert not fw.can_block("61.10.20.99", fam)  # 家人用過的 /24
+    assert not fw.can_block("8.8.8.8", fam) and not fw.can_block("1.1.1.1", fam)  # 公共 DNS
+    assert not fw.can_block("10.0.2.5", fam) and not fw.can_block("127.0.0.1", fam)
+    assert not fw.can_block("2001:db8::1", fam) and not fw.can_block("x; reboot", fam)
+    assert not fw.can_block("45.61.187.99", fam, {"45.61.187.99"})  # 家裡自己的對外 IP、標過是家人的
+
+
+def test_ai_block_list_and_unblock(tmp_path):
+    r = fw.RouterFw(tmp_path)
+    r.s["spam"] = ["192.0.2.0/24"]
+    now = time.time()
+    assert r.ai_add("45.61.187.99", "路由器擋下外面對樹莓派的攻擊", now)
+    r.ai_add("61.10.20.99", "家人那一段", now)  # 就算記進來，出清單時也會被擋掉
+    r.ai_add("203.0.113.7", "過期的", now - 31 * 86400)
+    _tw, block = r.lists(["61.10.20.30"], ["198.51.100.4"])
+    assert "45.61.187.99" in block and "198.51.100.4" in block
+    assert "61.10.20.99" not in block and "203.0.113.7" not in block
+    r.ai_del("45.61.187.99", now)
+    r.ai_del("198.51.100.4", now)  # 家人說是誤報：規則抓到的也不再封
+    _tw, block = r.lists(["61.10.20.30"], ["198.51.100.4"])
+    assert "45.61.187.99" not in block and "198.51.100.4" not in block
+    assert not r.ai_add("45.61.187.99", "又來", now)
+    assert fw.RouterFw(tmp_path).s["ai_allow"].keys() >= {"45.61.187.99"}
+
+
+def test_quick_cmd_only_takes_an_ip():
+    assert "ipset -! add hc_block 45.61.187.99" in fw.quick_cmd("45.61.187.99", True)
+    assert "ipset -! del hc_block 45.61.187.99" in fw.quick_cmd("45.61.187.99", False)
+    with pytest.raises(ValueError):
+        fw.quick_cmd("1.2.3.4; reboot", True)

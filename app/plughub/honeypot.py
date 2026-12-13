@@ -185,7 +185,7 @@ class Trap:
         self.since = round(clock())
         self._saved = 0.0
         self._slow = asyncio.Semaphore(MAX_SLOW)
-        self.on_find: Callable[[str, str, str, str], Any] | None = None  # (種類, key, 標題, 內容)：抓到餌被用、下載位址時叫它
+        self.on_find: Callable[[str, str, str, str, str], Any] | None = None  # (種類, key, 標題, 內容, 來源 IP)：抓到餌被用、下載位址時叫它
         self.on_visit: Callable[[str, str, str], Any] | None = None  # (ip, kind, path)：讓外面連線紀錄也算到
         self.on_record: Callable[[dict[str, Any], str], Any] | None = None  # (這一筆, UA)：存成證據
         self.home_names: tuple[str, ...] = ()  # 家裡的網址（主程式接上）：出現在攻擊內容裡不算病毒位址
@@ -313,9 +313,9 @@ class Trap:
             for h in hits:
                 self.on_find("canary", h["tok"], "有人拿陷阱裡的假密碼回來用",
                              f"{ip} 用了 {time.strftime('%m/%d %H:%M', time.localtime(h['t']))} 給 {h['ip']} 的假密碼（{h['path']}），是同一夥人" +
-                             ("，而且換了 IP" if h["ip"] != ip else ""))
+                             ("，而且換了 IP" if h["ip"] != ip else ""), ip)
             for u in urls:
-                self.on_find("payload", u, "抓到攻擊者放病毒的位址", f"{ip} 叫我們去下載 {u}（沒有去連，只記下來，可以拿去檢舉）")
+                self.on_find("payload", u, "抓到攻擊者放病毒的位址", f"{ip} 叫我們去下載 {u}（沒有去連，只記下來，可以拿去檢舉）", ip)
         self.save(force=bool(cred or urls or hits))
         return e
 
