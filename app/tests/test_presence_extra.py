@@ -510,3 +510,26 @@ def test_probe_fast_after_door(hub, monkeypatch):
     assert asked == ["10.0.2.31"]
     hub._probe_fast = time.time() - 1
     assert hub._probe_every() == 60
+
+
+def test_phone_gap_is_logged_only(hub):
+    """手機安靜一陣子又連上：只記一筆到 phonegaps.json，不影響誰在家。"""
+    import json
+
+    hub.store.data["people"] = [{"id": "p1", "name": "ERIC", "macs": [PIXEL]}]
+    now = time.time()
+    hub._router_since = now - 3600
+    hub.router.clients = {PIXEL: {"mac": PIXEL, "seen": now - 200}}
+    hub._router_presence(now - 200)
+    hub._router_presence(now - 100)  # 還沒連上：不記
+    path = hub.store.dir / "phonegaps.json"
+    assert not path.exists()
+    hub.router.clients[PIXEL]["seen"] = now - 170  # 只隔 30 秒：太短不記
+    hub._router_presence(now - 170)
+    assert not path.exists()
+    hub.router.clients[PIXEL]["seen"] = now  # 隔 170 秒又連上
+    hub._router_presence(now)
+    log = json.loads(path.read_text("utf-8"))
+    assert len(log) == 1 and log[0]["name"] == "ERIC" and log[0]["secs"] == 170
+    assert log[0]["home"] is True and log[0]["door"] is False and log[0]["router"] is False
+    assert hub._presence["p1"]["home"] is True
