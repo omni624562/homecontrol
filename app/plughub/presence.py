@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 import logging
 import time
 import uuid
@@ -36,6 +37,8 @@ PIN_MAX = 12 * 3600  # 秒：手動改成「其實在家」最多維持這麼久
 DOOR_LIVE = 60  # 秒：門口的攝影機這麼久內有在追蹤（Jetson 串流），進出人數才算數
 ROOM_MOVED = 0.05  # 追蹤中的人，腳離第一次看到的位置這麼遠（畫面寬高的比例）才算真的有人在動
 ROOM_SEEN_HOLD = 900  # 秒：房間的攝影機這麼久內看過人，手機都不在 Wi-Fi 也先不當作大家出門（有人關了 Wi-Fi）
+GAP_MIN = 60  # 秒：手機沒連線這麼久以上、後來又連上，記一筆（只記錄）
+GAP_KEEP = 3000
 DOOR_NEAR = 0.06  # 腳離「大門」區域這麼近（畫面寬高的比例）算在家門口
 DOOR_FAR = 0.12  # 腳離「大門」區域這麼遠，算已經離開家門口（樓梯、別戶那頭）
 # 這次開關是誰做的（記在開關紀錄裡）：API 進來的會設成 app／matter，其他（排程、情境、定時）是 auto
@@ -144,6 +147,7 @@ class PresenceMixin:
             last = max((self.router.clients.get(m, {}).get("seen", 0) for m in p["macs"]), default=0)
             home = bool(last and now - last < grace)
             st = self._presence.get(p["id"])
+            self._phone_gap(p, st, last)
             if st is None:
                 self._presence[p["id"]] = {"home": home, "since": now}
                 changed = True
@@ -196,6 +200,28 @@ class PresenceMixin:
         if arrived_ids:
             self._arrive(arrived_ids, was_empty=not before)
         return True
+
+    def _phone_gap(self, p: dict[str, Any], st: dict[str, Any] | None, last: float) -> None:
+        """只記錄、不影響判斷：手機有一陣子（GAP_MIN 秒以上）沒連線、後來又連上，記一筆到 data/phonegaps.json。
+        用來決定「大門口看到人出去之後，手機多久沒回應就可以算出門」（2026-12-14 開始量）。
+        home：斷線那段時間這個人算不算在家（True＝人在家手機卻安靜，這種多的話門檻就不能短）；
+        door：那段時間大門口有沒有算到人出去；router：中間路由器斷線過（不準，分析時丟掉）。"""
+        gaps = self.__dict__.setdefault("_gap_last", {})
+        prev = gaps.get(p["id"], 0)
+        gaps[p["id"]] = max(prev, last)
+        if not prev or last - prev < GAP_MIN:
+            return
+        item = {"name": p["name"], "from": round(prev), "to": round(last), "secs": round(last - prev), "home": bool(st and st.get("home")),
+                "door": any(prev - DOOR_BEFORE <= t <= last for t, _ in self._door_outs) or bool(st and st.get("door_t") and st["door_t"] >= prev - DOOR_BEFORE),
+                "seen": any(prev - DOOR_BEFORE <= t <= last for t in self._door_people), "router": self._router_since > prev}
+        path = self.store.dir / "phonegaps.json"
+        try:
+            log = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            log = []
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps((log + [item])[-GAP_KEEP:], ensure_ascii=False), "utf-8")
+        tmp.replace(path)
 
     def _left_check(self, p: dict[str, Any], st: dict[str, Any], last: float, now: float) -> str | None:
         """手機斷線了：大門口有沒有看到人出去？兩個都對上才算出門（手機睡著、關 Wi-Fi 不算）。
