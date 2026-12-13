@@ -1,6 +1,7 @@
 """Claude 判定是真的 → 叫主程式封鎖來源；家人標誤報 → 解除；每天總結。"""
 
 import asyncio
+import importlib
 from datetime import date
 from types import SimpleNamespace
 
@@ -20,7 +21,9 @@ def _sw(tmp_path, monkeypatch, verdict="real"):
     async def judge(*a, **k):
         return {"v": verdict, "text": "同一個來源一直試"}, 0.0003
 
-    monkeypatch.setattr(secai, "judge", judge)
+    # conftest 會把 plughub 從 sys.modules 清掉重載：現在真的會被 import 到的那一份也要換
+    for m in (secai, importlib.import_module("plughub.secai")):
+        monkeypatch.setattr(m, "judge", judge)
     return w
 
 
