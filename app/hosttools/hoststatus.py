@@ -261,6 +261,35 @@ def from_claude(pid: int, depth: int = 30) -> bool:
     return False
 
 
+def _parent(pid: int) -> int:
+    return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+
+
+def ide_port(port: str, pid: int, homes: list[Path], parent=_parent, depth: int = 30) -> bool:
+    """這個埠是不是 VS Code 裡的 Claude Code 擴充功能開的（給編輯器和 Claude 互通用，只開在本機）。
+    Claude Code 會在使用者的 ~/.claude/ide/<埠號>.lock 記下是哪個程式開的：檔案要是真的檔案（不是連結）、
+    擁有者是那個家目錄的人，而且裡面寫的程式就是在聽這個埠的程式或它的上層。對外的埠不會問到這裡。"""
+    for h in homes:
+        lock = h / ".claude" / "ide" / f"{port}.lock"
+        try:
+            if lock.is_symlink() or not lock.is_file() or lock.stat().st_uid != h.stat().st_uid:
+                continue
+            want = int(json.loads(lock.read_text("utf-8")).get("pid") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        cur = pid
+        for _ in range(depth):
+            if cur <= 1 or want <= 1:
+                break
+            if cur == want:
+                return True
+            try:
+                cur = parent(cur)
+            except (OSError, ValueError, IndexError):
+                break
+    return False
+
+
 def same_as_git(path: Path) -> str | None:
     """這個檔案跟 git 最新版本一模一樣 → 版本號（表示是跟著 App 更新的）；不一樣就 None。
     git 用 nan 的身分跑、關掉 hooks 和 fsmonitor：不讓 repo 裡的設定拿到 root。"""
@@ -311,6 +340,8 @@ def tripwire(since: float | None = None) -> dict:
         pid = ln.split("pid=", 1)[1].split(",", 1)[0] if "pid=" in ln else ""
         if local and pid.isdigit() and from_claude(int(pid)):  # 只認只開在本機的；對外的埠一律要人看
             why[name] = "Claude 的工作階段開的"
+        elif local and pid.isdigit() and ide_port(port, int(pid), homes):
+            why[name] = "VS Code 裡的 Claude Code 開的（編輯器和 Claude 互通用）"
     out["ports"] = sorted(ports)
     cron = [Path("/etc/crontab")] + sorted(Path("/etc/cron.d").glob("*")) + sorted(Path("/var/spool/cron/crontabs").glob("*"))
     out["cron"] = {str(p): _sha(p) for p in cron if p.is_file()}

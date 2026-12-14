@@ -86,3 +86,23 @@ broken line
     assert m.dpkg_recent(since, log) == {"dbus", "sgml-base"}
     assert m.dpkg_recent(m.datetime(2026, 12, 10, 8, 0).timestamp(), log) == {"sgml-base"}
     assert m.dpkg_recent(0, tmp_path / "missing.log") == set()
+
+
+def test_ide_port_needs_matching_lock(tmp_path):
+    """VS Code 裡 Claude Code 開的本機埠：要有它自己的 lock 檔，而且寫的程式真的是在聽的程式（或上層）。"""
+    spec = importlib.util.spec_from_file_location("hoststatus", Path(__file__).parent.parent / "hosttools" / "hoststatus.py")
+    hs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hs)
+    home = tmp_path / "nan"
+    (home / ".claude" / "ide").mkdir(parents=True)
+    (home / ".claude" / "ide" / "10871.lock").write_text(json.dumps({"pid": 500, "ideName": "Visual Studio Code"}))
+    tree = {700: 600, 600: 500, 500: 2, 900: 2}
+    up = lambda p: tree.get(p, 0)  # noqa: E731
+    assert hs.ide_port("10871", 700, [home], parent=up)  # 上層是 lock 裡寫的程式
+    assert hs.ide_port("10871", 500, [home], parent=up)
+    assert not hs.ide_port("10871", 900, [home], parent=up)  # 別的程式佔了同一個埠號
+    assert not hs.ide_port("10872", 700, [home], parent=up)  # 沒有這個埠的 lock
+    (home / ".claude" / "ide" / "10873.lock").write_text("not json")
+    assert not hs.ide_port("10873", 700, [home], parent=up)
+    (home / ".claude" / "ide" / "10874.lock").symlink_to(home / ".claude" / "ide" / "10871.lock")
+    assert not hs.ide_port("10874", 700, [home], parent=up)  # 連結不算
