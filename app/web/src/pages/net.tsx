@@ -1,13 +1,14 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { PanelHead } from "@/components/panel-head";
 import { Outlet } from "@/components/icons";
-import { AlertCircle, BarChart3, Cable, ChevronRight, CircleHelp, Home, Info, Plus, ShieldCheck, Router, Stethoscope, User, Wand2, Wifi, WifiOff } from "lucide-react";
+import { AlertCircle, BarChart3, Cable, ChevronRight, CircleHelp, Home, Info, Plus, ShieldCheck, Router, User, Wand2, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/app-shell";
+import { NetTabs } from "@/components/net-tabs";
 import { NetDevSheet, PersonSheet } from "@/components/net-sheets";
 import { ChoiceChip } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
@@ -93,7 +94,7 @@ export function NetPage() {
       : `${(r.nodes || []).map((n) => n.model).join(" + ")}${people.length ? `・${people.some((x) => x.home) ? `${people.filter((x) => x.home).length} 人在家` : "大家都出門了"}` : "・看誰在家、陌生裝置通知"}`;
   const head = (chips?: ReactNode[]) => (
     <PageHeader
-      title="網路裝置"
+      title="網路"
       sub={routerLine}
       chips={chips?.length ? chips : undefined}
       chipsClassName="xl:justify-start xl:[&>:first-child]:ml-auto"
@@ -240,6 +241,7 @@ export function NetPage() {
     <>
       {head(chips)}
       <div className="mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
+        <NetTabs cur="devices" />
         {!net.ok && (
           <div className="flex gap-2 rounded-xl border border-orange-300 bg-orange-50 px-4 py-3 text-sm leading-relaxed text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300">
             <AlertCircle className="mt-0.5 size-4 shrink-0" />連不上路由器{net.error ? `：${net.error}` : ""}。下面是最後讀到的資料。
@@ -363,11 +365,6 @@ export function NetPage() {
               <PresenceLog log={state.presence_log || []} now={net.now} />
               <div className="border-t"><Foot icon={ShieldCheck}>只看裝置有沒有連著家裡的 Wi-Fi，紀錄只留在樹莓派上；請先讓家人知道。</Foot></div>
             </NCard>
-            <a href="#settings/system" className="flex items-center gap-3 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <Stethoscope className="size-5 shrink-0" />
-              <span className="min-w-0 flex-1">網路監測、外網品質、AdGuard、斷線紀錄、插座連線在「設定 → 系統 → 家裡狀況」；出門時要做什麼在「自動化 → 出門時」</span>
-              <ChevronRight className="size-4 shrink-0" />
-            </a>
           </div>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">從路由器讀（只讀，不改路由器的設定）。點裝置可以取名字、指定是誰的、放到訊號地圖。</p>

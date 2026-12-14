@@ -13,8 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { PageHeader, TABS } from "@/components/app-shell";
-import { ADMIN_AWAY, useOutside } from "@/lib/logout";
-import { AdminAway } from "@/components/admin-away";
+import { useOutside } from "@/lib/logout";
 import { AskSetup, fmtUsd, useAsk } from "@/components/ask-sheet";
 import { CloudSheet, cloudBound } from "@/components/cloud-sheet";
 import { Sheet } from "@/components/responsive-sheet";
@@ -38,7 +37,6 @@ import { previewStandby, setStandbyMin, useStandbyMin } from "@/components/stand
 import { Segmented } from "@/components/schedule-bits";
 import type { HubState } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { StatusSummary } from "@/pages/status";
 import { NotifyOverview } from "@/components/notify-overview";
 
 // 點了會打開別的畫面的一列
@@ -570,7 +568,7 @@ function SystemCard({ s }: { s: HubState }) {
       ? `上次失敗：${b.error}`
       : `每天 03:30 備份到 ${b.dir}（每天的留 30 天、每週的留 1 年、每月的永久）・${b.latest ? `最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "")}` : "還沒有備份"}・共 ${b.count} 份`;
   return (
-    <SCard id="s-sys" icon={Archive} title="系統與備份" badge={s.app_version ? <Badge variant="secondary" className="font-mono">{s.app_version}</Badge> : undefined}>
+    <SCard id="s-sys" icon={Archive} title="樹莓派（家庭中控）" badge={s.app_version ? <Badge variant="secondary" className="font-mono">{s.app_version}</Badge> : undefined}>
       <SRow
         wrap
         label={<span className="flex items-center gap-2">自動備份{b?.ok === false && <Badge className="bg-orange-100 text-orange-800 dark:bg-orange-500/15 dark:text-orange-300">失敗</Badge>}</span>}
@@ -1338,33 +1336,49 @@ function BarTabsPicker() {
   );
 }
 
+// ---- 搬到主選單「管理」底下的卡片（pages/status.tsx 用到才載入這個檔） ----
+/** 管理 → 裝置與權限：誰可以進來、在外面用、HTTPS、其他加入方式 */
+export function AdminDevices() {
+  return <><DevicesCard /><RemoteCard /><TlsCard /><Advanced hint="備用配對碼、自動認得的裝置" ids={["s-pair"]}><AccessCard /></Advanced></>;
+}
+/** 管理 → 系統：樹莓派（版本、備份、連線） */
+export function AdminPi() {
+  const { state } = useHub();
+  return state ? <SystemCard s={state} /> : null;
+}
+/** 管理 → 系統 → 插座連線：插座連的 Wi-Fi、加密、韌體，和最近同時斷線的紀錄 */
+export function PlugNetCheck() {
+  const { state } = useHub();
+  return state ? <NetCheck s={state} /> : null;
+}
+
 // ---- 設定首頁：分類＋搜尋；#settings/<分類>、#settings/setup；#settings/s-xxx 會跳到那張卡片所在的分類，舊的分類網址也照樣能用 ----
-type CatKey = "devices" | "notify" | "cam" | "home" | "services" | "look" | "system";
+type CatKey = "notify" | "cam" | "home" | "services" | "look";
 const CATS: { key: CatKey; title: string; hint: string; icon: React.ElementType }[] = [
-  { key: "devices", title: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機", icon: MonitorSmartphone },
   { key: "notify", title: "通知", hint: "什麼事、送到哪：LINE、手機推播、每週摘要", icon: Bell },
   { key: "cam", title: "攝影機與錄影", hint: "錄影留多久、夜間增強、看畫面", icon: Cctv },
   { key: "home", title: "插座與用電", hint: "找新插座、待機門檻、Wi-Fi 感測、TP-Link 雲端", icon: Plug },
   { key: "services", title: "外部服務與隱私", hint: "Claude、Google Home、天氣；哪些資料會離開家裡", icon: EyeOff },
   { key: "look", title: "畫面", hint: "風格、手機選單、待機畫面、小動畫", icon: Palette },
-  { key: "system", title: "系統", hint: "家裡狀況（安全、插座、網路、主機）、備份、HTTPS", icon: Archive },
 ];
 // 一張卡片只屬於一個分類（一件事只有一個家；別的分類要提到它，只放連結）
 const CARD_CAT: Record<string, string> = {
-  "s-devices": "devices", "s-remote": "devices", "s-pair": "devices", "s-tls": "system",
   "s-notify": "notify", "s-remind": "notify", "s-report": "notify", "s-notify-all": "notify",
   "s-cam": "cam",
   "s-power": "home", "s-dev": "home",
   "s-privacy": "services", "s-ask": "services", "s-google": "services", "s-life": "services",
   "s-look": "look",
-  "s-sys": "system", "s-status": "system", "s-setup": "setup",
+  "s-setup": "setup",
 };
 // 以前的分類網址（#settings/link 之類）：帶到現在的分類
-const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", other: "look", security: "system" };
+const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", other: "look" };
 // 搬到主選單「自動化」的：舊連結帶過去
 const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule",
   // 會回來看的狀況：細節頁在 #status/…，總覽在設定 → 系統
-  net: "status", "s-net": "status/net", "s-netlog": "status/net", "s-plughealth": "status/plugs", "s-guard": "security", "s-secwatch": "security", "s-jetson": "status/host", "s-usage": "status/host" };
+  // 管理用的搬到主選單「管理」底下（2026-12-14 整理）
+  devices: "status/devices", "s-devices": "status/devices", "s-remote": "status/devices", "s-pair": "status/devices", "s-tls": "status/devices",
+  system: "status/system", security: "security", "s-sys": "status/system", "s-status": "admin",
+  net: "status", "s-net": "status/net", "s-netlog": "status/net", "s-plughealth": "status/system", "s-guard": "security", "s-secwatch": "security", "s-jetson": "status/system", "s-usage": "status/system" };
 // 搜尋：[關鍵字, 分類, 卡片 id]
 const SEARCH: [string, string, string][] = [
   ["外面的連線紀錄 攻擊 封鎖 被擋 掃描 分析 Claude 判讀", "security", "s-guard"],
@@ -1378,10 +1392,10 @@ const SEARCH: [string, string, string][] = [
   ["天氣 授權碼 氣象署", "services", "s-life"], ["垃圾車 公車 YouBike", "services", "s-life"],
   ["裝置檢查 網路", "home", "s-dev"], ["Wi-Fi 感測", "home", "s-dev"], ["TP-Link 雲端", "home", "s-dev"], ["找新插座", "home", "s-dev"],
   ["Google Home Matter", "services", "s-google"],
-  ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置 指紋多久", "devices", "s-remote"],
-  ["裝置 配對 加一台 QR code 權限 誰可以看攝影機 通行金鑰 指紋 FIDO passkey", "devices", "s-devices"],
-  ["配對碼 存取碼 自動認得", "devices", "s-pair"], ["HTTPS 憑證 安全連線", "system", "s-tls"],
-  ["家裡狀況 安全 主機 樹莓派 Jetson", "system", "s-status"], ["安全巡查 通知 Claude 判讀 自動防禦 封鎖名單", "security", "s-secwatch"], ["備份 還原 版本", "system", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "status", "s-net"], ["AdGuard 擋廣告 DNS", "status", "s-net"], ["斷線紀錄 外網斷線", "status", "s-netlog"], ["插座連線 常斷線 訊號", "status", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "status", "s-usage"],
+  ["在外面用 外面連回家 VPN 遠端 DDNS 核准裝置 指紋多久", "admin", "s-remote"],
+  ["裝置 配對 加一台 QR code 權限 誰可以看攝影機 通行金鑰 指紋 FIDO passkey", "admin", "s-devices"],
+  ["配對碼 存取碼 自動認得", "admin", "s-pair"], ["HTTPS 憑證 安全連線", "admin", "s-tls"],
+  ["家裡狀況 安全 主機 樹莓派 Jetson", "admin", "s-status"], ["安全巡查 通知 Claude 判讀 自動防禦 封鎖名單", "security", "s-secwatch"], ["備份 還原 版本", "admin", "s-sys"], ["網路監測 設定被改 路由器 防火牆 測速 外網", "status", "s-net"], ["AdGuard 擋廣告 DNS", "status", "s-net"], ["斷線紀錄 外網斷線", "status", "s-netlog"], ["插座連線 常斷線 訊號", "status", "s-plughealth"], ["新裝置通知 陌生裝置", "notify", "s-remind"], ["出門 大家都出門 高風險電器", "auto", "s-leave"], ["使用統計", "status", "s-usage"],
   ["畫面風格 科技感", "look", "s-look"], ["手機選單 下方分頁", "look", "s-look"], ["待機畫面 平板", "look", "s-look"], ["趣味小動畫", "look", "s-look"],
   ["隱私 資料 Anthropic 離開家裡", "services", "s-privacy"], ["設定進度 還沒設定", "setup", ""],
 ];
@@ -1404,36 +1418,24 @@ function useSettingsView(ready: boolean): string {
   return view;
 }
 
-// 從外面連的時候不給看的分類（管理用的，要在家裡或連 VPN）
-const ADMIN_CATS = new Set<string>(["devices", "system"]);
 
 function SettingsHome({ view, go, state }: { view: string; go: (to: string) => void; state: HubState }) {
-  const away = useOutside();
   const [q, setQ] = useState("");
   const setup = useSetup();
   const [rec, setRec] = useState<{ configured: boolean; cams?: Record<string, { recording: boolean }> } | null>(null);
   const [cv, setCv] = useState<{ on: boolean } | null>(null);
-  const [tls, setTls] = useState<{ secure: boolean } | null>(null);
-  const [rem, setRem] = useState<{ on: boolean } | null>(null);
-  const [out, setOut] = useState<number | null>(null);
   useEffect(() => {
     api<typeof rec>("GET", "/api/recorder").then(setRec).catch(() => {});
     api<typeof cv>("GET", "/api/claude-vision").then(setCv).catch(() => {});
-    api<typeof tls>("GET", "/api/tls").then(setTls).catch(() => {});
-    api<typeof rem>("GET", "/api/remote").then(setRem).catch(() => {});
-    api<{ devices: { remote: boolean }[] }>("GET", "/api/devices").then((x) => setOut(x.devices.filter((d) => d.remote).length)).catch(() => {});
   }, []);
   const recOn = Object.values(rec?.cams || {}).filter((c) => c.recording).length;
   // 綠＝正常、橘＝該處理、灰＝自己關的、AI＝會送畫面出去
-  const bk = state.backup;
   const chip: Record<CatKey, [string, "ok" | "warn" | "ai" | "off"] | null> = {
-    devices: tls && !tls.secure ? ["這台還沒用 HTTPS", "warn"] : rem && !rem.on ? ["在外面用：關", "off"] : out === null ? null : out ? [`${out} 台可在外面用`, "ok"] : ["只在家裡用", "off"],
     notify: state.notify?.error ? ["LINE 沒送出去", "warn"] : state.notify?.line ? ["LINE 正常", "ok"] : ["LINE 還沒設定", "warn"],
     cam: rec?.configured ? [`${recOn} 台在錄`, recOn ? "ok" : "warn"] : null,
     home: [`${state.plugs.filter((p) => p.online).length}/${state.plugs.length} 個插座在線`, state.plugs.every((p) => p.online) ? "ok" : "warn"],
     services: cv ? (cv.on ? ["看畫面：開", "ai"] : ["看畫面：關", "off"]) : null,
     look: null,
-    system: bk?.ok === false ? ["備份失敗", "warn"] : bk?.configured ? ["每天備份", "ok"] : ["沒有備份", "warn"],
   };
   const hits = q.trim() ? SEARCH.filter(([k]) => q.trim().split(/\s+/).every((w) => k.toLowerCase().includes(w.toLowerCase()))) : [];
   const todo = (setup.items || []).filter((x) => !x.done && !x.skipped);
@@ -1447,7 +1449,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
         <Card className="gap-0 py-1">
           {hits.length ? hits.map(([k, cat, id]) => (
             <button key={k} type="button" onClick={() => { setQ(""); go(id || cat); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-muted/60">
-              <span className="flex-1">{k.split(" ")[0]}</span><span className="text-xs text-muted-foreground">{CATS.find((c) => c.key === cat)?.title || (cat === "auto" ? "自動化頁" : cat === "security" ? "安全頁" : cat === "status" ? "系統・家裡狀況" : "設定進度")}</span><ChevronRight className="size-4 text-muted-foreground" />
+              <span className="flex-1">{k.split(" ")[0]}</span><span className="text-xs text-muted-foreground">{CATS.find((c) => c.key === cat)?.title || (cat === "auto" ? "自動化頁" : cat === "security" ? "安全頁" : cat === "status" || cat === "admin" ? "管理頁" : "設定進度")}</span><ChevronRight className="size-4 text-muted-foreground" />
             </button>
           )) : <p className="px-4 py-3 text-sm text-muted-foreground">找不到「{q}」</p>}
         </Card>
@@ -1463,7 +1465,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
             </button>
           )}
           <div className="grid gap-2">
-            {CATS.filter((c) => !(away && ADMIN_CATS.has(c.key))).map((c) => {
+            {CATS.map((c) => {
               const ch = chip[c.key];
               return (
                 <button key={c.key} type="button" onClick={() => go(c.key)} aria-current={view === c.key ? "page" : undefined}
@@ -1645,7 +1647,6 @@ export function SettingsPage() {
           </SCard>);
   const devCard = (
           <SCard id="s-dev" icon={Plug} title="插座管理">
-            <NetCheck s={state} />
             <LinkRow label={<>Wi-Fi 感測 <Badge variant="secondary">實驗</Badge></>} hint="用插座的訊號擾動，猜哪裡有人在走動" onClick={() => setSheet("sense")} />
             <LinkRow label="TP-Link 雲端" hint={`${bound ? `${bound} 個插座綁著 TP-Link 帳號` : "已和 TP-Link 帳號解除綁定"}・家庭中控和 Google Home 都不需要它`} onClick={() => setSheet("cloud")} />
             <LinkRow
@@ -1687,25 +1688,13 @@ export function SettingsPage() {
     else window.scrollTo({ top: 0 });
   };
   const cards: Record<CatKey, ReactNode> = {
-    devices: <><DevicesCard /><RemoteCard /><Advanced hint="備用配對碼、自動認得的裝置" ids={["s-pair"]}><AccessCard /></Advanced></>,
     notify: notifyCard,
     cam: <CameraLinkCard />,
     home: <>{powerCard}{devCard}</>,
     services: <><PrivacyView go={go} />{!away && <AskCard />}<GoogleCard />{lifeCard}</>,
     look: lookCard,
-    system: (
-      <>
-        <StatusSummary />
-        <SystemCard s={state} />
-        <SCard icon={Link2} title="誰可以從外面進來">
-          <LinkRow label="在外面用" hint="總開關、核准的裝置、指紋多久要再按一次：在「裝置與權限」" href="#settings/s-remote" />
-          <LinkRow label="外面的連線紀錄" hint="誰來敲門、封鎖、Claude 判讀、安全巡查的設定：在主選單「安全」" href="#security" />
-        </SCard>
-        <TlsCard />
-      </>
-    ),
   };
-  const content = away && ADMIN_CATS.has(view) ? <AdminAway text={ADMIN_AWAY} /> : view === "setup" ? <SetupCard /> : view in cards ? cards[view as CatKey] : null;
+  const content = view === "setup" ? <SetupCard /> : view in cards ? cards[view as CatKey] : null;
   const title = view === "setup" ? "設定進度" : CATS.find((c) => c.key === view)?.title;
 
   return (
