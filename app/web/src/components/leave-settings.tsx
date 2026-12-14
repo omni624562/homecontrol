@@ -12,7 +12,7 @@ export function LeaveSettings({ s }: { s: HubState }) {
   const risky = s.plugs.filter((p) => p.risky).map((p) => p.name);
   return (
     <SCard id="s-leave" icon={Wand2} title="出門時">
-      {!s.people?.length && <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">要先在「網路裝置」新增家人、選他的手機，才知道大家是不是都出門了。</p>}
+      {!s.people?.length && <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">要先在「管理 → 網路」新增家人、選他的手機，才知道大家是不是都出門了。</p>}
       <SRow label="大家都出門時" hint={`最後一個人離開 ${pres.grace_min || 10} 分鐘後`}>
         <PSelect value={pres.away_scene || "none"} opts={sceneOpts} onChange={(v) => putPres({ away_scene: v === "none" ? null : v })} label="大家都出門時" />
       </SRow>

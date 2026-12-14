@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 // 主選單
 // 電腦：左側選單；手機、平板：標題列左上角「☰」打開的側邊選單，或下方分頁（設定裡選）
 export const TABS = [
-  // 常用的排前面（使用統計 2026-12：首頁、攝影機最常用）；「家裡狀況」收進設定 → 系統
+  // 常用的排前面（使用統計 2026-12：首頁、攝影機最常用）；網路、裝置與權限、系統收進「管理」
   { key: "plugs", label: "首頁", icon: Home },
   { key: "cameras", label: "攝影機", icon: Cctv },
   { key: "life", label: "生活", icon: Sun },
@@ -19,7 +19,7 @@ export const TABS = [
   { key: "schedule", label: "自動化", icon: Zap },
   { key: "energy", label: "使用時間", icon: BarChart3 },
   { key: "security", label: "安全", icon: ShieldAlert },  // 安全的東西都在這一頁（只在家裡或 VPN）
-  { key: "admin", label: "管理", icon: ShieldCheck },  // 網路裝置、家裡狀況、裝置權限、系統都從這裡進（只在家裡或 VPN）
+  { key: "admin", label: "管理", icon: ShieldCheck },  // 網路、裝置與權限、系統都從這裡進（只在家裡或 VPN）
   { key: "settings", label: "設定", icon: Settings },
 ] as const;
 
@@ -194,7 +194,7 @@ function BottomTabs({ tab }: { tab: string }) {
 }
 
 export function AppShell({ tab: raw, children }: { tab: string; children: ReactNode }) {
-  const tab = raw === "edit" ? "plugs" : raw === "status" || raw === "net" ? "admin" : raw; // 家裡狀況、網路裝置都從「管理」進
+  const tab = raw === "edit" ? "plugs" : raw === "status" || raw === "net" ? "admin" : raw; // 網路、狀況頁都從「管理」進
   const { connected, state } = useHub();
   const mini = useRail();
   const nav = useNavStyle();

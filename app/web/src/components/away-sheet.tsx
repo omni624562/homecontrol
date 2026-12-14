@@ -69,7 +69,7 @@ export function AwaySheet({ open, onClose }: { open: boolean; onClose: () => voi
               <div className="space-y-1.5"><div className="text-sm">結束</div><ClockPicker seconds={false} value={d.end} onChange={(t) => up({ end: t })} /></div>
             </div>
           </Section>
-          <Section title="自動開關・要先在「網路裝置 → 誰在家」設好家人的手機">
+          <Section title="自動開關・要先在「管理 → 網路 → 誰在家」設好家人的手機">
             <div className="divide-y rounded-xl border">
               <div className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1 basis-48">

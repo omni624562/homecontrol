@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, ChevronRight, Circle, ListChecks, X } from "lucide-react";
+import { CheckCircle2, ChevronRight, Circle } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
+import { adminHref, useOutside } from "@/lib/logout";
 import { cn } from "@/lib/utils";
 
 // ---- 設定進度：做好了但還沒設定的功能，一項一項帶著做完 ----
@@ -14,7 +14,7 @@ export interface SetupItem { id: string; title: string; hint: string; done: bool
 function withHttps(items: SetupItem[]): SetupItem[] {
   // 這一項看的是「現在這台裝置」，伺服器不知道，畫面自己加
   const secure = location.protocol === "https:";
-  return [...items, { id: "https", title: "這台裝置改用 HTTPS", hint: secure ? "這台已經是安全連線" : "裝一次憑證，連線加密、用鏡頭的功能也才能用", done: secure, href: "#settings/s-tls" }];
+  return [...items, { id: "https", title: "這台裝置改用 HTTPS", hint: secure ? "這台已經是安全連線" : "裝一次憑證，連線加密、用鏡頭的功能也才能用", done: secure, href: "#status/devices" }];
 }
 
 const HTTPS_SKIP = "setup-https-skip";
@@ -59,6 +59,7 @@ function Bar({ done, total }: { done: number; total: number }) {
 
 export function SetupList({ s }: { s: ReturnType<typeof useSetup> }) {
   const [showSkipped, setShowSkipped] = useState(false);
+  const away = useOutside();
   if (!s.items) return null;
   const todo = s.items.filter((x) => !x.done && !x.skipped);
   const done = s.items.filter((x) => x.done);
@@ -78,7 +79,7 @@ export function SetupList({ s }: { s: ReturnType<typeof useSetup> }) {
               <div className="text-sm leading-relaxed text-muted-foreground">{x.hint}</div>
             </button>
             <Button size="sm" variant="ghost" className="shrink-0 text-muted-foreground" onClick={() => s.skip(x.id, true)} title="這項我不需要，不算進進度">不需要</Button>
-            <Button size="sm" variant="outline" className="shrink-0" onClick={() => go(x.href)}>去設定<ChevronRight /></Button>
+            {!(away && adminHref(x.href)) && <Button size="sm" variant="outline" className="shrink-0" onClick={() => go(x.href)}>去設定<ChevronRight /></Button>}
           </li>
         ))}
         {done.map((x) => (
@@ -106,31 +107,6 @@ export function SetupList({ s }: { s: ReturnType<typeof useSetup> }) {
         </div>
       )}
     </div>
-  );
-}
-
-// 首頁：還沒設定完時的一條提示（可以先收起來 7 天）
-const NUDGE_KEY = "setup-nudge-hide";
-export function SetupNudge() {
-  const s = useSetup();
-  const [hidden, setHidden] = useState(() => {
-    try { return Number(localStorage.getItem(NUDGE_KEY) || 0) > Date.now(); } catch { return false; }
-  });
-  if (hidden || !s.items || s.done >= s.total) return null;
-  const next = s.items.find((x) => !x.done && !x.skipped);
-  return (
-    <Card className="mb-4 flex-row items-center gap-3 px-4 py-3">
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><ListChecks className="size-5" /></div>
-      <button className="min-w-0 flex-1 space-y-1.5 text-left" onClick={() => go("#settings/s-setup")}>
-        <div className="flex items-baseline gap-2 text-sm"><span className="font-semibold">設定進度 {s.done}/{s.total}</span>{next && <span className="truncate text-muted-foreground">下一步：{next.title}</span>}</div>
-        <Bar done={s.done} total={s.total} />
-      </button>
-      <Button size="sm" variant="outline" className="shrink-0" onClick={() => go("#settings/s-setup")}>繼續<ChevronRight /></Button>
-      <Button size="icon" variant="ghost" className="size-8 shrink-0 text-muted-foreground" aria-label="先收起來 7 天" title="先收起來 7 天" onClick={() => {
-        try { localStorage.setItem(NUDGE_KEY, String(Date.now() + 7 * 86400000)); } catch { /* 無痕視窗 */ }
-        setHidden(true);
-      }}><X /></Button>
-    </Card>
   );
 }
 

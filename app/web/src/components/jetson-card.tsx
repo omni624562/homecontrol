@@ -16,7 +16,7 @@ export function JetsonCard() {
   if (err)
     return (
       <SCard id="s-jetson" icon={Cctv} title="Jetson 主機（GPU、錄影）">
-        <SRow label="這台裝置看不到" hint={`${err}。這裡的狀態跟攝影機有關，只有「可以看攝影機」的裝置看得到；在已經有權限的裝置到「裝置與權限」，把這台的「看攝影機」打開。`} />
+        <SRow label="這台裝置看不到" hint={`${err}。這裡的狀態跟攝影機有關，只有「可以看攝影機」的裝置看得到；在已經有權限的裝置到「管理 → 裝置與權限」，把這台的「看攝影機」打開。`} />
       </SCard>
     );
   const dot = (ok?: boolean) => <span className={cn("size-3 rounded-full", ok ? "bg-emerald-500" : "bg-amber-500")} aria-hidden />;

@@ -19,7 +19,6 @@ import { CloudSheet, cloudBound } from "@/components/cloud-sheet";
 import { Sheet } from "@/components/responsive-sheet";
 import { SenseSheet } from "@/components/sense-sheet";
 import { WeatherKeys, WeatherSheet } from "@/components/weather-sheet";
-import { LifeSheet } from "@/components/life-sheet";
 import { SettingNumber } from "@/components/settings-bits";
 import { SCard, SRow } from "@/components/settings-rows";
 import { CatTitle } from "@/lib/settings-cat";
@@ -550,9 +549,9 @@ function AccessCard() {
         label="自動認得的裝置"
         hint={trusted.length
           ? `${trusted.map((t) => t.name + (t.current ? "（這台）" : "")).join("、")}・不用配對`
-          : "家人的手機在「網路裝置 → 誰在家」登記後就自動認得；家裡的平板在網路裝置裡打開「不用配對」"}
+          : "家人的手機在「管理 → 網路 → 誰在家」登記後就自動認得；家裡的平板在「管理 → 網路」點那台裝置、打開「不用配對」"}
       >
-        <Button variant="outline" asChild><a href="#net">網路裝置</a></Button>
+        <Button variant="outline" asChild><a href="#net">管理 → 網路</a></Button>
       </SRow>
     </SCard>
   );
@@ -615,7 +614,7 @@ function SetupCard() {
 function CameraLinkCard() {
   return (
     <SCard id="s-cam" icon={Cctv} title="攝影機">
-      <LinkRow label="攝影機和認臉" hint="即時畫面、每台要幫我做什麼、紀錄，都在「攝影機」頁；誰可以看在「裝置與權限」" href="#cameras" />
+      <LinkRow label="攝影機和認臉" hint="即時畫面、每台要幫我做什麼、紀錄，都在「攝影機」頁；誰可以看在「管理 → 裝置與權限」" href="#cameras" />
       <NightEnhanceRow />
       <RecordingRows />
     </SCard>
@@ -1098,7 +1097,7 @@ function RemoteCard() {
         {!r.forward && r.router_read && (
           <p className={cn("rounded-xl p-3 text-sm leading-relaxed", WARN_BG)}>華碩 App → 外部網路 → 虛擬伺服器：新增一條，外部埠自訂（例如 9443）→ 這台樹莓派的 {r.https_port}，TCP。</p>
         )}
-        {!r.public && <p className="text-sm leading-relaxed text-muted-foreground">在外面用的手機、電腦要先裝過家裡的根憑證（下面「進階」裡的 HTTPS）；路由器開了 Let's Encrypt 就不用。</p>}
+        {!r.public && <p className="text-sm leading-relaxed text-muted-foreground">在外面用的手機、電腦要先裝過家裡的根憑證（下面的「安全連線（HTTPS）」）；路由器開了 Let's Encrypt 就不用。</p>}
           <p className="text-sm leading-relaxed text-muted-foreground">也可以用 VPN：手機連上路由器的 OpenVPN 後，照家裡的網址打開；VPN 連進來算在家裡，不用通行金鑰。</p>
         </div>
         )}
@@ -1140,7 +1139,7 @@ function PushRows() {
     <>
       <SRow wrap label="推播通知（這台裝置）"
         hint={!pushSupported() ? "這個瀏覽器不支援推播（iPhone 要先把家庭中控加到主畫面）"
-          : !i.can ? "這台是 Wi-Fi 自動認得的，沒有自己的通行證：先用「裝置與權限 → 加一台」配對一次"
+          : !i.can ? "這台是 Wi-Fi 自動認得的，沒有自己的通行證：先用「管理 → 裝置與權限 → 加一台」配對一次"
             : on ? (mobile ? "打開了，下面選這支手機要收哪幾類。LINE 照常發，不受這裡影響"
               : "這台電腦開著。推播以手機為主：電腦要瀏覽器開著才收得到，關機或離開超過 10 分鐘的通知不會補送")
               : mobile ? "直接送到這支手機的通知列，點了會開到那段錄影。LINE 照常發，不受這裡影響"
@@ -1374,7 +1373,7 @@ const CARD_CAT: Record<string, string> = {
 const OLD_CAT: Record<string, string> = { google: "services", ai: "services", life: "services", link: "services", privacy: "services", other: "look" };
 // 搬到主選單「自動化」的：舊連結帶過去
 const MOVED: Record<string, string> = { "s-leave": "schedule/leave", "s-arrive": "schedule/arrive", "s-night": "schedule/night", "s-auto": "schedule", auto: "schedule",
-  // 會回來看的狀況：細節頁在 #status/…，總覽在設定 → 系統
+  // 會回來看的狀況：細節頁在 #status/…，總覽在「管理」
   // 管理用的搬到主選單「管理」底下（2026-12-14 整理）
   devices: "status/devices", "s-devices": "status/devices", "s-remote": "status/devices", "s-pair": "status/devices", "s-tls": "status/devices",
   system: "status/system", security: "security", "s-sys": "status/system", "s-status": "admin",
@@ -1421,6 +1420,7 @@ function useSettingsView(ready: boolean): string {
 
 function SettingsHome({ view, go, state }: { view: string; go: (to: string) => void; state: HubState }) {
   const [q, setQ] = useState("");
+  const away = useOutside();
   const setup = useSetup();
   const [rec, setRec] = useState<{ configured: boolean; cams?: Record<string, { recording: boolean }> } | null>(null);
   const [cv, setCv] = useState<{ on: boolean } | null>(null);
@@ -1437,7 +1437,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
     services: cv ? (cv.on ? ["看畫面：開", "ai"] : ["看畫面：關", "off"]) : null,
     look: null,
   };
-  const hits = q.trim() ? SEARCH.filter(([k]) => q.trim().split(/\s+/).every((w) => k.toLowerCase().includes(w.toLowerCase()))) : [];
+  const hits = q.trim() ? SEARCH.filter(([k, cat]) => !(away && (cat === "admin" || cat === "security" || cat === "status")) && q.trim().split(/\s+/).every((w) => k.toLowerCase().includes(w.toLowerCase()))) : [];
   const todo = (setup.items || []).filter((x) => !x.done && !x.skipped);
   return (
     <>
@@ -1491,6 +1491,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
 
 // 隱私：每個會把資料送出家門的功能
 function PrivacyView({ go }: { go: (to: string) => void }) {
+  const away = useOutside();
   const { state } = useHub();
   const [cv, setCv] = useState<{ on: boolean; cams: string[] } | null>(null);
   const [ask, setAsk] = useState<{ configured: boolean } | null>(null);
@@ -1515,7 +1516,7 @@ function PrivacyView({ go }: { go: (to: string) => void }) {
       <div className="divide-y">
         <Row t="ai" title="問家裡（Claude）" hint={ask?.configured ? "你問的話、需要的家裡資料（裝置名稱、開關狀態、誰在家）送到 Anthropic" : "沒設定金鑰：不會送"} right={link("s-ask", "設定")} />
         <Row t="ai" title="Claude 看攝影機畫面" hint={cv?.on ? `開著：事件那幾張（縮小）送到 Anthropic・可以送的攝影機 ${cv.cams.length} 台` : "關著：不會送任何畫面"} right={link("s-ask", cv?.on ? "去關掉" : "設定")} />
-        <Row t="ai" title="Claude 判讀可疑連線" hint={gd?.ai ? "開著：有可疑連線時，紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic" : "關著：不會送"} right={link("s-guard", gd?.ai ? "去關掉" : "設定")} />
+        <Row t="ai" title="Claude 判讀可疑連線" hint={gd?.ai ? "開著：有可疑連線時，紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic" : "關著：不會送"} right={away ? <span className="shrink-0 text-xs text-muted-foreground">回家或連 VPN 再改</span> : link("s-guard", gd?.ai ? "去關掉" : "設定")} />
         <Row t="out" title="Google Home" hint={state?.matter?.commissioned ? "插座名稱和開關狀態（Matter，家裡網路）；Google 帳號那邊看得到" : "沒連結"} right={link("s-google", "設定")} />
         <Row t="out" title="LINE 通知" hint={state?.notify?.line ? "通知的文字（不含照片）經過 LINE 送到手機" : "沒設定：不會送"} right={link("notify", "到通知")} />
         <Row t="out" title="手機推播" hint="通知的文字經過 Google／Apple 的推播伺服器轉送；加密過，它們看不到內容" right={link("notify", "到通知")} />
@@ -1535,7 +1536,7 @@ export function SettingsPage() {
   const navStyle = useNavStyle();
   const standby = useStandbyMin();
   const { state } = useHub();
-  const [sheet, setSheet] = useState<"sense" | "cloud" | "weather" | "life" | "line" | "keys" | "kasa" | null>(null);
+  const [sheet, setSheet] = useState<"sense" | "cloud" | "weather" | "line" | "keys" | "kasa" | null>(null);
   const [kasa, setKasa] = useState<KasaAuthInfo | null>(null);
   useEffect(() => { api<KasaAuthInfo>("GET", "/api/kasa/auth").then(setKasa).catch(() => setKasa(null)); }, [state?.plugs.length]);
   const [finding, setFinding] = useState(false);
@@ -1614,7 +1615,7 @@ export function SettingsPage() {
               <div className="w-56"><Segmented label="畫面風格" value={look} onChange={setLook} options={[["classic", "原本"], ["tech", "科技感"]]} /></div>
             </SRow>
             <div className="lg:hidden">
-              <SRow wrap label={<>手機選單<Here /></>} hint="左上角「☰」打開全部頁面，或放在畫面下方（排程、網路裝置、設定在「更多」裡）；只換這台裝置">
+              <SRow wrap label={<>手機選單<Here /></>} hint="左上角「☰」打開全部頁面，或放在畫面下方（放不下的頁面在「更多」裡）；只換這台裝置">
                 <div className="w-56"><Segmented label="手機選單" value={navStyle} onChange={setNavStyle} options={[["menu", "左上角 ☰"], ["tabs", "下方分頁"]]} /></div>
               </SRow>
               {navStyle === "tabs" && <BarTabsPicker />}
@@ -1720,7 +1721,6 @@ export function SettingsPage() {
       <SenseSheet open={sheet === "sense"} onClose={() => setSheet(null)} />
       <CloudSheet open={sheet === "cloud"} onClose={() => setSheet(null)} />
       <WeatherSheet open={sheet === "weather"} onClose={() => setSheet(null)} />
-      <LifeSheet open={sheet === "life"} onClose={() => setSheet(null)} />
       <LineSheet open={sheet === "line"} onClose={() => setSheet(null)} />
       <KasaAuthSheet open={sheet === "kasa"} onClose={() => setSheet(null)} info={kasa} onInfo={setKasa} />
       <Sheet open={sheet === "keys"} onOpenChange={(v) => !v && setSheet(null)} title="天氣資料的授權碼" description="只存在樹莓派上，不會再傳回瀏覽器" icon={<KeyRound />} wide>

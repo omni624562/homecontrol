@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { BellRing, ChevronRight } from "lucide-react";
 import { SCard } from "@/components/settings-rows";
 import { api } from "@/lib/api";
+import { adminHref, useOutside } from "@/lib/logout";
 import type { HubState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +20,17 @@ interface Cam { id: string; name: string; enabled?: boolean; alert?: boolean; fa
 
 function Row({ label, hint, pill, href }: { label: ReactNode; hint: ReactNode; pill: Pill; href: string }) {
   const [word, cls] = PILL[pill];
+  const away = useOutside();
+  if (away && adminHref(href))  // 在外面打不開管理用的頁面：只講，不給點
+    return (
+      <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium leading-snug">{label}</span>
+          <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{hint}</span>
+        </span>
+        <span className={cn("shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium", cls)}>{word}</span>
+      </div>
+    );
   return (
     <a href={href} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5">
       <span className="min-w-0 flex-1">
@@ -63,7 +75,7 @@ export function NotifyOverview({ state }: { state: HubState }) {
       <Row label="晚安檢查" hint={gn.mode === "none" ? "沒有開" : `${gn.at || "23:30"} ${gn.mode === "off" ? "自動關掉電器，再告訴你結果" : "還有電器開著就通知"}`} pill={onOff(gn.mode !== "none")} href="#schedule/night" />
       <Row label="離家模式" hint={away?.auto_on || away?.auto_off ? "自動打開、關閉時通知" : "自己打開、關閉，不另外通知"} pill={onOff(!!(away?.auto_on || away?.auto_off))} href="#schedule/away" />
       <Group title="插座" />
-      <Row label="插座連不上、恢復" hint="單獨一台斷線超過 10 分鐘；整個 Wi-Fi 斷掉時只講一次" pill="always" href="#status/plugs" />
+      <Row label="插座連不上、恢復" hint="單獨一台斷線超過 10 分鐘；整個 Wi-Fi 斷掉時只講一次" pill="always" href="#status/system" />
       <Row label="定時關閉、最長開啟時間" hint="時間到關掉了，或插座沒回應關不掉" pill="always" href="#schedule" />
       <Row label="停電後恢復插座" hint="停電回來、開關跟停電前不一樣，恢復了哪些" pill={onOff(s.power_restore !== false)} href="#schedule" />
       <Row label="排程沒做完" hint="插座連不上、排程沒執行到，連回來補做" pill="always" href="#schedule" />
@@ -76,7 +88,7 @@ export function NotifyOverview({ state }: { state: HubState }) {
       <Row label="Claude 巡家" hint={patrol.on ? `每天 ${patrol.time || "22:30"}・${patrol.notify === "issue" ? "有事才通知" : "每天都通知"}` : "沒有開"} pill={onOff(!!patrol.on)} href="#settings/s-ask" />
       <Group title="帳號與連線" />
       <Row label="從外面登入、新裝置、通行金鑰" hint="裝置第一次從外面登入或換了金鑰、有新裝置配對、登記或允許新的通行金鑰" pill="always" href="#settings/s-devices" />
-      <Row label="家庭中控連不上、恢復" hint="樹莓派上的程式卡住、自動重新啟動" pill="always" href="#settings/s-sys" />
+      <Row label="家庭中控連不上、恢復" hint="樹莓派上的程式卡住、自動重新啟動" pill="always" href="#status/system" />
     </SCard>
   );
 }

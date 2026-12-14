@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, CalendarClock, Check, ChevronLeft, ChevronRight, Clock, Home, Info, Loader2, Moon, Plus, PlugZap, ShieldCheck, SkipForward, History, Sun, Timer, Trash2, Droplets, Users, X } from "lucide-react";
+import { AlertCircle, CalendarClock, Check, ChevronLeft, ChevronRight, Clock, Home, Info, Lightbulb, Loader2, Moon, Plus, PlugZap, ShieldCheck, SkipForward, History, Sun, Timer, Trash2, Droplets, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -28,8 +28,9 @@ import { GoodnightCard } from "@/components/goodnight-card";
 import { SCard } from "@/components/settings-rows";
 import { put } from "@/lib/settings-put";
 import { LeaveSettings } from "@/components/leave-settings";
+import { MotionRulesView } from "@/components/motion-rules";
 
-// #schedule/<哪一塊>：list 排程、arrive 回家自動開、away 離家模式、night 晚安檢查；沒有＝總表
+// #schedule/<哪一塊>：list 排程、arrive 回家自動開、away 離家模式、night 晚安檢查、motion 有人就開燈；沒有＝總表
 function useAutoPart(): string {
   const read = () => { const p = location.hash.slice(1).split("/"); return p[0] === "schedule" ? p[1] || "" : ""; };
   const [part, setPart] = useState(read);
@@ -558,8 +559,8 @@ export function SchedulePage() {
       <Sec>看到、偵測到</Sec>
       <Card className="gap-0 divide-y overflow-hidden py-0">
         <Item href="#cameras" title="攝影機" sub={cams === null ? "每台攝影機各自設，在「攝影機」頁" : camLines.length ? camLines.join("；") : "還沒有設定要偵測什麼"} />
-        {/* 只有一套規則：Wi-Fi 感測到走動、攝影機看到人都算這一區有人；家中地圖的動靜和攝影機的「有人就開燈」改的是同一條 */}
-        <Item href="#map" title="有人就開燈（房間動靜）" sub={motion === null ? "Wi-Fi 感測到走動、攝影機看到人都算；沒動靜幾分鐘就關" : `${motion ? `${motion} 條規則` : "還沒有規則"}・Wi-Fi 感測和攝影機看到人都算；在「家中地圖」的動靜或攝影機的「有人就開燈」設，兩邊是同一條`} />
+        {/* 只有一套規則：Wi-Fi 感測到走動、攝影機看到人都算這一區有人；家中地圖的動靜和攝影機的「有人就開燈」改的是同一條；只在這裡改 */}
+        <Item to="motion" title="有人就開燈（房間動靜）" sub={motion === null ? "Wi-Fi 感測到走動、攝影機看到人都算；沒動靜幾分鐘就關" : `${motion ? `${motion} 條規則` : "還沒有規則"}・Wi-Fi 感測和攝影機看到人都算`} />
       </Card>
       <Sec>出狀況時</Sec>
       <Card className="gap-0 divide-y overflow-hidden py-0">
@@ -568,10 +569,11 @@ export function SchedulePage() {
       </Card>
     </div>
   );
-  const VIEW_TITLE: Record<string, string> = { list: "排程", leave: "出門時", arrive: "回家自動開", away: "離家模式", night: "晚安檢查" };
+  const VIEW_TITLE: Record<string, string> = { list: "排程", leave: "出門時", arrive: "回家自動開", away: "離家模式", night: "晚安檢查", motion: "有人就開燈" };
   const content = view === "arrive" ? <SCard id="s-arrive" icon={Home} title="回家自動開"><ArriveRules s={state} /></SCard>
     : view === "leave" ? <LeaveSettings s={state} />
     : view === "night" ? <GoodnightCard s={state} />
+    : view === "motion" ? <SCard id="s-motion" icon={Lightbulb} title="有人就開燈（房間動靜）"><div className="px-4 py-3 sm:px-5"><MotionRulesView plugs={state.plugs.filter((p) => p.online)} /></div></SCard>
       : view === "away" ? awayCard
         : view === "list" ? listView : null;
 

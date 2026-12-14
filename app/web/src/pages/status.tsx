@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 
 // 家裡狀況（安全那一列通到主選單「安全」，細節不在這裡了）：總覽放在「管理」最上面（StatusSummary：一句結論＋安全、插座、網路、主機四列，每列三個重點）；
 // 點進去的細節頁還在這裡：#status/guard、#status/plugs、#status/net、#status/host（舊的 #status/s-guard 之類也認得）。
-// 只打 #status 的舊連結直接帶到設定 → 系統。
+// 只打 #status 的舊連結帶到「管理」。
 
 // 總覽的四列（安全、插座、網路、主機）和點進去的頁面：安全在主選單「安全」；插座、主機都在「系統」
 type Area = "guard" | "plugs" | "net" | "host";

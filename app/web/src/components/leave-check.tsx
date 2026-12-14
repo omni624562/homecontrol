@@ -158,7 +158,7 @@ export function LeaveSheet({ open, onClose }: { open: boolean; onClose: () => vo
             <Button variant="outline" className="h-11" disabled={busy === "all"} onClick={offAll}>只關上面這些</Button>
           )}
         </div>
-        {!scene && <p className="text-sm text-muted-foreground">在「網路裝置 → 出門與回家」選好出門要執行的情境，這裡就會有一鍵執行的按鈕。</p>}
+        {!scene && <p className="text-sm text-muted-foreground">在「自動化 → 出門時」選好出門要執行的情境，這裡就會有一鍵執行的按鈕。</p>}
       </div>
     </Sheet>
   );
@@ -248,7 +248,7 @@ export function NightSheet({ open, onClose }: { open: boolean; onClose: () => vo
             </Button>
           </div>
         )}
-        <p className="text-sm text-muted-foreground">在「設定 → 晚安檢查」可以設定每天幾點自動檢查、哪些電器晚上本來就開著。</p>
+        <p className="text-sm text-muted-foreground">在「自動化 → 晚安檢查」可以設定每天幾點自動檢查、哪些電器晚上本來就開著。</p>
       </div>
     </Sheet>
   );
