@@ -114,7 +114,7 @@ export function useTodos() {
       all.push({ key: `nw-${c.id}`, tone, title: c.label, why: c.detail, act, snoozable: !own && tone !== "bad" });
     }
     for (const a of guard)
-      all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href="#status/guard">看分析</Go> });
+      all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href="#security">看分析</Go> });
     for (const p of plugs.filter((x) => x.level === "bad"))
       all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/plugs">看建議</Go> });
     for (const c of cams)

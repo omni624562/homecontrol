@@ -1,17 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Activity, AlertCircle, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, Plug, Server, ShieldCheck, Wifi } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
-import { GuardStatsView, OutsideLog } from "@/components/guard-stats";
 import { JetsonCard } from "@/components/jetson-card";
 import { NetLog, type NetEvent } from "@/components/net-log";
 import { NetWatch, type Check, type WatchData } from "@/components/net-watch";
 import { PlugHealth } from "@/components/plug-health";
-import { SecWatchView } from "@/components/sec-watch";
-import { SecEvents } from "@/components/sec-events";
-import { SecFootprint } from "@/components/sec-footprint";
-import { TrapView } from "@/components/trap-view";
-import { ReconView } from "@/components/recon-view";
-import { EvidenceView } from "@/components/evidence-view";
 import { SCard, SRow } from "@/components/settings-rows";
 import { UsageList } from "@/components/setup-bits";
 import { Button } from "@/components/ui/button";
@@ -20,7 +13,7 @@ import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
 import { cn } from "@/lib/utils";
 
-// 家裡狀況：總覽放在「設定 → 系統」最上面（StatusSummary：一句結論＋安全、插座、網路、主機四列，每列三個重點）；
+// 家裡狀況（安全那一列通到主選單「安全」，細節不在這裡了）：總覽放在「管理」最上面（StatusSummary：一句結論＋安全、插座、網路、主機四列，每列三個重點）；
 // 點進去的細節頁還在這裡：#status/guard、#status/plugs、#status/net、#status/host（舊的 #status/s-guard 之類也認得）。
 // 只打 #status 的舊連結直接帶到設定 → 系統。
 
@@ -146,7 +139,7 @@ export function StatusSummary() {
         const { title, icon: I } = AREAS[area];
         const [word, cls] = PILL[tone];
         return (
-          <a key={area} href={`#status/${area}`} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5">
+          <a key={area} href={area === "guard" ? "#security" : `#status/${area}`} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5">
             <I className="size-5 shrink-0 text-primary" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block font-medium leading-snug">{title}</span>
@@ -192,21 +185,6 @@ function Pi() {
 }
 
 function Detail({ area }: { area: Area }) {
-  if (area === "guard") {
-    return (
-      <GuardStatsView tabs={[
-        { key: "events", label: "待處理", node: <SecEvents /> },
-        { key: "out", label: "外面的人", node: (
-          <details className="rounded-xl border bg-card">
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">陷阱（假網站）和長期觀察（慢慢偵察）</summary>
-            <div className="grid grid-cols-1 items-start gap-6 border-t p-4 lg:grid-cols-2 sm:p-5 [&>*]:min-w-0"><ReconView /><TrapView /></div>
-          </details>
-        ) },
-        { key: "home", label: "家裡的裝置", node: <><SecWatchView /><SecFootprint /></> },
-        { key: "log", label: "紀錄", node: <><OutsideLog /><EvidenceView /></> },
-      ]} />
-    );
-  }
   if (area === "plugs") return <Card className="gap-0 overflow-hidden py-0"><PlugHealth /></Card>;
   if (area === "net") return <NetWatch side={<SCard icon={Activity} title="斷線紀錄"><NetLog /></SCard>} />;
   return (
@@ -219,8 +197,9 @@ function Detail({ area }: { area: Area }) {
 
 export function StatusPage() {
   const area = useArea();
-  useEffect(() => { if (!area) location.replace("#admin"); }, [area]);
-  if (!area) return <></>;
+  // 安全搬到主選單「安全」了：舊的 #status/guard 帶過去
+  useEffect(() => { if (!area) location.replace("#admin"); else if (area === "guard") location.replace("#security"); }, [area]);
+  if (!area || area === "guard") return <></>;
   const a = AREAS[area];
   return (
     <>

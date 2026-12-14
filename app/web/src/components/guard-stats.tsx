@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GuardRows } from "@/components/guard-rows";
-import { AttackNotes } from "@/components/attack-notes";
 import { More, WhatIs } from "@/components/sec-ui";
 import { SecScore, type Score } from "@/components/sec-score";
 import { api } from "@/lib/api";
@@ -11,8 +10,10 @@ import { cn } from "@/lib/utils";
 
 const GuardMap = lazy(() => import("@/components/guard-map"));
 
-// 家裡狀況 → 安全：最上面只有一張卡（分數＋一句話＋扣分），下面四個分頁，一頁回答一個問題：
-// 待處理（事件）、外面的人（這個檔案畫的）、家裡的裝置、紀錄（每一筆紀錄 GuardRows＋證據）
+// 安全頁（主選單「安全」）：一頁三層。
+// 1. 現在需要你處理的：待處理的紀錄（top）、要你決定的來源
+// 2. 一張卡：安全分數、一句話結論、今天的總結（Claude 每天看一次）
+// 3. 平常收起來的（folds）：自動防禦、外面的人（這個檔案畫的）、陷阱與偵察、家裡的裝置、紀錄與證據、安全的設定
 
 type Tag = "research" | "cloud" | "scan" | "maybe_mine" | "mine";
 interface Source { key: string; org?: string; country?: string; abuse?: string; tag: Tag; n: number; ips: string[]; c: Record<string, number>; paths: string[]; banned: number }
@@ -33,23 +34,25 @@ const TAG: Record<Tag, [string, string, string]> = {
 const CAT_SHORT: Record<string, string> = { file: "偷讀系統檔案", device: "路由器、VPN 漏洞", ai: "AI 工具連接口", web: "網站程式、設定檔", auth: "家裡的登入流程", look: "隨便看看" };
 const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${Math.max(1, Math.round(s / 60))} 分鐘`);
 
-// 這次打開頁面記住看哪一頁；重新打開時，有待處理就先開「待處理」，沒有就開「外面的人」
-const TAB_KEY = "sec-tab";
-const OLD_TAB: Record<string, string> = { trap: "out", footprint: "home", evidence: "log" }; // 舊分頁併進來了
-const readTab = () => { try { const t = sessionStorage.getItem(TAB_KEY); return t ? OLD_TAB[t] || t : null; } catch { return null; } };
+// 收起來的一段：打開過才畫裡面（每一段自己會去問資料）
+export interface SecFold { key: string; label: string; hint: string; node: ReactNode }
+interface Daily { at?: number | null; unusual?: boolean | null; text?: string | null }
 
-export interface SecTab { key: string; label: string; node: ReactNode }
-
-/** 安全頁。tabs 裡 key 為 "out" 的那一頁，內容是這裡畫的「外面的人」，它的 node 接在最下面（陷阱、慢慢偵察）。 */
-export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
+/** 安全頁。top：最上面「待處理」；folds：下面收起來的每一段，key 為 "out" 的那一段內容是這裡畫的「外面的人」。 */
+export function GuardStatsView({ top, folds }: { top: ReactNode; folds: SecFold[] }) {
   const [days, setDays] = useState(30); // 家人要預設看 30 天
-  const [tab, setTab] = useState<string | null>(readTab);
-  const pickTab = (k: string) => { setTab(k); try { sessionStorage.setItem(TAB_KEY, k); } catch { /* 無痕模式 */ } };
-  const jump = (k: string) => { pickTab(k); document.getElementById("sec-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
-  const [sec, setSec] = useState<{ score: Score; todo: number } | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [seen, setSeen] = useState<Record<string, boolean>>({});
+  const toggle = (k: string, on: boolean) => { setOpen((o) => ({ ...o, [k]: on })); if (on) setSeen((o) => ({ ...o, [k]: true })); };
+  // 跳到某一段：events 是最上面的待處理，其他是下面收起來的（先打開）
+  const jump = (k: string) => {
+    if (k !== "events") toggle(k, true);
+    setTimeout(() => document.getElementById(`sec-${k}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+  const [sec, setSec] = useState<{ score: Score; daily?: Daily } | null>(null);
   useEffect(() => {
-    const get = () => api<{ score: Score; findings: { mark?: unknown }[] }>("GET", "/api/secwatch")
-      .then((d) => setSec({ score: d.score, todo: d.findings.filter((f) => !f.mark).length })).catch(() => {});
+    const get = () => api<{ score: Score; daily?: Daily }>("GET", "/api/secwatch")
+      .then((d) => setSec({ score: d.score, daily: d.daily })).catch(() => {});
     get();
     const t = setInterval(get, 30000);
     return () => clearInterval(t);
@@ -102,34 +105,12 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
   const others = s.sources.filter((g) => g.tag !== "research").sort((a, b) => rank[a.tag] - rank[b.tag] || b.n - a.n);
   const maybe = s.sources.filter((g) => g.tag === "maybe_mine");
   const decide = s.alerts.length + maybe.length + s.active.length; // 要家人決定的件數
+  const outHint = `${span}擋下 ${s.blocked} 次・${s.strong ? `有人拿通行證試 ${s.strong} 次` : "沒有人拿通行證試"}・${s.active.length ? `封鎖中 ${s.active.length} 個 IP` : "沒有封鎖中的 IP"}`;
   const row = (g: Source) => <SourceRow key={g.key} g={g} busy={busy} onLookup={lookup} onMine={mine} />;
-  const want = tab ?? (sec.todo ? "events" : "out");
-  const cur = tabs.some((t) => t.key === want) ? want : "out";
 
   return (
     <div className="space-y-4">
-      <SecScore s={sec.score} verdict={s.verdict} bad={s.tone === "bad"} go={(k) => (k === "net" ? (location.hash = "#status/net") : jump(k))} />
-
-      <div id="sec-tabs" className="flex scroll-mt-4 gap-1 overflow-x-auto" role="tablist" aria-label="安全頁分頁">
-        {tabs.map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={cur === t.key} onClick={() => pickTab(t.key)}
-            className={cn("flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-sm sm:px-4", cur === t.key ? "bg-primary font-bold text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>
-            {t.label}
-            {t.key === "events" && sec.todo > 0 && <span className={cn("rounded-full px-1.5 text-xs font-bold tabular-nums", cur === t.key ? "bg-primary-foreground/25" : "bg-red-600 text-white")}>{sec.todo}</span>}
-          </button>
-        ))}
-      </div>
-
-      {cur !== "out" ? <div className="space-y-6">{tabs.find((t) => t.key === cur)?.node}</div> : (
-        <div className="space-y-6">
-          {/* 家人選的 S1：平常只看一句結論，要你決定的才拿出來，其他都收進「看詳細」 */}
-          <div className="flex items-start gap-3 rounded-xl border bg-card px-4 py-3.5 sm:px-5">
-            <span className={cn("mt-1.5 size-3 shrink-0 rounded-full", s.tone === "bad" ? "bg-red-600" : decide ? "bg-amber-500" : "bg-emerald-600")} aria-hidden />
-            <div className="min-w-0">
-              <div className="font-semibold">{s.tone === "bad" ? "要注意，看下面" : decide ? `沒人闖進來，有 ${decide} 件要你決定` : "沒人闖進來"}</div>
-              <div className="text-sm text-muted-foreground">{span}擋下 {s.blocked} 次{s.blocked ? "，都擋下了" : ""}・{s.strong ? `有人拿通行證試 ${s.strong} 次` : "沒有人拿通行證試"}・{s.active.length ? `封鎖中 ${s.active.length} 個 IP` : "沒有封鎖中的 IP"}</div>
-            </div>
-          </div>
+      <div id="sec-events" className="scroll-mt-4">{top}</div>
           {decide > 0 && (
             <Box title="要你決定">
               {s.alerts.length > 0 && (
@@ -152,12 +133,21 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
               )}
             </Box>
           )}
-          <details className="group">
-            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+      <SecScore s={sec.score} verdict={s.verdict} bad={s.tone === "bad"} go={(k) => (k === "net" ? (location.hash = "#status/net") : jump(k))} />
+      {sec.daily?.text && (
+        <p className="rounded-xl border bg-card px-4 py-3 text-sm leading-relaxed text-muted-foreground sm:px-5">
+          <span className={cn("mr-1.5 font-semibold", sec.daily.unusual ? "text-red-700 dark:text-red-400" : "text-foreground")}>{sec.daily.unusual ? "今天不尋常" : "今天的總結"}：</span>{sec.daily.text}
+        </p>
+      )}
+      <div className="space-y-2">
+        {folds.map((f) => (
+          <details key={f.key} id={`sec-${f.key}`} className="group scroll-mt-4" open={!!open[f.key]} onToggle={(e) => toggle(f.key, (e.target as HTMLDetailsElement).open)}>
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border bg-card px-4 py-3 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
               <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
-              <span>看詳細</span>
-              <span className="min-w-0 truncate font-normal text-muted-foreground">數字、地圖、什麼時候來的、在找什麼、誰在敲門（{others.length} 個）、攻擊者筆記、陷阱</span>
+              <span className="shrink-0 font-medium">{f.label}</span>
+              <span className="min-w-0 truncate text-sm text-muted-foreground">{f.key === "out" ? outHint : f.hint}</span>
             </summary>
+            {seen[f.key] && (f.key !== "out" ? <div className="mt-4 space-y-6">{f.node}</div> : (
             <div className="mt-4 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">期間</h3>
@@ -180,7 +170,7 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
               <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[3fr_2fr] [&>*]:min-w-0">
               <section>
                 <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
-                <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} onEvidence={tabs.some((t) => t.key === "log") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } jump("log"); } : undefined} /></Suspense>
+                <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} onEvidence={folds.some((t) => t.key === "log") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } jump("log"); } : undefined} /></Suspense>
               </section>
               <div className="min-w-0 space-y-6">
                 <Box title="什麼時候來的" note={s.hours ? "今天，每格 1 小時" : `最近 ${days} 天，每格 1 天`} pad
@@ -249,12 +239,11 @@ export function GuardStatsView({ tabs }: { tabs: SecTab[] }) {
                 </WhatIs>
               </Box>
 
-              <AttackNotes />
-              {tabs.find((t) => t.key === "out")?.node}
             </div>
+            ))}
           </details>
-        </div>
-      )}
+        ))}
+      </div>
     </div>
   );
 }

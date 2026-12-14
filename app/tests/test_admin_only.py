@@ -36,3 +36,16 @@ def test_stranger_still_gets_401_not_a_hint(mod):
     stranger = mk(mod, OUT)
     r = stranger.get("/api/secwatch")
     assert r.status_code == 401 and "admin" not in r.json()
+
+
+def test_routerfw_unblock(mod):
+    """安全頁「自動防禦」的解除：拿掉 Claude 自動封鎖的來源，之後不再封；那一筆紀錄標上已解除。"""
+    home, _token, _dev = paired(mod, HOME)
+    mod.fw.ai_add("45.61.187.99", "路由器擋下外面對樹莓派的攻擊", 1797000000)
+    mod.hub.secwatch.add("router", "k-unblock", "t", "d", src="45.61.187.99")
+    mod.hub.secwatch.s["findings"][-1]["block"] = {"ip": "45.61.187.99", "t": 1, "days": 30}
+    assert home.post("/api/routerfw/unblock", json={"ip": "8.8.8.8"}).status_code == 404
+    d = home.post("/api/routerfw/unblock", json={"ip": "45.61.187.99"}).json()
+    assert d["ai_block"] == [] and d["ai_allow"] == ["45.61.187.99"]
+    assert mod.hub.secwatch.s["findings"][-1]["block"]["off"]
+    assert not mod.fw.ai_add("45.61.187.99", "又來", 1797000001)

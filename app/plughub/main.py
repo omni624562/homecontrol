@@ -1566,13 +1566,28 @@ def _tw_day(s: str | None, end: bool = False) -> float | None:
 
 @app.get("/api/routerfw")
 def routerfw_get() -> dict[str, Any]:
-    """路由器的主動防禦：台灣清單幾段、封鎖幾段、擋下幾次。"""
+    """路由器的主動防禦：台灣清單幾段、封鎖幾段、擋下幾次、Claude 自動封鎖的來源。POST /api/routerfw/push 現在更新清單；POST /api/routerfw/unblock {"ip"} 解除。"""
     return {**fw.status(), "n_tw": fw.s.get("n_tw"), "n_block": fw.s.get("n_block"), "n_attack": fw.s.get("n_attack")}
 
 
 @app.post("/api/routerfw/push")
 async def routerfw_push() -> dict[str, Any]:
-    return await _fw_push()
+    await _fw_push()
+    return routerfw_get()
+
+
+@app.post("/api/routerfw/unblock")
+async def routerfw_unblock(body: dict = Body(...)) -> dict[str, Any]:
+    """解除一個 Claude 自動封鎖的來源：{"ip"}。之後也不會再自動封它。"""
+    ip = str(body.get("ip") or "")
+    if ip not in fw.s["ai_block"]:
+        raise HTTPException(404, "這個 IP 不在自動封鎖的名單裡")
+    _ai_unblock(ip)
+    for f in hub.secwatch.s["findings"]:
+        if (f.get("block") or {}).get("ip") == ip and not f["block"].get("off"):
+            f["block"]["off"] = round(time.time())
+    hub.secwatch.save()
+    return routerfw_get()
 
 
 @app.get("/api/evidence")
