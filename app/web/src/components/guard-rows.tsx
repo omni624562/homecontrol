@@ -104,22 +104,43 @@ export function GuardRows() {
               </div>
             </div>
           ) : <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">外面還沒有人來試過。</p>}
-          <div className="space-y-2 rounded-xl border p-3">
-            <div className="flex items-center gap-3">
-              <span className="min-w-0 flex-1"><span className="block font-medium">讓 Claude 判讀可疑連線</span>
-                <span className="block text-sm leading-relaxed text-muted-foreground">封鎖或通行證可能外流時，通知多一段白話判斷。會把紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic；它只給意見，不會動設定。</span></span>
-              <Switch checked={g.ai} disabled={busy || (!g.ai && !g.ai_ready)} aria-label="讓 Claude 判讀可疑連線"
-                onCheckedChange={(ai) => run(() => api<GuardInfo>("PUT", "/api/guard", { ai }), ai ? "打開了：下次有可疑連線會請 Claude 看" : "關了：紀錄不會再送出去")} />
-            </div>
-            {!g.ai_ready && <p className="text-sm text-muted-foreground">要先設定 Claude 金鑰：<a className="underline underline-offset-2" href="#settings/s-ask">外部服務與隱私</a></p>}
-            {g.ai && g.ai_last && (
-              <p className={cn("rounded-lg p-2.5 text-sm leading-relaxed", g.ai_last.error ? WARN : "bg-orange-500/10")}>
-                {when(g.ai_last.t)} · {g.ai_last.text || `上次沒問到：${g.ai_last.error}`}
-              </p>
-            )}
-          </div>
           <p className="text-xs leading-relaxed text-muted-foreground">只留最近 200 筆。家裡和 VPN 的連線不會記在這裡，也不會被封鎖。被封的來源會自動查公開的 IP 登記資料（只送對方的 IP）；登記的通常是機房或電信商，不是人。</p>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** 安全頁「安全的設定」裡的一列：可疑連線要不要請 Claude 判讀（以前在「紀錄」分頁最下面） */
+export function GuardAi() {
+  const [g, setG] = useState<GuardInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api<GuardInfo>("GET", "/api/guard").then(setG).catch(() => setG(null)); }, []);
+  if (!g) return null;
+  const run = async (fn: () => Promise<GuardInfo>, ok: string) => {
+    setBusy(true);
+    try {
+      setG(await fn());
+      toast.success(ok);
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 border-t px-4 py-3 sm:px-5">
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1"><span className="block font-medium">讓 Claude 判讀可疑連線</span>
+          <span className="block text-sm leading-relaxed text-muted-foreground">封鎖或通行證可能外流時，通知多一段白話判斷。會把紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic；它只給意見，不會動設定。</span></span>
+        <Switch checked={g.ai} disabled={busy || (!g.ai && !g.ai_ready)} aria-label="讓 Claude 判讀可疑連線"
+          onCheckedChange={(ai) => run(() => api<GuardInfo>("PUT", "/api/guard", { ai }), ai ? "打開了：下次有可疑連線會請 Claude 看" : "關了：紀錄不會再送出去")} />
+      </div>
+      {!g.ai_ready && <p className="text-sm text-muted-foreground">要先設定 Claude 金鑰：<a className="underline underline-offset-2" href="#settings/s-ask">外部服務與隱私</a></p>}
+      {g.ai && g.ai_last && (
+        <p className={cn("rounded-lg p-2.5 text-sm leading-relaxed", g.ai_last.error ? WARN : "bg-orange-500/10")}>
+          {when(g.ai_last.t)} · {g.ai_last.text || `上次沒問到：${g.ai_last.error}`}
+        </p>
       )}
     </div>
   );

@@ -7,14 +7,14 @@ import { StatusSummary } from "@/pages/status";
 const LINKS = [
   { href: "#net", icon: Wifi, label: "網路裝置", hint: "家裡連著哪些裝置、誰在家、網路地圖" },
   { href: "#settings/devices", icon: MonitorSmartphone, label: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機" },
-  { href: "#settings/system", icon: Server, label: "系統", hint: "安全巡查設定、誰可以從外面進來、備份、HTTPS" },
+  { href: "#settings/system", icon: Server, label: "系統", hint: "備份、版本、HTTPS" },
   { href: "#settings/services", icon: KeyRound, label: "Claude 與隱私", hint: "Claude 金鑰、哪些資料會離開家裡" },
 ];
 
 export function AdminPage() {
   return (
     <>
-      <PageHeader title="管理" sub="安全、網路、裝置權限、系統；只在家裡或連 VPN 時打得開" />
+      <PageHeader title="管理" sub="網路、裝置權限、系統；只在家裡或連 VPN 時打得開" />
       <div className="no-grid mx-auto grid max-w-[112rem] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-2 lg:px-8">
         <div className="min-w-0"><StatusSummary /></div>
         <SCard icon={Server} title="管理項目">
