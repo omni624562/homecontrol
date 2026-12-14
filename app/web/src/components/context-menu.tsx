@@ -6,6 +6,7 @@ import { TABS } from "@/components/app-shell";
 import { useAsk } from "@/components/ask-sheet";
 import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
+import { ADMIN_TABS, useOutside } from "@/lib/logout";
 import { isDark, toggleTheme } from "@/lib/theme";
 import type { Plug } from "@/lib/types";
 
@@ -25,6 +26,7 @@ export function PageMenu() {
   const [at, setAt] = useState<{ x: number; y: number; menu: Menu | null } | null>(null);
   const { state } = useHub();
   const ask = useAsk();
+  const away = useOutside();
 
   useEffect(() => {
     const on = (e: MouseEvent) => {
@@ -57,7 +59,7 @@ export function PageMenu() {
       { label: "重新整理資料", icon: RotateCw, onSelect: () => location.reload() },
       "sep",
       ...(state?.assistant ? [{ label: "問家裡…", icon: MessageSquareText, onSelect: () => ask.open() }] : []),
-      { label: "到別頁", icon: LayoutGrid, sub: TABS.map((x) => ({ label: x.key === tab ? `${x.label}（這頁）` : x.label, icon: x.icon, href: `#${x.key}`, disabled: x.key === tab })) },
+      { label: "到別頁", icon: LayoutGrid, sub: TABS.filter((x) => !(away && ADMIN_TABS.has(x.key))).map((x) => ({ label: x.key === tab ? `${x.label}（這頁）` : x.label, icon: x.icon, href: `#${x.key}`, disabled: x.key === tab })) },
       "sep",
       { label: dark ? "換成淺色" : "換成深色", icon: dark ? Sun : Moon, onSelect: toggleTheme },
       { label: "複製這頁的網址", icon: Copy, onSelect: () => navigator.clipboard.writeText(location.href).then(() => toast.success("已複製網址"), () => toast.error("沒辦法複製")) },

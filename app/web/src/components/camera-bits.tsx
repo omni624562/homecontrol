@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { useOutside } from "@/lib/logout";
 import { pad2 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +23,9 @@ export type SoundLevel = "urgent" | "normal" | "off";
 export interface Sound { on: boolean; alarm: SoundLevel; glass: SoundLevel; scream: SoundLevel; dog: SoundLevel }
 export interface StillInfo { gap: number; threshold: number; usual: number | null; learned: number; week: { d: string; max: number | null }[]; watching: boolean }
 
-// 誰可以看攝影機畫面：在「設定 → 裝置與權限」開關；這裡只列出名單。沒有任何裝置能看時，才用手機通知的驗證碼開通第一台
+// 誰可以看攝影機畫面：在「管理 → 裝置與權限」開關；這裡只列出名單。沒有任何裝置能看時，才用手機通知的驗證碼開通第一台
 export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: CamAccess) => void }) {
+  const away = useOutside();
   const [sent, setSent] = useState(false);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,7 +55,7 @@ export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: 
       return (
         <div className="mx-4 mt-3 flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm sm:mx-5 dark:border-amber-500/30 dark:bg-amber-500/10">
           <Lock className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
-          <span>這台裝置沒有看攝影機畫面的權限，也不能改攝影機設定。請在已經可以看的裝置打開「設定 → 裝置與權限」，把這台的「看攝影機」打開。</span>
+          <span>這台裝置沒有看攝影機畫面的權限，也不能改攝影機設定。請在已經可以看的裝置打開「管理 → 裝置與權限」，把這台的「看攝影機」打開。</span>
         </div>
       );
     return (
@@ -83,7 +85,8 @@ export function CamAccessBox({ acc, onChange }: { acc: CamAccess; onChange: (a: 
         <span className="block font-medium leading-snug">誰可以看畫面</span>
         <span className="block text-sm leading-relaxed text-muted-foreground">{names.length ? names.join("、") : "還沒有"}。只有這些裝置能看畫面、改攝影機設定；認人和通知照常運作。</span>
       </span>
-      <Button variant="outline" asChild><a href="#settings/s-devices">到「裝置與權限」改</a></Button>
+      {away ? <span className="text-sm text-muted-foreground">回家或連 VPN 後，到「管理 → 裝置與權限」改</span>
+        : <Button variant="outline" asChild><a href="#status/devices">到「管理 → 裝置與權限」改</a></Button>}
     </div>
   );
 }
@@ -220,5 +223,4 @@ export interface FaceRep {
   enroll: { pid: string; name: string; cam: string; count: number; need: number; left: number } | null;
   result: { pid: string; ok: boolean; msg: string } | null; error: string | null; log: FaceLogItem[];
 }
-export const SLOT: [keyof FaceAct & ("day" | "night" | "late"), string][] = [["day", "白天"], ["night", "天黑後"], ["late", "半夜 0～6 點"]];
 export const hhmm = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };

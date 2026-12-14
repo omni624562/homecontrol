@@ -69,7 +69,7 @@ export function AskSetup() {
         <Button type="submit" className="h-11" disabled={busy}>{busy && <Loader2 className="animate-spin" />}儲存</Button>
       </form>
       {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
-      <p className="text-sm leading-relaxed text-muted-foreground">費用照用量計：預設用 Claude Opus 5.5，一次大約 NT$0.5；可以在「設定 → 問家裡」改成 Claude Haiku 5.5，便宜約 40 倍。</p>
+      <p className="text-sm leading-relaxed text-muted-foreground">費用照用量計：預設用 Claude Opus 5.5，一次大約 NT$0.5；可以在「設定 → 外部服務與隱私 → 問家裡」改成 Claude Haiku 5.5，便宜約 40 倍。</p>
     </div>
   );
 }

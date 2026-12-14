@@ -28,8 +28,6 @@ type Tab = "c-view" | "c-replay" | "c-tasks" | "c-log" | "c-set";
 const SECTIONS: [Tab, string][] = [["c-view", "畫面"], ["c-replay", "回放"], ["c-tasks", "要做什麼"], ["c-log", "紀錄"], ["c-set", "設定"]];
 const PET = { cat: "貓", dog: "狗" } as Record<string, string>;
 const GROUPS: ["safe" | "auto" | "log", string][] = [["safe", "安全"], ["auto", "自動化"], ["log", "紀錄"]];
-const WINDOWS: [string, string, string][] = [["all", "", "整天"], ["evening", "18:00-06:00", "晚上 18:00～06:00"], ["night", "23:00-06:00", "半夜 23:00～06:00"]];
-const winOf = (r: MotionRule) => (!r.start ? "all" : WINDOWS.find(([, v]) => v === `${r.start}-${r.end}`)?.[0] || "custom");
 
 async function call<T>(method: string, path: string, body?: unknown, ok?: string): Promise<T | null> {
   try {
@@ -365,20 +363,13 @@ function Task({ icon: I, title, hint, on, onChange, children, disabled }: { icon
   );
 }
 
-function TasksTab({ cam, faces, rules, plugs, setFaces, setRules, setCams, upd, tab }: DetailProps & { upd: (b: object, ok?: string) => Promise<void> }) {
+function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: DetailProps & { upd: (b: object, ok?: string) => Promise<void> }) {
   const [guest, setGuest] = useState("");
   const [grp, setGrp] = useState<"safe" | "auto" | "log">(tab === "c-tasks" ? "auto" : "safe"); // 要做什麼：安全／自動化／紀錄；從「登記家人的臉」點進來先開自動化
   const entry = cam.role === "entry";
   const rule = rules.find((r) => cam.room && r.room === cam.room);
   const facesCall = async (method: string, path: string, body?: object, ok?: string) => { const r = await call<FaceRep>(method, path, body, ok); if (r) setFaces(r); };
-  const saveRules = async (next: MotionRule[], ok?: string) => { const r = await call<{ rules: MotionRule[] }>("PUT", "/api/motion-rules", { rules: next }, ok); if (r) setRules(r.rules); };
   const lights = plugs.filter((p) => /燈|lamp|light/i.test(p.name));
-  const setRule = (patch: Partial<MotionRule>, ok?: string) => {
-    if (!cam.room) return;
-    const base: MotionRule = rule || { room: cam.room, plug: (lights[0] || plugs[0])?.id || "", start: "18:00", end: "06:00", off_min: 5, need_home: true, enabled: true };
-    const next = { ...base, ...patch };
-    saveRules(rule ? rules.map((r) => (r === rule ? next : r)) : [...rules, next], ok);
-  };
   const doors = (cam.zones || []).filter((z) => z.kind === "door");
   const eo: EmptyOff = { on: false, plugs: [], min: 30, quiet: "23:00-07:00", ask: false, ...(cam.empty_off || {}) };
   const setEo = (patch: Partial<EmptyOff>, ok = "已更新") => upd({ empty_off: { ...eo, ...patch } }, ok);
@@ -557,40 +548,19 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setRules, setCams, upd, 
               )}
             </div>
           );
-        }) : <p className="text-sm text-muted-foreground">先在「網路裝置 → 誰在家」新增家人。</p>}
+        }) : <p className="text-sm text-muted-foreground">先在「管理 → 網路 → 誰在家」新增家人。</p>}
         {entry && <p className="text-xs text-muted-foreground">家裡只剩他一個、門口又認出他時，會提醒他還開著的電器（多半是要出門）。</p>}
       </Task>
 
-      <Task icon={Lightbulb} title="有人就開燈" on={!!rule?.enabled} disabled={!cam.room}
-        hint={cam.room ? "看到人就開，沒人一陣子自動關；手動關掉後要等安靜夠久才會再自動開" : "先在下面「這台的設定」選拍的區域"}
-        onChange={(v) => setRule({ enabled: v }, v ? "有人就會開燈" : "不會自動開燈")}>
-        {rule && (
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="flex items-center gap-2 text-sm"><span className="w-16 shrink-0 text-muted-foreground">開</span>
-              <Select value={rule.plug} onValueChange={(v) => setRule({ plug: v }, "已更新")}>
-                <SelectTrigger className="h-8 min-w-0 flex-1 bg-background" aria-label="有人時開哪個插座"><SelectValue /></SelectTrigger>
-                <SelectContent>{plugs.map((pl) => <SelectItem key={pl.id} value={pl.id}>{pl.name}</SelectItem>)}</SelectContent>
-              </Select>
-            </label>
-            <label className="flex items-center gap-2 text-sm"><span className="w-16 shrink-0 text-muted-foreground">時段</span>
-              <Select value={winOf(rule)} onValueChange={(v) => { const w = WINDOWS.find(([k]) => k === v); if (w) { const [s, e2] = w[1] ? w[1].split("-") : ["", ""]; setRule({ start: s, end: e2 }, "已更新"); } }}>
-                <SelectTrigger className="h-8 min-w-0 flex-1 bg-background" aria-label="什麼時段自動開"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {WINDOWS.map(([k, , label]) => <SelectItem key={k} value={k}>{label}</SelectItem>)}
-                  {winOf(rule) === "custom" && <SelectItem value="custom">{rule.start}～{rule.end}</SelectItem>}
-                </SelectContent>
-              </Select>
-            </label>
-            <label className="flex items-center gap-2 text-sm"><span className="w-16 shrink-0 text-muted-foreground">沒人後</span>
-              <Select value={String(rule.off_min)} onValueChange={(v) => setRule({ off_min: Number(v) }, "已更新")}>
-                <SelectTrigger className="h-8 min-w-0 flex-1 bg-background" aria-label="沒人多久後關"><SelectValue /></SelectTrigger>
-                <SelectContent>{[...new Set([3, 5, 10, 15, 30, rule.off_min])].sort((a, b) => a - b).map((m) => <SelectItem key={m} value={String(m)}>{m} 分鐘關</SelectItem>)}</SelectContent>
-              </Select>
-            </label>
-            <label className="flex items-center gap-2 text-sm"><Switch checked={rule.need_home} onCheckedChange={(v) => setRule({ need_home: v }, "已更新")} aria-label="只在有人在家時" />只在家人在家時</label>
-          </div>
-        )}
-      </Task>
+      {/* 有人就開燈：規則只在「自動化」改（家中地圖、攝影機以前各有一份編輯畫面，改的是同一條） */}
+      <a href="#schedule/motion" className={cn("flex items-start gap-3 rounded-xl border p-3.5 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", rule?.enabled && "border-primary/60 bg-primary/5")}>
+        <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", rule?.enabled ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}><Lightbulb className="size-5" /></span>
+        <span className="min-w-0 flex-1"><span className="block font-semibold">有人就開燈</span>
+          <span className="block text-sm leading-relaxed text-muted-foreground">
+            {!cam.room ? "先在下面「這台的設定」選拍的區域" : rule?.enabled ? `開著：有人就開「${plugs.find((p) => p.id === rule.plug)?.name || "插座"}」，沒人 ${rule.off_min} 分鐘後關` : rule ? "有規則但關著" : "這一區還沒有規則"}・在「自動化 → 有人就開燈」改
+          </span></span>
+        <ChevronRight className="mt-2 size-4 shrink-0 text-muted-foreground" aria-hidden />
+      </a>
 
       <Task icon={PowerOff} title="沒人一陣子就關掉" on={!!eo.on} disabled={!plugs.length}
         hint={plugs.length ? "拍的這一區沒人超過設定的時間，關掉選的插座（攝影機看不到的角落有人時可能誤關）" : "還沒有插座"}

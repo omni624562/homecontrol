@@ -10,7 +10,7 @@ import { askNotify, enablePushQuiet, isMobile } from "@/lib/push";
 import { bindAtHome, keepProving, prove } from "@/lib/devkey";
 
 // 配對：區網裡的裝置要先輸入一次 6 位數配對碼，才能控制插座。
-// 配對碼從已經配對的裝置（設定 → 裝置與權限 → 進階）或手機通知拿。
+// 配對碼從已經配對的裝置（管理 → 裝置與權限 → 進階）或手機通知拿。
 
 interface AuthStatus {
   paired: boolean;
@@ -92,7 +92,7 @@ function OutsideScreen() {
       <Card className="w-full max-w-sm items-center gap-3 px-6 py-7 text-center">
         <div className="flex size-14 items-center justify-center rounded-2xl bg-muted"><Lock className="size-7 text-foreground/70" /></div>
         <h1 className="text-xl font-bold">這台不能在外面用</h1>
-        <p className="leading-relaxed text-muted-foreground">回到家連上家裡的 Wi-Fi 配對一次，再請家人在「設定 → 裝置與權限」打開這台。</p>
+        <p className="leading-relaxed text-muted-foreground">回到家連上家裡的 Wi-Fi 配對一次，再請家人在「管理 → 裝置與權限」打開這台。</p>
       </Card>
       <p className="text-center text-sm text-muted-foreground">從外面看不到家裡的資料，也不能輸入配對碼。</p>
     </Center>
@@ -212,7 +212,7 @@ function PasskeyScreen({ enroll, push, idle, onDone, onRefresh }: { enroll: bool
           </div>
         </div>
         {!enroll && (!push || fallback) && (
-          <p className="mt-4 max-w-md text-center text-sm leading-relaxed text-muted-foreground md:mt-0">這台裝置沒有通行金鑰、也收不到推播？在另一台已經能用的裝置（家裡的、連著 VPN 的，或已經解鎖的）打開「設定 → 裝置與權限」，在這台旁邊按「讓它新增」，這個畫面就會自動變成新增。確認之前看不到家裡的任何資料。</p>
+          <p className="mt-4 max-w-md text-center text-sm leading-relaxed text-muted-foreground md:mt-0">這台裝置沒有通行金鑰、也收不到推播？在另一台已經能用的裝置（家裡的、連著 VPN 的，或已經解鎖的）打開「管理 → 裝置與權限」，在這台旁邊按「讓它新增」，這個畫面就會自動變成新增。確認之前看不到家裡的任何資料。</p>
         )}
         {!enroll && push && !fallback && (
           <p className="max-w-md text-center text-sm text-muted-foreground max-md:hidden">在家裡的網路不用確認；從外面連進來才需要，避免別人拿到網址就能開你家的電器。</p>
@@ -305,9 +305,9 @@ function PairScreen({ canSend, onDone }: { canSend: boolean; onDone: () => void 
           </Button>
         </form>
         <div className="space-y-2 border-t pt-4 text-sm leading-relaxed text-muted-foreground">
-          <p>家人的手機在「網路裝置 → 誰在家」登記後會自動認得，不用配對碼；家裡的平板可以在網路裝置裡打開「不用配對」。</p>
+          <p>家人的手機在「管理 → 網路 → 誰在家」登記後會自動認得，不用配對碼；家裡的平板可以在「管理 → 網路」點那台裝置、打開「不用配對」。</p>
           <p className="font-medium text-foreground">配對碼在哪裡？</p>
-          <p>在已經能用的手機或電腦：設定 → 裝置與權限 → 進階 →「新增裝置」。更快的方式是請它在「設定 → 裝置與權限」按「加一台」，產生 QR code 給這台掃。</p>
+          <p>在已經能用的手機或電腦：管理 → 裝置與權限 → 進階 →「新增裝置」。更快的方式是請它在「管理 → 裝置與權限」按「加一台」，產生 QR code 給這台掃。</p>
           {canSend && (
             <Button variant="outline" size="sm" onClick={send}><Send />傳配對碼到手機通知</Button>
           )}

@@ -11,7 +11,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/app-shell";
-import { MotionRules } from "@/components/motion-rules";
 import { MapCanvas, ROOM_ACTIVE, ROOM_STRONG, type MapGhost, type MapLayer, type MapPerson, type MapSel, type MapTool } from "@/components/map-canvas";
 import { COV_TEXT, bestApSpot, covColor, covQ, coverage, farApHints, fitModel, gapSpots, type ApSuggest } from "@/lib/coverage";
 import { WeekHeat } from "@/components/week-heat";
@@ -20,6 +19,7 @@ import { Segmented } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
 import { fmt } from "@/lib/format";
 import { useHub, useMedia } from "@/lib/hub";
+import { useOutside } from "@/lib/logout";
 import {
   AP_HEIGHTS, AP_Z, DEV_HEIGHTS, DEV_Z, autoAps, autoLayout, fpPayload, mapDevices, mapLinks, CEIL, DOOR_H, FWIN_H, OBJ_KINDS, TV_WALL, WIN_H, WIN_Z, type Floorplan, type FpAp, type FpObj, type MapSense, type MapReplay, type FpRoom,
   clearOfWalls,
@@ -142,6 +142,7 @@ const ADD_ICON: Record<string, LucideIcon> = {
 const addName = (k: string) => (k === "room" ? "區域" : k === "ap" ? "Wi-Fi 基地台" : OBJ_KINDS[k]?.name || k);
 
 export function MapPage() {
+  const away = useOutside();
   const { state, isOn, setPower } = useHub();
   const [confirmPw, setConfirmPw] = useState<Plug | null>(null);
   const narrow = !useMedia("(min-width: 1024px)");
@@ -471,7 +472,7 @@ export function MapPage() {
       sub={edit ? "拖曳區域和裝置到實際的位置；選了區域可以改形狀；也可以畫牆、放門窗" : "家人在哪、哪裡有動靜、各裝置的 Wi-Fi 訊號；點插座開關，長按看詳細"}
       actions={
         <>
-        {!edit && <Button asChild variant="ghost" className="h-10 lg:hidden"><a href="#net/devices" aria-label="網路裝置"><List /><span className="max-sm:sr-only">網路裝置</span></a></Button>}
+        {!edit && !away && <Button asChild variant="ghost" className="h-10 lg:hidden"><a href="#net/devices" aria-label="網路"><List /><span className="max-sm:sr-only">網路</span></a></Button>}
         <Button variant={edit ? "default" : "outline"} className="h-10" onClick={() => { setEdit((v) => !v); setSel(null); setTool("select"); setPlacing(null); setAdding(false); }}>
           {edit ? <><Check />完成</> : <><Pencil /><span className="max-sm:sr-only">編輯</span></>}
         </Button>
@@ -1074,7 +1075,7 @@ export function MapPage() {
                       <b className="text-foreground">{p.name}</b>：{p.sure ? "大概在" : "可能在"}{p.roomName}（{Math.round(p.p * 100)}%{p.sure ? " 把握" : "，不確定"}）
                     </Note>
                   ))}
-                  <Note>用手機的 Wi-Fi 訊號猜的（實驗）；房間在「網路裝置 → 誰在家 → 點人 → 在哪個房間」教。</Note>
+                  <Note>用手機的 Wi-Fi 訊號猜的（實驗）；房間在「管理 → 網路 → 誰在家 → 點人 → 在哪個房間」教。</Note>
                 </SideCard>
               )}
               <SideCard icon={Wifi} title="訊號狀況">
@@ -1117,7 +1118,7 @@ export function MapPage() {
                 {layer === "motion" && (
                   <Fold title={past == null ? "這週的走動、有人就開燈、訊號線說明" : "訊號線說明"}>
                     {past == null && <WeekHeat rooms={fp.rooms} />}
-                    {past == null && <MotionRules rooms={fp.rooms.filter((r) => r.id in roomCover)} plugs={(state?.plugs || []).filter((p) => p.online)} />}
+                    {past == null && <Note><b className="text-foreground">有人就開燈</b>：規則在 <a href="#schedule/motion" className="font-medium text-primary hover:underline">自動化 → 有人就開燈</a> 改。</Note>}
                     {links.length ? (
                       <Note><b className="text-foreground">{good.length} 條線適合偵測走動</b>{good.length ? `：${good.map((l) => l.dev.name).join("、")}` : ""}。實線穿過人的腰到胸的高度，有人走過去訊號會明顯跳動；虛線大多貼著地面、太短，或隔了兩道以上的牆{(fp.walls || []).length ? "" : "（畫上實牆會算得更準）"}。</Note>
                     ) : (

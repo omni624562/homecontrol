@@ -409,7 +409,7 @@ function DeviceBody({ p }: { p: Plug }) {
             <Row label="常開" hint="全部關閉、情境、排程都不會關它（路由器、冰箱）" htmlFor="keep-on">
               <Switch id="keep-on" size="lg" checked={keepOn} onCheckedChange={(v) => { setKeepOn(v); patch({ keep_on: v }); }} />
             </Row>
-            <Row label="高風險電器" hint="電暖器、熨斗這類：最後一個人出門就馬上關掉並通知（要在「網路裝置 → 誰在家」設定家人）" htmlFor="risky">
+            <Row label="高風險電器" hint="電暖器、熨斗這類：最後一個人出門就馬上關掉並通知（要在「管理 → 網路 → 誰在家」設定家人）" htmlFor="risky">
               <Switch id="risky" size="lg" checked={risky} disabled={keepOn} onCheckedChange={(v) => { setRisky(v); patch({ risky: v }); }} />
             </Row>
             <Row label="最長開啟時間" hint={p.max_on_s ? `開了 ${fmtSec(p.max_on_s)}一定關，不能取消。App、Google Home、排程、情境、插座按鈕打開都算；樹莓派停掉照樣會關` : "澆水、電暖器這類開太久會出事的"} htmlFor="max-on">

@@ -7,6 +7,7 @@ import type { WatchData } from "@/components/net-watch";
 import type { GuardStats } from "@/components/guard-stats";
 import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
+import { adminHref, useOutside } from "@/lib/logout";
 import { isRawName, netName, type NetData } from "@/lib/net";
 import { cn } from "@/lib/utils";
 
@@ -38,9 +39,12 @@ function StuckThumb({ cam, box }: { cam: string; box: [number, number, number, n
 
 const RANK: Record<Tone, number> = { info: 0, warn: 1, bad: 2 };
 
-const Go = ({ href, children }: { href: string; children: ReactNode }) => (
-  <Button size="sm" variant="outline" asChild className="shrink-0 bg-background"><a href={href}>{children}</a></Button>
-);
+function Go({ href, children }: { href: string; children: ReactNode }) {
+  const away = useOutside();
+  // 在外面打不開管理用的頁面：不放按鈕，講什麼時候能看
+  if (away && adminHref(href)) return <span className="shrink-0 text-xs text-muted-foreground">回家或連 VPN 再看</span>;
+  return <Button size="sm" variant="outline" asChild className="shrink-0 bg-background"><a href={href}>{children}</a></Button>;
+}
 
 export function useTodos() {
   const { state } = useHub();
@@ -104,7 +108,7 @@ export function useTodos() {
     if (state.router?.configured && !state.router.ok) all.push({ key: "router", tone: "bad", title: "路由器連不上", why: state.router.error || "看不到誰在家、家裡有哪些裝置", act: <Go href="#net">看看</Go> });
     // LINE 則數用完，但手機推播已經收「其他通知」：通知照樣收得到，不用提醒
     if (state.notify?.error && !(state.notify.covered && state.notify.error.includes("免費則數"))) all.push({ key: "line", tone: "bad", title: "LINE 通知送不出去", why: state.notify.error, act: <Go href="#settings/s-notify">去設定</Go> });
-    if (state.backup?.ok === false) all.push({ key: "backup", tone: "bad", title: "備份失敗", why: "最近一次備份沒有成功", act: <Go href="#settings/s-sys">看細節</Go> });
+    if (state.backup?.ok === false) all.push({ key: "backup", tone: "bad", title: "備份失敗", why: "最近一次備份沒有成功", act: <Go href="#status/system">看細節</Go> });
     for (const c of (w?.checks || []).filter((x) => x.status !== "ok" && x.status !== "unknown")) {
       const own = (c.kind === "drift" && c.status === "drift") || (c.kind === "failed" && c.status === "bad");
       const act = own
@@ -116,7 +120,7 @@ export function useTodos() {
     for (const a of guard)
       all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href="#security">看分析</Go> });
     for (const p of plugs.filter((x) => x.level === "bad"))
-      all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/plugs">看建議</Go> });
+      all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/system">看建議</Go> });
     for (const c of cams)
       for (const k of c.stuck || []) {
         const min = Math.round((Date.now() / 1000 - k.since) / 60);

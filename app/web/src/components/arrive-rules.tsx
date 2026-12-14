@@ -161,7 +161,7 @@ export function ArriveRules({ s }: { s: HubState }) {
         <p className="min-w-0 flex-1 text-sm leading-relaxed text-muted-foreground">誰的手機連上家裡 Wi-Fi，就照這裡的規則打開插座或執行情境。已經開著的不動。</p>
         {!edit && <Button size="sm" onClick={() => setEdit({ id: null, r: { ...BLANK } })} disabled={!people.length}><Plus />新增</Button>}
       </div>
-      {!people.length && <p className="text-sm text-muted-foreground">先在「網路裝置 → 誰在家」新增家人、選他的手機。</p>}
+      {!people.length && <p className="text-sm text-muted-foreground">先在「管理 → 網路 → 誰在家」新增家人、選他的手機。</p>}
       {edit && !edit.id && form}
       {d.rules.map((r) => (
         <div key={r.id} className={cn("space-y-1.5 rounded-lg border bg-background p-3", !r.enabled && "opacity-60")}>

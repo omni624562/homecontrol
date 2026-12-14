@@ -129,3 +129,21 @@ export function MotionRules({ rooms, plugs }: { rooms: { id: string; name: strin
     </div>
   );
 }
+
+/** 自動化 →「有人就開燈」：這套規則唯一可以改的地方。自己去問有哪些區域偵測得到人（Wi-Fi 感測或攝影機） */
+export function MotionRulesView({ plugs }: { plugs: Plug[] }) {
+  const [rooms, setRooms] = useState<{ id: string; name: string }[] | null>(null);
+  useEffect(() => {
+    Promise.all([
+      api<{ rooms?: { id: string; name: string }[] }>("GET", "/api/floorplan"),
+      api<{ rooms?: Record<string, unknown> }>("GET", "/api/sensing?lite=1"),
+    ]).then(([f, s]) => setRooms((f.rooms || []).filter((r) => r.id in (s.rooms || {})))).catch(() => setRooms([]));
+  }, []);
+  if (!rooms) return <div className="h-24 animate-pulse rounded-xl bg-muted" />;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm leading-relaxed text-muted-foreground">Wi-Fi 感測到走動、攝影機看到人，都算這一區有人。要偵測得到的區域才能設：在「家中地圖」畫好區域，或在攝影機的設定選「拍的區域」。</p>
+      <MotionRules rooms={rooms} plugs={plugs} />
+    </div>
+  );
+}

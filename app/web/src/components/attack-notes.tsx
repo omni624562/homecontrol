@@ -88,7 +88,7 @@ export function AttackNotes() {
         {d.summary && <p className="px-4 py-3 text-sm leading-relaxed sm:px-5">{d.summary}</p>}
         {d.error && <p className="px-4 py-2 text-sm text-red-700 dark:text-red-400 sm:px-5">上次更新失敗：{d.error}</p>}
         {d.campaigns.length ? <More items={d.campaigns} render={row} className={cn(d.summary && "border-t")} /> :
-          !d.summary && <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">Claude 每週會讀一次外面來的紀錄，把它們分成一個個攻擊行動記在這裡。要先在 設定 → 系統 → 安全巡查 打開「請 Claude 看」。</p>}
+          !d.summary && <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">Claude 每週會讀一次外面來的紀錄，把它們分成一個個攻擊行動記在這裡。要先在下面「安全的設定」打開「請 Claude 看」。</p>}
         {d.rules.length > 0 && (
           <div className="border-t">
             <h4 className="px-4 pt-3 text-xs font-semibold text-muted-foreground sm:px-5">Claude 建議盯的線索（開了之後再出現就記到「待處理」，只記錄、不封鎖）</h4>
