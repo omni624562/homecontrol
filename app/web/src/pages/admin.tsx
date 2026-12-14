@@ -1,14 +1,13 @@
-import { ChevronRight, KeyRound, MonitorSmartphone, Server, Wifi } from "lucide-react";
+import { ChevronRight, MonitorSmartphone, Server, Wifi } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
 import { SCard } from "@/components/settings-rows";
 import { StatusSummary } from "@/pages/status";
 
-// 管理：安全、網路、裝置權限、系統集中在這一頁（只在家裡 Wi-Fi 或連 VPN 時看得到；外面連進來的請求後端也不給）
+// 管理：網路、裝置權限、系統從這一頁進（安全在主選單「安全」）（只在家裡 Wi-Fi 或連 VPN 時看得到；外面連進來的請求後端也不給）
 const LINKS = [
-  { href: "#net", icon: Wifi, label: "網路裝置", hint: "家裡連著哪些裝置、誰在家、網路地圖" },
-  { href: "#settings/devices", icon: MonitorSmartphone, label: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機" },
-  { href: "#settings/system", icon: Server, label: "系統", hint: "備份、版本、HTTPS" },
-  { href: "#settings/services", icon: KeyRound, label: "Claude 與隱私", hint: "Claude 金鑰、哪些資料會離開家裡" },
+  { href: "#net", icon: Wifi, label: "網路", hint: "裝置：家裡連著哪些、誰在家；狀況：監測、外網品質、AdGuard、斷線紀錄" },
+  { href: "#status/devices", icon: MonitorSmartphone, label: "裝置與權限", hint: "誰可以進來：加一台、在外面用、看攝影機、HTTPS" },
+  { href: "#status/system", icon: Server, label: "系統", hint: "樹莓派和備份、Jetson、插座連線、使用統計" },
 ];
 
 export function AdminPage() {

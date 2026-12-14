@@ -1,14 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Activity, AlertCircle, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, Plug, Server, ShieldCheck, Wifi } from "lucide-react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Activity, AlertCircle, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, MonitorSmartphone, Plug, Server, ShieldCheck, Wifi } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
 import { JetsonCard } from "@/components/jetson-card";
 import { NetLog, type NetEvent } from "@/components/net-log";
+import { NetTabs } from "@/components/net-tabs";
 import { NetWatch, type Check, type WatchData } from "@/components/net-watch";
 import { PlugHealth } from "@/components/plug-health";
-import { SCard, SRow } from "@/components/settings-rows";
+import { SCard } from "@/components/settings-rows";
 import { UsageList } from "@/components/setup-bits";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
 import { cn } from "@/lib/utils";
@@ -17,16 +16,28 @@ import { cn } from "@/lib/utils";
 // 點進去的細節頁還在這裡：#status/guard、#status/plugs、#status/net、#status/host（舊的 #status/s-guard 之類也認得）。
 // 只打 #status 的舊連結直接帶到設定 → 系統。
 
+// 總覽的四列（安全、插座、網路、主機）和點進去的頁面：安全在主選單「安全」；插座、主機都在「系統」
 type Area = "guard" | "plugs" | "net" | "host";
+type Page = "net" | "devices" | "system";
 type Tone = "ok" | "warn" | "bad" | "wait";
 type Row = [string, ReactNode, Tone?];
-const AREAS: Record<Area, { title: string; icon: React.ElementType; set: string }> = {
-  guard: { title: "安全", icon: ShieldCheck, set: "s-secwatch" },
-  plugs: { title: "插座", icon: Plug, set: "home" },
-  net: { title: "網路", icon: Wifi, set: "system" },
-  host: { title: "主機", icon: Server, set: "system" },
+const AREAS: Record<Area, { title: string; icon: React.ElementType; href: string }> = {
+  guard: { title: "安全", icon: ShieldCheck, href: "#security" },
+  plugs: { title: "插座", icon: Plug, href: "#status/system" },
+  net: { title: "網路", icon: Wifi, href: "#status/net" },
+  host: { title: "主機", icon: Server, href: "#status/system" },
 };
-const OLD: Record<string, Area> = { "s-guard": "guard", "s-plughealth": "plugs", "s-net": "net", "s-netlog": "net", "s-jetson": "host", "s-usage": "host" };
+const PAGES: Record<Page, { title: string; icon: React.ElementType }> = {
+  net: { title: "網路", icon: Wifi },
+  devices: { title: "裝置與權限", icon: MonitorSmartphone },
+  system: { title: "系統", icon: Server },
+};
+// 舊的網址：#status/plugs、#status/host、#status/s-xxx
+const OLD: Record<string, Page> = { plugs: "system", host: "system", "s-plughealth": "system", "s-net": "net", "s-netlog": "net", "s-jetson": "system", "s-usage": "system" };
+// 設定頁很大：管理用的那幾張卡片用到才載入
+const AdminDevices = lazy(() => import("@/pages/settings").then((m) => ({ default: m.AdminDevices })));
+const AdminPi = lazy(() => import("@/pages/settings").then((m) => ({ default: m.AdminPi })));
+const PlugNetCheck = lazy(() => import("@/pages/settings").then((m) => ({ default: m.PlugNetCheck })));
 const PILL: Record<Tone, [string, string]> = {
   ok: ["正常", "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"],
   warn: ["要注意", "bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"],
@@ -40,11 +51,11 @@ const md = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth()
 const mins = (s: number) => (s < 3600 ? `${Math.max(1, Math.round(s / 60))} 分鐘` : `${Math.round(s / 3600)} 小時`);
 const EVENT: Record<string, string> = { wan: "外網斷了", wifi: "Wi-Fi 斷了", ap: "基地台卡住", power: "停電" };
 
-function readArea(): Area | null {
+function readArea(): Page | "guard" | null {
   const p = location.hash.slice(1).split("/")[1] || "";
-  return p in AREAS ? (p as Area) : OLD[p] || null;
+  return p === "guard" || p === "s-guard" ? "guard" : p in PAGES ? (p as Page) : OLD[p] || null;
 }
-function useArea(): Area | null {
+function useArea(): Page | "guard" | null {
   const [a, setA] = useState(readArea);
   useEffect(() => {
     const on = () => { setA(readArea()); window.scrollTo({ top: 0 }); };
@@ -129,7 +140,7 @@ function useStatusCards() {
   return { cards, ready, issues };
 }
 
-// 設定 → 系統最上面的「家裡狀況」：一句結論，加四列（每列三個重點，點進去看細節）
+// 管理最上面的「家裡狀況」：一句結論，加四列（每列三個重點，點進去看細節）
 export function StatusSummary() {
   const { cards, ready, issues } = useStatusCards();
   return (
@@ -139,7 +150,7 @@ export function StatusSummary() {
         const { title, icon: I } = AREAS[area];
         const [word, cls] = PILL[tone];
         return (
-          <a key={area} href={area === "guard" ? "#security" : `#status/${area}`} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5">
+          <a key={area} href={AREAS[area].href} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5">
             <I className="size-5 shrink-0 text-primary" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block font-medium leading-snug">{title}</span>
@@ -173,24 +184,28 @@ function Verdict({ issues }: { issues: { text: string; t?: Tone }[] }) {
   );
 }
 
-function Pi() {
-  const { state, connected } = useHub();
-  const b = state?.backup;
-  return (
-    <SCard icon={Server} title="樹莓派（家庭中控）">
-      <SRow label="連線" hint={connected ? `這台裝置和樹莓派連線正常${state?.app_version ? `・版本 ${state.app_version}` : ""}` : "連不上樹莓派，重新連線中"} />
-      <SRow label="每天備份" hint={!b?.configured ? "沒有設定備份資料夾" : b.ok === false ? `上次失敗：${b.error}` : b.latest ? `最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "")}・共 ${b.count} 份` : "還沒有備份"} />
-    </SCard>
-  );
-}
+const Wait = <div className="h-40 animate-pulse rounded-xl bg-muted" />;
 
-function Detail({ area }: { area: Area }) {
-  if (area === "plugs") return <Card className="gap-0 overflow-hidden py-0"><PlugHealth /></Card>;
-  if (area === "net") return <NetWatch side={<SCard icon={Activity} title="斷線紀錄"><NetLog /></SCard>} />;
+function Detail({ area }: { area: Page }) {
+  if (area === "net") return <><NetTabs cur="health" /><NetWatch side={<SCard icon={Activity} title="斷線紀錄"><NetLog /></SCard>} /></>;
+  if (area === "devices") return <Suspense fallback={Wait}><div className="space-y-6"><AdminDevices /></div></Suspense>;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
-      <div className="min-w-0 space-y-4"><Pi /><JetsonCard /></div>
-      <SCard icon={BarChart3} title="功能使用統計"><UsageList /></SCard>
+      <div className="min-w-0 space-y-4">
+        <Suspense fallback={Wait}><AdminPi /></Suspense>
+        <JetsonCard />
+        <details className="group rounded-xl border bg-card">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 font-medium hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
+            <BarChart3 className="size-4 shrink-0 text-primary" aria-hidden />功能使用統計
+          </summary>
+          <div className="border-t"><UsageList /></div>
+        </details>
+      </div>
+      <SCard id="s-plughealth" icon={Plug} title="插座連線">
+        <Suspense fallback={null}><PlugNetCheck /></Suspense>
+        <PlugHealth />
+      </SCard>
     </div>
   );
 }
@@ -200,12 +215,11 @@ export function StatusPage() {
   // 安全搬到主選單「安全」了：舊的 #status/guard 帶過去
   useEffect(() => { if (!area) location.replace("#admin"); else if (area === "guard") location.replace("#security"); }, [area]);
   if (!area || area === "guard") return <></>;
-  const a = AREAS[area];
+  const a = PAGES[area];
   return (
     <>
       <PageHeader title={a.title}
-        sub={<a href="#admin" className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />管理</a>}
-        actions={<Button variant="outline" size="sm" asChild><a href={`#settings/${a.set}`}>相關設定</a></Button>} />
+        sub={<a href="#admin" className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />管理</a>} />
       <div className="no-grid mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
         <Detail area={area} />
       </div>
