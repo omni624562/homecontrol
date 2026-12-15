@@ -489,7 +489,6 @@ async def _daily_run() -> dict[str, Any]:
     from collections import Counter  # noqa: PLC0415
 
     from . import secai  # noqa: PLC0415
-    from .secwatch import KINDS as kinds  # noqa: PLC0415
 
     now = time.time()
     week = [r for r in evidence.query(since=now - 7 * 86400, limit=20000) if r["kind"] != "login" and remotemod.is_outside(r["ip"]) and r["ip"] not in guard.mine and not r.get("device")]
@@ -500,9 +499,7 @@ async def _daily_run() -> dict[str, Any]:
         "strangers": {"visits": len(rows), "ips": len({r["ip"] for r in rows}), "countries": dict(Counter((guard.info.get(r["ip"]) or {}).get("country") or "?" for r in rows).most_common(6))},
         "per_day": dict(sorted(per_day.items())),
         "groups": notesmod.summarize(rows, guard.info.get, guardmod.source_tag)[:15],
-        "records": [{"when": time.strftime("%H:%M", time.localtime(f["t"])), "kind": kinds.get(f["kind"], f["kind"]), "title": f["title"][:80], "detail": f["detail"][:200],
-                     **({"claude_said": f["ai"]["v"]} if f.get("ai") else {}), **({"family_says": f["mark"]["v"]} if f.get("mark") else {})}
-                    for f in sw.s["findings"] if f["t"] >= now - 86400 and not f.get("bg") and f["kind"] != "daily"][-25:],
+        "records": sw.daily_records(now),
         "router": {"since_last_list_update": fw.s.get("counts"), "ips_30_days": sw._aip_stats().get("total")},
         "auto_blocked": [ip for ip, v in fw.s["ai_block"].items() if v["t"] >= now - 86400],
         "yesterday": (sw.s.get("daily") or {}).get("text"),
