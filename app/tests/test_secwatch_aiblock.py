@@ -86,3 +86,16 @@ def test_daily_only_records_when_unusual(tmp_path, monkeypatch):
     w.daily_fn = bad
     asyncio.run(w._daily())
     assert w.s["daily"]["error"] == "沒網路" and w.s["daily"]["text"]  # 上次的還留著
+
+
+def test_daily_skips_records_family_already_cleared(tmp_path, monkeypatch):
+    w = _sw(tmp_path, monkeypatch)
+    w.add("host", "p1", "樹莓派多開了埠", "tcp 10871 本機")
+    w.add("trap", "t1", "有人掉進陷阱", "試了 /admin", src="45.61.187.99")
+    w.add("host", "p2", "樹莓派多開了埠", "tcp 4173 本機")
+    w.s["findings"][0]["mark"] = {"v": "false", "by": "user", "t": 1}
+    w.s["findings"][1]["mark"] = {"v": "real", "by": "user", "t": 1}
+    w.s["findings"][2]["mark"] = {"v": "drill", "by": "user", "t": 1}
+    got = w.daily_records(__import__("time").time())
+    assert [r["title"] for r in got] == ["有人掉進陷阱"] and got[0]["family_says"] == "real"
+    assert "家人標成誤報或演練的已經先拿掉" in secai.DAILY_SYSTEM

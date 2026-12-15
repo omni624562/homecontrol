@@ -644,6 +644,17 @@ class SecWatch:
             self._ai_busy = False
             self.save()
 
+    def daily_records(self, now: float) -> list[dict[str, Any]]:
+        """給每天總結用：過去 24 小時的紀錄。家人已經標成誤報或演練的不送（已經處理完，不該再被當成今天的事）。"""
+        out = []
+        for f in self.s["findings"]:
+            mark = (f.get("mark") or {}).get("v")
+            if f["t"] < now - 86400 or f.get("bg") or f["kind"] == "daily" or mark in ("false", "drill"):
+                continue
+            out.append({"when": time.strftime("%H:%M", time.localtime(f["t"])), "kind": KINDS.get(f["kind"], f["kind"]), "title": f["title"][:80], "detail": f["detail"][:200],
+                        **({"claude_said": f["ai"]["v"]} if f.get("ai") else {}), **({"family_says": mark} if mark else {})})
+        return out[-25:]
+
     async def _daily(self) -> None:
         """每天一次：Claude 把過去 24 小時合起來看。不尋常才記一筆（會通知）；平常只留一句話在畫面上。失敗就明天再試。"""
         today = date.today().isoformat()
