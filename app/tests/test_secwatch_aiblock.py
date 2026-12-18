@@ -99,3 +99,5 @@ def test_daily_skips_records_family_already_cleared(tmp_path, monkeypatch):
     got = w.daily_records(__import__("time").time())
     assert [r["title"] for r in got] == ["有人掉進陷阱"] and got[0]["family_says"] == "real"
     assert "家人標成誤報或演練的已經先拿掉" in secai.DAILY_SYSTEM
+    assert __import__("re").fullmatch(r"\d\d/\d\d \d\d:\d\d", got[0]["when"])  # 跨兩天：要有日期
+    assert "寫出日期和時間" in secai.DAILY_SYSTEM
