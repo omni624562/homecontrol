@@ -27,8 +27,9 @@ def test_ban_after_limit_and_escalates(tmp_path):
     g.fail("1.2.3.4", "unknown")
     assert g.blocked("1.2.3.4") == BAN_STEPS[0] and not g.blocked("5.6.7.8")
     assert sent[0][0] == "擋下外面的連線" and "1.2.3.4" in sent[0][1]
-    kinds = [e["kind"] for e in g.public()["log"]]
-    assert kinds[0] == "ban" and g.public()["log"][-1]["n"] == LIMIT - 1  # 同一種併成一筆
+    log = g.public()["log"]  # 「封鎖」併進造成它的那一列：「沒有通行證，已封鎖」
+    assert log[0]["kind"] == "unknown" and log[0]["banned"] and log[0]["text"].endswith("已封鎖")
+    assert log[-1]["kind"] == "probe" and log[-1]["n"] == LIMIT - 1  # 同一種併成一筆
     clock.t += BAN_STEPS[0] + 1
     assert not g.blocked("1.2.3.4") and g.public()["bans"] == []
     for _ in range(4):  # 驗證失敗一次 5 分：4 次就滿；一天內再犯加重
@@ -130,7 +131,8 @@ def test_api_blocks_outside_only(app_module, monkeypatch):
     assert home.get("/api/health").status_code == 200
     app_module.auth.devices.append({"id": "d", "name": "x", "hash": "h"})
     g = app_module.guard.public()
-    assert g["bans"][0]["ip"] == OUT[0] and {e["kind"] for e in g["log"]} == {"ban", "probe", "unknown"}
+    assert g["bans"][0]["ip"] == OUT[0] and {e["kind"] for e in g["log"]} == {"probe", "unknown"}
+    assert any(e.get("banned") for e in g["log"])  # 封鎖併在造成它的那一列
     probe = next(e for e in g["log"] if e["kind"] == "probe")
     assert probe["paths"] == ["/nothing-here"] and g["today"] == LIMIT and g["ai"] is False
     # Claude 判讀：預設關；沒設金鑰打不開；打開但沒金鑰時通知照原樣送

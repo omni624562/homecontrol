@@ -732,25 +732,27 @@ def test_night_enhance():
 
 
 def test_activity_store(tmp_path):
-    from datetime import date, datetime
+    from datetime import date, datetime, timedelta
 
     from plughub.activity import GW, Activity
 
+    # 存檔只留最近 21 天（跟著真的今天算），所以日期要跟著今天走，不能寫死
+    today = date.today() - timedelta(days=(date.today().weekday() - 2) % 7)  # 最近的週三
+    last = today - timedelta(days=7)  # 上週三
     a = Activity(tmp_path)
-    t = datetime(2026, 11, 25, 9, 30).timestamp()  # 週三
+    t = datetime(today.year, today.month, today.day, 9, 30).timestamp()
     a.add("r", t, [(0.5, 0.5)], 0.2)
     a.add("r", t + 1, [(0.5, 0.5), (0.0, 0.99)], 0.2)
     a.add("r", t + 2, [], 0.2)  # 沒人不記
-    a.add_presence("r", datetime(2026, 11, 18, 9, 0).timestamp(), 1.0)  # 上週三
-    today = date(2026, 11, 25)
+    a.add_presence("r", datetime(last.year, last.month, last.day, 9, 0).timestamp(), 1.0)
     assert a.summary("r", "today", today)["days"] == 1
-    raw = a.data["r"]["2026-11-25"]
+    raw = a.data["r"][today.isoformat()]
     assert abs(raw["h"][9] - 0.4) < 1e-9 and raw["g"][9 * GW + 16] == 2 and raw["g"][17 * GW] == 1
-    assert a.days("week", today) == ["2026-11-23", "2026-11-24", "2026-11-25"]
-    assert a.days("lastweek_same", today) == ["2026-11-16", "2026-11-17", "2026-11-18"]
+    assert a.days("week", today) == [(today - timedelta(days=i)).isoformat() for i in (2, 1, 0)]
+    assert a.days("lastweek_same", today) == [(last - timedelta(days=i)).isoformat() for i in (2, 1, 0)]
     assert a.summary("r", "lastweek_same", today)["days"] == 1
     a.maybe_save(force=True)
-    assert Activity(tmp_path).data["r"]["2026-11-25"]["g"][9 * GW + 16] == 2
+    assert Activity(tmp_path).data["r"][today.isoformat()]["g"][9 * GW + 16] == 2
 
 
 def test_activity_api(app_module, monkeypatch):
