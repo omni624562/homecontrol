@@ -651,7 +651,7 @@ class SecWatch:
             mark = (f.get("mark") or {}).get("v")
             if f["t"] < now - 86400 or f.get("bg") or f["kind"] == "daily" or mark in ("false", "drill"):
                 continue
-            out.append({"when": time.strftime("%H:%M", time.localtime(f["t"])), "kind": KINDS.get(f["kind"], f["kind"]), "title": f["title"][:80], "detail": f["detail"][:200],
+            out.append({"when": time.strftime("%m/%d %H:%M", time.localtime(f["t"])), "kind": KINDS.get(f["kind"], f["kind"]), "title": f["title"][:80], "detail": f["detail"][:200],
                         **({"claude_said": f["ai"]["v"]} if f.get("ai") else {}), **({"family_says": mark} if mark else {})})
         return out[-25:]
 
