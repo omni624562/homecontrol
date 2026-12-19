@@ -305,3 +305,61 @@ def test_discover_replaces_dead_connection(app_module, monkeypatch):
     monkeypatch.setattr(hub_mod.Discover, "discover", third)
     asyncio.run(hub.discover())
     assert hub.devices[mac].device is new
+
+
+def test_strip_without_children_waits_then_heals_ghost(app_module, monkeypatch):
+    """KP303 回的資料不完整（沒有插孔、套件也沒認出 Strip）：不要存成一個插座；
+    以前已經卡成一個的，等它回報插孔就改回一個一個插孔（2026-12-19）。"""
+    import asyncio
+    import sys
+
+    hub = app_module.hub
+    hub_mod = sys.modules["plughub.hub"]
+    mac, host = "40:AE:30:FC:3B:E5", "10.0.0.48"
+
+    class Child:
+        def __init__(self, i):
+            self.device_id, self.alias, self.is_on = f"STRIPID0{i}", ["Desk Lamp", "Laptop", "Screen"][i], True
+
+    class Dev:
+        alias, model = "TP-LINK_Power Strip_3BE5", "KP303(US)"
+
+        def __init__(self, kids):
+            self.host, self.mac, self.is_on = host, mac, True
+            self.children = [Child(i) for i in range(3)] if kids else []
+
+        async def update(self):
+            return None
+
+        async def disconnect(self):
+            return None
+
+    monkeypatch.setattr(hub_mod, "_is_plug", lambda d: True)
+    ghost = hub_mod._plug_id(mac)
+
+    async def bare(*a, **k):
+        return {host: Dev(False)}
+
+    monkeypatch.setattr(hub_mod.Discover, "discover", bare)
+    asyncio.run(hub.discover())
+    assert mac not in hub.devices and ghost not in hub.plugs  # 沒插孔：下次再試
+
+    # 舊版本已經把它存成一個插座、而且「連得上」
+    hub.devices[mac] = hub_mod.DeviceEntry(Dev(False))
+    hub.devices[mac].plugs.append(ghost)
+    hub.plugs[ghost] = hub_mod.Plug(ghost, mac, "TP-LINK_Power Strip_3BE5", "KP303", host)
+    hub.plugs[ghost].online = True
+    hub.store.data["plugs"][ghost] = {"name": "TP-LINK_Power Strip_3BE5"}
+
+    asyncio.run(hub.discover())  # 還是沒插孔：先不動
+    assert hub.devices[mac].plugs == [ghost]
+
+    async def full(*a, **k):
+        return {host: Dev(True)}
+
+    monkeypatch.setattr(hub_mod.Discover, "discover", full)
+    asyncio.run(hub.discover())
+    kids = [hub_mod._plug_id(f"STRIPID0{i}") for i in range(3)]
+    assert hub.devices[mac].plugs == kids and all(k in hub.plugs for k in kids)
+    assert ghost not in hub.plugs and ghost not in hub.store.data["plugs"]
+    assert [hub.plugs[k].child_index for k in kids] == [0, 1, 2]

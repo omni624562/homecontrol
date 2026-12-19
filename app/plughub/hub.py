@@ -580,7 +580,9 @@ class Hub(PresenceMixin, OwedMixin):
             key = device.mac
             entry = self.devices.get(key)
             if entry and entry.device.host == host:
-                if any(self.plugs[p].online for p in entry.plugs if p in self.plugs):
+                # 以前把整條延長線當成一個插座（那次回的資料不完整，沒有插孔）：就算「連得上」也要重新認
+                ghost = not entry.device.children and _looks_strip(entry.device)
+                if not ghost and any(self.plugs[p].online for p in entry.plugs if p in self.plugs):
                     await _quiet_disconnect(device)
                     continue
                 # 已經有這台、但它的插座全都連不上：可能是舊的連線方式不對（例如延長線同時回了新舊兩種協定，
@@ -590,10 +592,22 @@ class Hub(PresenceMixin, OwedMixin):
                 except Exception:  # noqa: BLE001
                     await _quiet_disconnect(device)
                     continue
-                await _quiet_disconnect(entry.device)
-                entry.device = device
-                _LOGGER.info("插座 %s（%s）換成新的連線", device.alias, host)
-                continue
+                if ghost:
+                    if not device.children:  # 這次還是沒回報插孔：下次再試
+                        await _quiet_disconnect(device)
+                        continue
+                    # 這次有回報插孔：拿掉整條的那一個，改成一個一個插孔（2026-12-19 KP303 重開後卡成一個、三個插孔一直連不上）
+                    await _quiet_disconnect(entry.device)
+                    for pid in entry.plugs:
+                        self._drop_ghost(pid)
+                    del self.devices[key]
+                    entry = None
+                    _LOGGER.info("延長線 %s（%s）這次有回報插孔，改回一個一個插孔", device.alias, host)
+                else:
+                    await _quiet_disconnect(entry.device)
+                    entry.device = device
+                    _LOGGER.info("插座 %s（%s）換成新的連線", device.alias, host)
+                    continue
             try:
                 await asyncio.wait_for(device.update(), DEVICE_TIMEOUT)
             except AuthenticationError:
@@ -617,7 +631,7 @@ class Hub(PresenceMixin, OwedMixin):
             if not _is_plug(device):
                 await _quiet_disconnect(device)
                 continue
-            if not device.children and getattr(getattr(device, "device_type", None), "name", "") == "Strip":  # 延長線這次沒回報插孔：下次再試，不要把整條當成一個插座
+            if not device.children and _looks_strip(device):  # 延長線這次沒回報插孔：下次再試，不要把整條當成一個插座
                 await _quiet_disconnect(device)
                 continue
             entry = DeviceEntry(device)
@@ -3605,6 +3619,22 @@ class Hub(PresenceMixin, OwedMixin):
         if self.matter is None:
             return None
         return {**self.matter, "running": time.monotonic() - self.matter_seen < 90}
+
+
+STRIP_MODELS = ("KP303", "KP400", "KP200", "HS300", "HS107", "EP40", "TP25", "P300", "P304", "P306")
+
+
+def _looks_strip(device: Any) -> bool:
+    """是不是延長線（本體不是插座，開關在插孔上）。回的資料不完整時套件可能認不出 Strip，所以也看型號和 child_num。"""
+    if getattr(getattr(device, "device_type", None), "name", "") == "Strip":
+        return True
+    try:
+        if str(getattr(device, "model", "") or "").upper().startswith(STRIP_MODELS):
+            return True
+        info = getattr(device, "sys_info", None)
+        return isinstance(info, dict) and bool(info.get("child_num"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _is_plug(device: Device) -> bool:
