@@ -350,6 +350,7 @@ def test_strip_without_children_waits_then_heals_ghost(app_module, monkeypatch):
     hub.plugs[ghost] = hub_mod.Plug(ghost, mac, "TP-LINK_Power Strip_3BE5", "KP303", host)
     hub.plugs[ghost].online = True
     hub.store.data["plugs"][ghost] = {"name": "TP-LINK_Power Strip_3BE5"}
+    hub.store.meta(ghost).name = "TP-LINK_Power Strip_3BE5"
 
     asyncio.run(hub.discover())  # 還是沒插孔：先不動
     assert hub.devices[mac].plugs == [ghost]
@@ -361,5 +362,5 @@ def test_strip_without_children_waits_then_heals_ghost(app_module, monkeypatch):
     asyncio.run(hub.discover())
     kids = [hub_mod._plug_id(f"STRIPID0{i}") for i in range(3)]
     assert hub.devices[mac].plugs == kids and all(k in hub.plugs for k in kids)
-    assert ghost not in hub.plugs and ghost not in hub.store.data["plugs"]
+    assert ghost not in hub.plugs and ghost not in hub.store.data["plugs"] and ghost not in hub.store.plugs
     assert [hub.plugs[k].child_index for k in kids] == [0, 1, 2]
