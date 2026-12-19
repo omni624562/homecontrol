@@ -382,6 +382,9 @@ class PresenceMixin:
             if float(t) > last:
                 dc.feed(float(t), pts)
                 last = float(t)
+                # 有人的腳不在「離開的那頭」（在家門口，或說不準）：算靠近家門。沒人在家的通知只管這種
+                if any(self._door_where(cam, door, (x, y)) != "away" for _, x, y in pts):
+                    self._door_near[cam["id"]] = last
         self._door_seen[cam["id"]] = last
         ways = [w for w, _ in dc.flush(max(now, last), lambda f: self._door_where(cam, door, f))]
         hm = lambda t: datetime.fromtimestamp(t).strftime("%H:%M:%S")  # noqa: E731

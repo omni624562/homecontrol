@@ -320,3 +320,26 @@ def test_skipped_tracks_listed():
     dc = DoorCount()
     end = walk(dc, 2, 100, [0.1] * 12)  # 出來拿鞋又進去
     assert dc.flush(end + 4, near) == [] and dc.skipped and dc.skipped[0][2:] == ("home", "home")
+
+
+def test_away_alert_only_when_someone_nears_home_door(hub, monkeypatch):
+    """沒人在家時，大門口看到的人一直在別戶、樓梯那頭（畫面右邊）：是鄰居，不通知；有人走到家門口才通知。"""
+    now = time.time()
+    monkeypatch.setattr(hub.cameras, "list", [{**CAM, "enabled": True}])
+    hub.store.data["people"] = [{"id": "p1", "name": "ERIC", "macs": []}]
+    hub.people_report = lambda: [{"name": "ERIC", "home": False, "since": now - 3600}]
+    hub.store.data["away_hold"] = None
+    hub._door_near, hub._cam_quiet, hub._cam_alert = {}, {}, {}
+    monkeypatch.setattr(hub, "_spawn", lambda coro: coro.close())  # 走進家門會去問手機：測試裡不用
+    t = feed(hub, now, 1, [0.9, 0.85, 0.8, 0.8, 0.8, 0.8, 0.8, 0.85, 0.9, 0.9, 0.9, 0.9])  # 對面那戶回家
+    hub.cameras.state["outdoor"]["engine"] = "stream"
+    hub._cam_pending["outdoor"] = now
+    hub._door_live = t + 199  # 大門口一直有在追蹤
+    hub._camera_pending(t + 200)
+    assert hub.notes == [] and "沒靠近家門" in hub.store.data["presence_log"][-1]["why"]
+    # 有人走到家門口（畫面左邊）：照舊通知
+    t2 = feed(hub, t + 300, 2, [0.9, 0.7, 0.5, 0.3, 0.15, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
+    hub._cam_pending["outdoor"] = t + 300
+    hub._door_live = t2 + 199
+    hub._camera_pending(t2 + 200)
+    assert "⚠️ 沒人在家，但攝影機看到人" in [x for x, _ in hub.notes]
