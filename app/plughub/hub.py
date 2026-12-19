@@ -219,6 +219,7 @@ class Hub(PresenceMixin, OwedMixin):
         self._doorcount: dict[str, doorcount.DoorCount] = {}  # 門口的攝影機 → 進出人數的追蹤
         self._door_seen: dict[str, float] = {}  # 門口的攝影機 → 已經算過的追蹤時間
         self._door_live = 0.0  # 門口的攝影機上次有在追蹤的時間
+        self._door_near: dict[str, float] = {}  # 門口的攝影機 → 上次有人的腳靠近家門（不是在別戶、樓梯那頭）的時間
         self._door_cover = 0.0  # 門口的攝影機從什麼時候開始一直有在追蹤（中間斷過就重算）
         self._door_ins: list[tuple[float, str]] = []  # 大門口看到有人進來：(時間, 攝影機)
         self._stuck: dict[str, list[dict[str, Any]]] = {}  # 攝影機 → 一直沒動的「人」框（多半是東西被認成人，stuck.py）
@@ -2307,6 +2308,12 @@ class Hub(PresenceMixin, OwedMixin):
                     continue
                 if self._door_in_pending is not None:
                     continue  # 進門那一筆已經在處理（通知過，或正在等手機）
+            if cam and self._home_door(cam) is not None and st.get("engine") == "stream" and now - self._door_live < DOOR_LIVE \
+                    and self._door_near.get(cid, 0) < seen - 5:
+                # 門口看到的人從頭到尾都在別戶門口、樓梯、電梯那頭，沒靠近家門：是鄰居或經過的人（2026-12-19 對面那戶回家被當成陌生人）
+                _LOGGER.info("攝影機 %s 看到的人一直在別戶、樓梯那頭，沒靠近家門，不通知", name)
+                self._presence_log({"alert": "none", "why": f"{name} {datetime.fromtimestamp(seen).strftime('%H:%M')} 看到人，但一直在別戶、樓梯那頭，沒靠近家門，沒有通知"})
+                continue
             if (cam or {}).get("role", "room") == "room" and st.get("engine") == "stream" and self._cam_moved.get(cid, 0) < seen - 5:
                 _LOGGER.info("攝影機 %s 看到的「人」從頭到尾沒動過（多半是東西），不通知", name)
                 continue
