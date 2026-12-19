@@ -660,8 +660,9 @@ class Hub(PresenceMixin, OwedMixin):
 
     def _drop_ghost(self, pid: str) -> None:
         """延長線本體不是插座（沒有開關）：清單和設定裡有的話拿掉。"""
-        if self.plugs.pop(pid, None) is not None or pid in self.store.data["plugs"]:
+        if self.plugs.pop(pid, None) is not None or pid in self.store.data["plugs"] or pid in self.store.plugs:
             self.store.data["plugs"].pop(pid, None)
+            self.store.plugs.pop(pid, None)  # 存檔是從這裡寫的：只拿掉上面那份，下次存檔又會寫回去
             order = self.store.data.get("plug_order")
             if isinstance(order, list) and pid in order:
                 order.remove(pid)
