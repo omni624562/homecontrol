@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import socket
 import statistics
 import struct
@@ -43,6 +44,8 @@ SPEED_KEEP = 52
 AG_KEEP_DAYS = 21
 HOST_STALE = 20 * 60  # 主機檢查超過這麼久沒更新就算沒在跑
 NOTIFY_AFTER = 2  # 連續幾次都不對才通知（避免一閃而過的誤報）
+DHCP_WINDOW = 1800  # 秒：看最近半小時裝置跟路由器要位址幾次
+DHCP_LOOP_MIN = 20  # 半小時要 20 次以上算一直重複要（正常連上一次就夠；2026-12-19 筆電的虛擬機是每 10 秒一次）
 
 # 在路由器上讀的設定（BusyBox sh，只讀）
 ROUTER_CMD = r"""
@@ -51,6 +54,7 @@ echo "hapd_wps=$(grep -l '^wps_state=' /tmp/*hapd.conf 2>/dev/null | wc -l)"
 echo "vpnrun=$(ps | grep '[/]etc/openvpn/vpnserver' | grep -oE 'vpnserver[0-9]+' | sed 's/vpnserver//' | sort -u | tr '\n' ',')"
 echo "fwd=$(nvram get vts_enable_x) $(nvram get vts_rulelist)"
 echo "leases=$(awk '{printf "%s/%s,", $3, $2}' /var/lib/misc/dnsmasq.leases 2>/dev/null)"
+echo "dhcp_disc=$(cat /tmp/syslog.log-1 /tmp/syslog.log 2>/dev/null | grep 'DHCPDISCOVER' | tail -n 600 | awk '{c[$1"_"$2"_"substr($3,1,5)"/"$NF]++} END{for(k in c) printf "%s/%d,", k, c[k]}')"
 """
 SPEED_CMD = "cd /tmp && ookla -c http://www.speedtest.net/api/embed/vz0azjarf5enop8a/config -p no -f json 2>/dev/null"
 
@@ -90,6 +94,31 @@ def parse_speed(txt: str) -> dict[str, Any] | None:
     return None
 
 
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+
+
+def dhcp_loops(v: str | None, now: float) -> dict[str, int]:
+    """路由器紀錄裡每台裝置最近半小時要了幾次位址（DHCPDISCOVER），只回一直重複要的。
+    v：「Dec_19_08:56/b0:3c:dc:d9:c2:4a/6,」一分鐘一台一筆（ROUTER_CMD 的 dhcp_disc）。紀錄沒有年份：用今年，比現在晚一天以上就是去年。"""
+    year = datetime.fromtimestamp(now).year
+    counts: dict[str, int] = {}
+    for item in (v or "").split(","):
+        ts, _, rest = item.partition("/")
+        mac, _, n = rest.partition("/")
+        mac = mac.lower()
+        if not MAC_RE.match(mac) or not n.isdigit():
+            continue
+        try:
+            t = datetime.strptime(f"{year} {ts.replace('_', ' ')}", "%Y %b %d %H:%M").timestamp()
+        except ValueError:
+            continue
+        if t > now + 86400:
+            t = datetime.strptime(f"{year - 1} {ts.replace('_', ' ')}", "%Y %b %d %H:%M").timestamp()
+        if 0 <= now - t <= DHCP_WINDOW:
+            counts[mac] = counts.get(mac, 0) + int(n)
+    return {m: n for m, n in counts.items() if n >= DHCP_LOOP_MIN}
+
+
 def csv_set(v: str | None) -> list[str]:
     return sorted(x for x in (v or "").replace(" ", ",").split(",") if x)
 
@@ -109,7 +138,7 @@ def _level(v: float | None, warn: float, bad: float) -> str:
 
 def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host: dict[str, Any] | None, now: float,
              wan_down: bool, adguard_dns: bool | None, certs: dict[str, float], speed: dict[str, Any] | None,
-             baseline: dict[str, Any], ag_flags: list[dict[str, Any]]) -> list[dict[str, Any]]:
+             baseline: dict[str, Any], ag_flags: list[dict[str, Any]], dhcp: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """把讀到的資料變成一項一項的檢查結果。baseline：設定的基準（第一次看到的值；沒有的會在 NetWatch 補上）。"""
     out: list[dict[str, Any]] = []
     add = out.append
@@ -192,6 +221,10 @@ def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host
     for f in ag_flags:
         add(_c(f"ag_{f['ip']}", "quality", f"DNS 查詢暴增：{f['name']}", "warn",
                f"{f['day']} 查了 {f['q']} 次，平常一天大約 {f['usual']} 次", kind="adguard"))
+    for d in dhcp or []:
+        add(_c(f"dhcploop_{d['mac']}", "quality", f"一直重複要位址：{d['name']}", "warn",
+               f"最近半小時跟路由器要了 {d['n']} 次位址，正常連上一次就夠。常見原因是這台電腦上的虛擬機（例如 Hyper-V）"
+               "掛在 Wi-Fi 上，會跟電腦搶同一個位址、讓網路卡卡的：把虛擬機的網路改成「Default Switch」或先關掉虛擬機", kind="dhcp"))
     return out
 
 
@@ -472,10 +505,11 @@ class NetWatch:
                 self.s["ag_days"] = {d: self.s["ag_days"][d] for d in keep}
             ag = await dns_ok()
             flags = ag_flags(self.s["ag_days"], self.ip_names(True), date.today(), self.ip_macs(True))
+            dhcp = self._dhcp_loops()
             base = self.s["baseline"]
             checks = evaluate(router=self.router_raw, node=self.node_raw, host=host, now=now,
                               wan_down=bool(self.hub._wan.get("down")), adguard_dns=ag, certs=self._certs(),
-                              speed=(self.s["speed"] or [None])[-1], baseline=base, ag_flags=flags)
+                              speed=(self.s["speed"] or [None])[-1], baseline=base, ag_flags=flags, dhcp=dhcp)
             # 第一次看到的設定記成基準
             for c in checks:
                 if c["kind"] == "drift" and c["id"] not in base and c["value"] not in (None, ""):
@@ -487,6 +521,18 @@ class NetWatch:
             self._remember_ips(now)
             self.save()
             return checks
+
+    def _dhcp_loops(self) -> list[dict[str, Any]]:
+        """路由器紀錄裡一直重複要位址的裝置（算到上次讀路由器的時間）。"""
+        if not self.router_raw or not self._router_at:
+            return []
+        r = self.hub.router
+        labels = self.hub.store.data.get("net_devices") or {}
+        out = []
+        for mac, n in dhcp_loops(self.router_raw.get("dhcp_disc"), self._router_at).items():
+            m = r.canon(mac)
+            out.append({"mac": m, "n": n, "name": (labels.get(m) or {}).get("label") or r.name_of(m)})
+        return sorted(out, key=lambda x: -x["n"])[:5]
 
     def accept(self, cid: str) -> None:
         """「這是我改的」：用現在的值當新的基準（失敗的服務：現在失敗的都當作已知）。"""

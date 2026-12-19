@@ -181,3 +181,27 @@ def test_accept_sets_baseline(tmp_path):
     w.accept("fwd")
     assert w.s["baseline"]["fwd"] == "1 <new>" and "fwd" not in w.s["notified"]
     assert json.loads((tmp_path / "netwatch.json").read_text())["baseline"]["fwd"] == "1 <new>"
+
+
+def test_dhcp_loops():
+    from datetime import datetime
+
+    now = datetime(2026, 12, 19, 8, 56, 30).timestamp()
+    v = ("Dec_19_08:56/b0:3c:dc:d9:c2:4a/6,Dec_19_08:55/b0:3c:dc:d9:c2:4a/6,Dec_19_08:54/b0:3c:dc:d9:c2:4a/6,"
+         "Dec_19_08:53/b0:3c:dc:d9:c2:4a/6,"
+         "Dec_19_08:56/e4:c3:2a:05:d0:20/1,"  # 插座重連一次：正常
+         "Dec_19_07:00/aa:bb:cc:dd:ee:ff/90,"  # 半小時以前的不算
+         "Dec_19_08:56/no-address/50,junk,")
+    assert nw.dhcp_loops(v, now) == {"b0:3c:dc:d9:c2:4a": 24}
+    assert nw.dhcp_loops("", now) == {} and nw.dhcp_loops(None, now) == {}
+    # 跨年：1 月 1 日看到 12/31 的紀錄
+    ny = datetime(2027, 1, 1, 0, 5).timestamp()
+    assert nw.dhcp_loops("Dec_31_23:59/b0:3c:dc:d9:c2:4a/30", ny) == {"b0:3c:dc:d9:c2:4a": 30}
+
+
+def test_dhcp_loop_check_is_warn_only():
+    cs = run(dhcp=[{"mac": "B0:3C:DC:D9:C2:4A", "n": 180, "name": "NAN LAPTOP"}])
+    c = cs["dhcploop_B0:3C:DC:D9:C2:4A"]
+    assert c["status"] == "warn" and c["kind"] == "dhcp" and "NAN LAPTOP" in c["label"] and "180 次" in c["detail"]
+    assert "Default Switch" in c["detail"]
+    assert not any(k.startswith("dhcploop_") for k in run())  # 沒事就不出現
