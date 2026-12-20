@@ -25,6 +25,10 @@ class LineError(Exception):
     pass
 
 
+class LineQuota(LineError):
+    """這個月的免費則數用完了。"""
+
+
 def _line(token: str, path: str, body: dict | None = None) -> dict:
     req = urllib.request.Request(
         f"{LINE_API}/{path}",
@@ -43,7 +47,7 @@ def _line(token: str, path: str, body: dict | None = None) -> dict:
         if err.code == 401:
             raise LineError("LINE 不接受這組權杖，請確認貼的是 Channel access token（長期）") from None
         if err.code == 429:
-            raise LineError("這個月的 LINE 免費則數用完了，下個月才會恢復") from None
+            raise LineQuota("這個月的 LINE 免費則數用完了，下個月才會恢復") from None
         raise LineError(f"LINE 回覆錯誤 {err.code}{f'：{msg}' if msg else ''}") from None
     except Exception as err:  # noqa: BLE001
         raise LineError(f"連不上 LINE：{type(err).__name__}") from None
@@ -59,6 +63,7 @@ class Notifier:
         self.listeners: list[Callable[[str, str, str, str | None, str | None], None]] = []
         self._mark = threading.local()
         self.covered: Callable[[], bool] = lambda: False  # 有手機用推播收「其他通知」：LINE 則數用完也不用處理
+        self._line_off: str | None = None  # LINE 則數用完的月份（"2026-12"）：這個月先不送 LINE，只靠推播；下個月自動恢復
 
     def mark(self, cat: str, link: str | None = None) -> None:
         """下一則通知（同一個執行緒裡的下一次 send）是哪一類、點了要開哪個畫面。給推播用；LINE 不看這個。"""
@@ -106,7 +111,8 @@ class Notifier:
 
     def status(self) -> dict[str, Any]:
         s = self._secrets()
-        return {"line": bool(s.get("line_token")), "name": s.get("line_name") or "", "error": self.error, "covered": self.covered()}
+        return {"line": bool(s.get("line_token")), "name": s.get("line_name") or "", "error": self.error, "covered": self.covered(),
+                "paused": self._line_off == time.strftime("%Y-%m")}
 
     def usage(self) -> dict[str, Any]:
         """這個月用了幾則、上限幾則、幾個好友會收到（問 LINE，10 分鐘內不重問）。"""
@@ -154,10 +160,18 @@ class Notifier:
         _line(token, "message/broadcast", {"messages": [{"type": "text", "text": f"{title}\n{message}"[:4900]}]})
         self.error = None
         self._info = None
+        self._line_off = None  # 送得出去了（例如換了方案）：恢復
 
     def _push(self, title: str, message: str, priority: str) -> None:
+        month = time.strftime("%Y-%m")
+        if self._line_off == month:
+            return  # 這個月則數用完了：只靠推播（每則都去問 LINE 只會一直失敗）
         try:
             self.push_now(_MARK.get(priority, "") + title, message)
+        except LineQuota as err:
+            self._line_off = month
+            self.error = f"{err}；這個月先只用手機推播，下個月 1 日自動恢復 LINE"
+            _LOGGER.warning("LINE 這個月的則數用完了：到下個月之前只用手機推播")
         except LineError as err:
             self.error = str(err)
             _LOGGER.warning("LINE 通知失敗：%s", err)
