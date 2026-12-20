@@ -337,6 +337,12 @@ def test_away_alert_only_when_someone_nears_home_door(hub, monkeypatch):
     hub._door_live = t + 199  # 大門口一直有在追蹤
     hub._camera_pending(t + 200)
     assert hub.notes == [] and "沒靠近家門" in hub.store.data["presence_log"][-1]["why"]
+    # 從電梯口（離家門不遠不近的那一圈）走到別戶：也不算靠近家門
+    t1 = feed(hub, t + 100, 3, [0.28, 0.28, 0.3, 0.3, 0.5, 0.7, 0.8, 0.8, 0.8, 0.85, 0.9, 0.9])
+    hub._cam_pending["outdoor"] = t + 100
+    hub._door_live = t1 + 199
+    hub._camera_pending(t1 + 200)
+    assert hub.notes == [] and "沒靠近家門" in hub.store.data["presence_log"][-1]["why"]
     # 有人走到家門口（畫面左邊）：照舊通知
     t2 = feed(hub, t + 300, 2, [0.9, 0.7, 0.5, 0.3, 0.15, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
     hub._cam_pending["outdoor"] = t + 300
