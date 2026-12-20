@@ -572,6 +572,7 @@ async def lifespan(app_: FastAPI):
     global _LOOP  # noqa: PLW0603
     _LOOP = asyncio.get_running_loop()
     await hub.start()
+    _drop_router_macs()
     https = await _https(app_) if HTTPS_PORT else None
     renew = asyncio.create_task(_tls_renew(https[0])) if https else None
     fwtask = asyncio.create_task(_fw_loop())
@@ -656,13 +657,40 @@ def _arp_mac(ip: str) -> str | None:
     return None
 
 
+def _router_ip() -> str | None:
+    return (store.data["settings"].get("router") or {}).get("host")
+
+
+def _router_macs() -> set[str]:
+    """路由器自己的 MAC（主機和各節點）：經過路由器轉進來的連線在 ARP 表上會是這些，不能當成裝置的 MAC。"""
+    mine = {n["mac"].upper() for n in hub.router.nodes if n.get("mac")}
+    ip = _router_ip()
+    own = _arp_mac(ip) if ip else None
+    if own:
+        mine.add(own)
+    return mine
+
+
+def _drop_router_macs() -> None:
+    """以前把路由器的 MAC 誤記成裝置的 MAC（經過路由器轉進來的連線），好幾台被當成同一台：清掉。"""
+    mine = _router_macs()
+    bad = [d for d in auth.devices if (d.get("mac") or "").upper() in mine]
+    for d in bad:
+        d.pop("mac")
+    if bad:
+        auth.save()
+
+
 def _mac_of(ip: str) -> str | None:
     """這個 IP 現在是哪台裝置：先看樹莓派的 ARP 表（最直接），再問路由器的連線清單。"""
+    if ip == _router_ip():
+        return None  # 經過路由器轉進來的（VPN、外面連回家的網址）：來源是路由器，不是那台裝置
+    mine = _router_macs()
     mac = _arp_mac(ip)
     if mac:
-        return mac
+        return None if mac in mine else mac
     for mac, c in hub.router.clients.items():
-        if c.get("ip") == ip and hub.router.online(mac):
+        if c.get("ip") == ip and hub.router.online(mac) and mac.upper() not in mine:
             return mac
     return None
 
@@ -764,6 +792,9 @@ async def require_pairing(request: Request, call_next):
             mac = hub.router.canon(mac) if mac else None
             if mac and device.get("mac") != mac:
                 device["mac"] = mac
+                auth.save()
+            elif not mac and device.get("mac") and device["mac"].upper() in _router_macs():
+                device.pop("mac")  # 以前誤記成路由器的 MAC（好幾台會被當成同一台）
                 auth.save()
         device = device or _trusted(request)
         if not device:
