@@ -205,3 +205,57 @@ def test_dhcp_loop_check_is_warn_only():
     assert c["status"] == "warn" and c["kind"] == "dhcp" and "NAN LAPTOP" in c["label"] and "180 次" in c["detail"]
     assert "Default Switch" in c["detail"]
     assert not any(k.startswith("dhcploop_") for k in run())  # 沒事就不出現
+
+
+def test_qbucket_takes_best_path_and_jitter():
+    w1 = [5.0, 6.0, 5.0, None, 5.0]  # 1.1.1.1 掉一個
+    w2 = [6.0, 6.0, 6.0, 6.0, 6.0]
+    b = nw.qbucket([([1.0] * 5, [w1, w2]), ([1.0, None, 1.0, 1.0, 1.0], [w1, w2])])
+    assert b["ploss"] == 0.0  # 有一條完全沒掉：外面線路沒問題
+    assert b["gloss"] == 0.1
+    assert b["rtt"] == 6.0 and b["jit"] == 0.0
+    assert nw.qbucket([]) == {}
+
+
+def test_jitter_ignores_rare_spike():
+    xs = [5.0] * 20 + [400.0] + [5.0] * 20
+    assert nw._jitter(xs) < 15
+
+
+def _lat(n, **kw):
+    base = {"gw": 1.0, "wan": 5.0, "loss": 0.0, "ploss": 0.0, "gloss": 0.0, "jit": 1.0, "rtt": 5.0}
+    return [{**base, **kw, "t": NOW - 300 * i} for i in range(n)]
+
+
+def test_quality_levels_and_cause():
+    assert nw.quality(_lat(1), NOW) is None  # 資料不夠
+    ok = nw.quality(_lat(3), NOW)
+    assert ok["status"] == "ok" and "掉包 0%" in ok["detail"]
+    lossy = nw.quality(_lat(3, ploss=0.08), NOW)
+    assert lossy["status"] == "bad" and "外面的線路" in lossy["detail"]
+    home = nw.quality(_lat(3, ploss=0.08, gloss=0.08), NOW)
+    assert "路由器" in home["detail"] and "重開" in home["detail"]
+    slow = nw.quality(_lat(3, jit=30.0), NOW)
+    assert slow["status"] == "warn" and "大量上傳" in slow["detail"]
+    assert nw.quality(_lat(3, rtt=200.0), NOW)["status"] == "bad"
+    old = [{"t": NOW - 300 * i, "gw": 1.0, "wan": 5.0, "loss": 0.0} for i in range(5)]
+    assert nw.quality(old, NOW) is None  # 以前的資料沒有 UDP 量測
+
+
+def test_quality_check_hidden_when_wan_down():
+    q = nw.quality(_lat(3, ploss=0.5), NOW)
+    assert "net_quality" in run(quality=q)
+    assert "net_quality" not in run(quality=q, wan_down=True)
+
+
+def test_quality_bad_notifies_after_two(tmp_path):
+    sent = []
+    hub = SimpleNamespace(notifier=SimpleNamespace(send=lambda *a: sent.append(a)))
+    w = nw.NetWatch(hub, tmp_path)
+    bad = nw.quality(_lat(3, ploss=0.1), NOW)
+    w._notify([bad])
+    assert not sent
+    w._notify([bad])
+    assert len(sent) == 1 and "連線品質" in sent[0][0]
+    w._notify([nw.quality(_lat(3), NOW)])
+    assert "恢復正常" in sent[-1][0]

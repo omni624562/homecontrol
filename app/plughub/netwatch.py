@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import logging
 import re
 import socket
@@ -44,6 +45,15 @@ SPEED_KEEP = 52
 AG_KEEP_DAYS = 21
 HOST_STALE = 20 * 60  # 主機檢查超過這麼久沒更新就算沒在跑
 NOTIFY_AFTER = 2  # 連續幾次都不對才通知（避免一閃而過的誤報）
+PROBE_GW = ("10.0.2.1", 53)  # 每分鐘送幾個 DNS 小封包（UDP，掉了不會重送，才量得出掉包）
+PROBE_WAN = (("168.95.1.1", 53), ("1.1.1.1", 53))
+PROBE_N = 5
+PROBE_GAP = 0.2  # 秒
+PROBE_TIMEOUT = 1.0  # 秒：超過就算掉了
+QUALITY_WINDOW = 900  # 秒：看最近 15 分鐘
+LOSS_WARN, LOSS_BAD = 0.02, 0.05  # 掉包比例
+DELAY_WARN, DELAY_BAD = 60.0, 150.0  # ms（平常 5 ms 上下）
+JIT_WARN, JIT_BAD = 20.0, 50.0  # ms（平常 1～3 ms）
 DHCP_WINDOW = 1800  # 秒：看最近半小時裝置跟路由器要位址幾次
 DHCP_LOOP_MIN = 20  # 半小時要 20 次以上算一直重複要（正常連上一次就夠；2026-12-19 筆電的虛擬機是每 10 秒一次）
 
@@ -138,7 +148,8 @@ def _level(v: float | None, warn: float, bad: float) -> str:
 
 def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host: dict[str, Any] | None, now: float,
              wan_down: bool, adguard_dns: bool | None, certs: dict[str, float], speed: dict[str, Any] | None,
-             baseline: dict[str, Any], ag_flags: list[dict[str, Any]], dhcp: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+             baseline: dict[str, Any], ag_flags: list[dict[str, Any]], dhcp: list[dict[str, Any]] | None = None,
+             quality: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """把讀到的資料變成一項一項的檢查結果。baseline：設定的基準（第一次看到的值；沒有的會在 NetWatch 補上）。"""
     out: list[dict[str, Any]] = []
     add = out.append
@@ -214,6 +225,8 @@ def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host
                f"{'已經過期' if days < 0 else f'還有 {int(days)} 天到期'}（{datetime.fromtimestamp(exp):%Y-%m-%d}）"))
 
     # ---- 品質 ----
+    if quality and not wan_down:  # 整個連不到外面時「外網」那項就會通知，這裡不重複
+        add(quality)
     if speed:
         d = speed.get("down") or 0
         add(_c("speed", "quality", "上次測速", "warn" if d < 300 else "ok",
@@ -304,8 +317,8 @@ def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today
     return sorted(out, key=lambda x: -x["q"])[:5]
 
 
-def dns_query_packet(name: str = "example.com") -> bytes:
-    hdr = struct.pack(">HHHHHH", 0x5048, 0x0100, 1, 0, 0, 0)
+def dns_query_packet(name: str = "example.com", qid: int = 0x5048) -> bytes:
+    hdr = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0)
     q = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
     return hdr + q + struct.pack(">HH", 1, 1)
 
@@ -339,6 +352,94 @@ async def tcp_ms(host: str, port: int, timeout: float = 3) -> float | None:
     except Exception:  # noqa: BLE001
         pass
     return ms
+
+
+def udp_rtts(server: tuple[str, int], n: int = PROBE_N, gap: float = PROBE_GAP, timeout: float = PROBE_TIMEOUT) -> list[float | None]:
+    """送 n 個 DNS 查詢，一個一個等回答：每個的來回 ms，沒回來的是 None（掉包）。"""
+    out: list[float | None] = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for i in range(n):
+            qid = random.randrange(1, 0xFFFF)
+            t = time.perf_counter()
+            got = None
+            try:
+                s.sendto(dns_query_packet(qid=qid), server)
+                while (left := t + timeout - time.perf_counter()) > 0:
+                    s.settimeout(left)
+                    data, _ = s.recvfrom(512)
+                    if data[:2] == struct.pack(">H", qid):  # 前一個晚到的回答不算
+                        got = (time.perf_counter() - t) * 1000
+                        break
+            except OSError:
+                pass
+            out.append(got)
+            if i < n - 1:
+                time.sleep(gap)
+    return out
+
+
+async def udp_probe(server: tuple[str, int]) -> list[float | None]:
+    try:
+        return await asyncio.get_running_loop().run_in_executor(None, udp_rtts, server)
+    except Exception:  # noqa: BLE001
+        return [None] * PROBE_N
+
+
+def _jitter(rtts: list[float]) -> float | None:
+    """相鄰兩次來回時間差多少（平均），最大的一成不算（偶爾一次查詢要往上問，不是線路在抖）。"""
+    d = sorted(abs(b - a) for a, b in zip(rtts, rtts[1:]))
+    if not d:
+        return None
+    d = d[:max(1, len(d) - len(d) // 10)]
+    return sum(d) / len(d)
+
+
+def qbucket(samples: list[tuple[list[float | None], list[list[float | None]]]]) -> dict[str, Any]:
+    """一段時間的 UDP 量測 → {ploss: 外網掉包比例（取最好的那條）, jit: 抖動 ms, rtt: 外網延遲 ms（中位數）, gloss: 到路由器的掉包比例}"""
+    if not samples:
+        return {}
+    gws = [x for g, _ in samples for x in g]
+    per = [[x for _, w in samples for x in w[i]] for i in range(len(samples[0][1]))]
+    if not gws or not per or not per[0]:
+        return {}
+
+    def loss(xs: list[float | None]) -> float:
+        return sum(1 for x in xs if x is None) / len(xs)
+    ok = [xs for xs in per if any(x is not None for x in xs)]
+    best = min(ok, key=lambda xs: (loss(xs), statistics.median([x for x in xs if x is not None]))) if ok else None
+    got = [x for x in best if x is not None] if best else []
+    jit = _jitter(got)
+    return {"ploss": round(min(loss(xs) for xs in per), 3), "gloss": round(loss(gws), 3),
+            "jit": round(jit, 1) if jit is not None else None,
+            "rtt": round(statistics.median(got), 1) if got else None}
+
+
+def quality(lat: list[dict[str, Any]], now: float) -> dict[str, Any] | None:
+    """最近 15 分鐘的延遲、抖動、掉包 → 一項檢查（資料不夠就不出）。"""
+    xs = [x for x in lat if x["t"] >= now - QUALITY_WINDOW - 60 and x.get("ploss") is not None]
+    if len(xs) < 2:
+        return None
+    loss = sum(x["ploss"] for x in xs) / len(xs)
+    gloss = sum(x.get("gloss") or 0 for x in xs) / len(xs)
+    rtts = [x["rtt"] for x in xs if x.get("rtt") is not None]
+    jits = [x["jit"] for x in xs if x.get("jit") is not None]
+    delay = statistics.median(rtts) if rtts else None
+    jit = statistics.median(jits) if jits else None
+    order = ["ok", "warn", "bad"]
+    levels = [_level(loss, LOSS_WARN, LOSS_BAD), _level(delay, DELAY_WARN, DELAY_BAD), _level(jit, JIT_WARN, JIT_BAD)]
+    st = max((x for x in levels if x in order), key=order.index, default="ok")
+    pct = loss * 100
+    detail = (f"最近 15 分鐘：延遲 {round(delay) if delay is not None else '—'} ms、抖動 {round(jit) if jit is not None else '—'} ms、"
+              f"掉包 {pct:.1f}%".replace(".0%", "%"))
+    if st != "ok":
+        if gloss >= LOSS_WARN:
+            detail += "。在家裡到路由器這段就掉包了：路由器可能卡住或太忙，持續的話重開路由器"
+        elif loss >= LOSS_WARN:
+            detail += "。家裡到路由器正常，是外面的線路（網路業者那端）不穩；一直這樣可以打給網路業者報修"
+        else:
+            detail += "。沒有掉包但反應變慢：常見是有裝置在大量上傳、下載（備份、更新、雲端同步），或外面線路塞車"
+    return _c("net_quality", "quality", "連線品質（延遲、抖動、掉包）", st, detail,
+              value={"loss": round(loss, 3), "gloss": round(gloss, 3), "delay": delay, "jit": jit})
 
 
 def bucket(samples: list[tuple[float | None, list[float | None]]], t: int) -> dict[str, Any]:
@@ -375,6 +476,7 @@ class NetWatch:
         self.node_raw: dict[str, str] | None = self.s.get("node_raw")
         self._router_at = 0.0
         self._samples: list[tuple[float | None, list[float | None]]] = []
+        self._udp: list[tuple[list[float | None], list[list[float | None]]]] = []
         self._bucket_start = int(time.time() // LAT_BUCKET * LAT_BUCKET)
         self.speed_busy = False
         self._check_lock = asyncio.Lock()
@@ -390,13 +492,15 @@ class NetWatch:
     async def tick(self) -> None:
         gw, *wan = await asyncio.gather(tcp_ms(*GATEWAY), *(tcp_ms(h, p) for h, p in WAN_TARGETS))
         self._samples.append((gw, list(wan)))
+        ugw, *uwan = await asyncio.gather(udp_probe(PROBE_GW), *(udp_probe(x) for x in PROBE_WAN))
+        self._udp.append((ugw, list(uwan)))
         now = time.time()
         if now - self._bucket_start >= LAT_BUCKET:
             if self._samples:
-                self.s["lat"].append(bucket(self._samples, self._bucket_start))
+                self.s["lat"].append({**bucket(self._samples, self._bucket_start), **qbucket(self._udp)})
                 cut = now - LAT_KEEP
                 self.s["lat"] = [x for x in self.s["lat"] if x["t"] >= cut]
-            self._samples = []
+            self._samples, self._udp = [], []
             self._bucket_start = int(now // LAT_BUCKET * LAT_BUCKET)
         if now - self.checked_at >= CHECK_EVERY:
             await self.check()
@@ -509,7 +613,8 @@ class NetWatch:
             base = self.s["baseline"]
             checks = evaluate(router=self.router_raw, node=self.node_raw, host=host, now=now,
                               wan_down=bool(self.hub._wan.get("down")), adguard_dns=ag, certs=self._certs(),
-                              speed=(self.s["speed"] or [None])[-1], baseline=base, ag_flags=flags, dhcp=dhcp)
+                              speed=(self.s["speed"] or [None])[-1], baseline=base, ag_flags=flags, dhcp=dhcp,
+                              quality=quality(self.s["lat"], now))
             # 第一次看到的設定記成基準
             for c in checks:
                 if c["kind"] == "drift" and c["id"] not in base and c["value"] not in (None, ""):
@@ -622,7 +727,11 @@ class NetWatch:
         lat = [x for x in self.s["lat"] if x["t"] >= day]
         wan = [x["wan"] for x in lat if x.get("wan") is not None]
         loss = [x["loss"] for x in lat if x.get("loss") is not None]
+        ploss = [x["ploss"] for x in lat if x.get("ploss") is not None]
+        jit = [x["jit"] for x in lat if x.get("jit") is not None]
         return {
+            "packet_loss_24h_pct": round(100 * sum(ploss) / len(ploss), 2) if ploss else None,
+            "jitter_ms_24h": {"median": statistics.median(jit), "max": max(jit)} if jit else None,
             "problems": bad or "沒有",
             "wan_ms_24h": {"median": round(statistics.median(wan), 1), "max": max(wan)} if wan else None,
             "wan_loss_24h_pct": round(100 * sum(loss) / len(loss), 2) if loss else None,
