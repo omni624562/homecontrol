@@ -3844,7 +3844,8 @@ async def secwatch_notes_state(body: dict = Body(...)) -> dict[str, Any]:
 
 @app.post("/api/secwatch/run")
 async def secwatch_run(body: dict = Body(...)) -> dict[str, Any]:
-    """現在掃（{"what": "scan"}，在背景跑，幾分鐘到半小時）或現在查韌體和漏洞（{"what": "cve"}）。"""
+    """現在掃（{"what": "scan"}，在背景跑，幾分鐘到半小時）、現在查韌體和漏洞（{"what": "cve"}），
+    或現在重跑今天的每天總結（{"what": "daily"}，例如早上因為金鑰失效失敗了）。"""
     what = body.get("what")
     sw = hub.secwatch
     if what == "scan":
@@ -3855,8 +3856,15 @@ async def secwatch_run(body: dict = Body(...)) -> dict[str, Any]:
         if sw.cve_busy:
             raise HTTPException(409, "正在查")
         hub._spawn(sw.check_versions())
+    elif what == "daily":
+        if not sw.daily_fn or not assistant.configured:
+            raise HTTPException(400, "還沒設定 Claude 金鑰")
+        if sw.daily_busy:
+            raise HTTPException(409, "正在整理")
+        sw.daily_busy = True
+        hub._spawn(sw._daily())
     else:
-        raise HTTPException(400, "what 要是 scan 或 cve")
+        raise HTTPException(400, "what 要是 scan、cve 或 daily")
     await asyncio.sleep(0.2)
     return sw.status()
 
