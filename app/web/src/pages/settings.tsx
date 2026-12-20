@@ -162,6 +162,12 @@ function LineSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
       aside={on ? <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">已設定</Badge> : undefined}
     >
     <div className="space-y-3">
+      {on && (
+        <SRow label="用 LINE 送通知" hint={n?.line_on === false ? "關著：通知只用手機推播，權杖留著，之後可以再打開" : "開著：每一則通知都會用 LINE 傳（每個月有免費則數上限）"}>
+          <Switch checked={n?.line_on !== false} aria-label="用 LINE 送通知"
+            onCheckedChange={(x) => run("save", () => api("PUT", "/api/notify", { line_on: x }), x ? "LINE 通知打開了" : "LINE 先不用了：通知只用手機推播")} />
+        </SRow>
+      )}
       <div>
         <div className="leading-relaxed text-muted-foreground">
           {on
@@ -1106,11 +1112,11 @@ function RemoteCard() {
   );
 }
 
-// 推播通知：這台裝置自己選要收哪幾類（LINE 照常發全部）。內容只有文字，點了開到對應的畫面
+// 推播通知：這台裝置自己選要收哪幾類，下面可以勾哪些裝置收（LINE 在上面另外開關）。內容只有文字，點了開到對應的畫面
 function PushRows() {
   const [i, setI] = useState<PushInfo | null>(null);
   const [here, setHere] = useState(false);
-  const [list, setList] = useState<{ id: string; name: string; owner: string | null; current: boolean; on: boolean; mobile?: boolean | null; cats: string[] }[]>([]);
+  const [list, setList] = useState<{ id: string; name: string; owner: string | null; current: boolean; sub: boolean; on: boolean; mobile?: boolean | null; cats: string[] }[]>([]);
   const [busy, setBusy] = useState("");
   const load = () => Promise.all([
     api<PushInfo>("GET", "/api/push").then(setI).catch(() => {}),
@@ -1132,7 +1138,6 @@ function PushRows() {
   if (!i) return null;
   const on = i.on && here;
   const cats = i.cats || [];
-  const others = list.filter((d) => d.on);
   const mobile = isMobile(); // 推播以行動裝置為主：電腦可以開，但不主動叫人開
   const kind = (d: { mobile?: boolean | null }) => (d.mobile === true ? "手機" : d.mobile === false ? "電腦" : "");
   return (
@@ -1140,9 +1145,9 @@ function PushRows() {
       <SRow wrap label="推播通知（這台裝置）"
         hint={!pushSupported() ? "這個瀏覽器不支援推播（iPhone 要先把家庭中控加到主畫面）"
           : !i.can ? "這台是 Wi-Fi 自動認得的，沒有自己的通行證：先用「管理 → 裝置與權限 → 加一台」配對一次"
-            : on ? (mobile ? "打開了，下面選這支手機要收哪幾類。LINE 照常發，不受這裡影響"
+            : on ? (mobile ? "打開了，下面選這支手機要收哪幾類"
               : "這台電腦開著。推播以手機為主：電腦要瀏覽器開著才收得到，關機或離開超過 10 分鐘的通知不會補送")
-              : mobile ? "直接送到這支手機的通知列，點了會開到那段錄影。LINE 照常發，不受這裡影響"
+              : mobile ? "直接送到這支手機的通知列，點了會開到那段錄影"
                 : "推播以手機為主：請在手機上打開這一頁設定。電腦也可以開，但瀏覽器要開著才收得到，關機或離開超過 10 分鐘的通知不會補送"}>
         {pushSupported() && i.can && (on ? (
           <>
@@ -1163,11 +1168,15 @@ function PushRows() {
             onCheckedChange={(v) => run("cat", async () => { setI(await api<PushInfo>("PUT", "/api/push", { cats: v ? [...cats, c.id] : cats.filter((x) => x !== c.id), mobile })); })} />
         </SRow>
       ))}
-      <SRow label="哪些裝置開了推播"
-        hint={<>
-          {others.length ? others.map((d) => `${d.name}${kind(d) ? `（${kind(d)}${d.current ? "・這台" : ""}）` : d.current ? "（這台）" : ""}：${d.cats.length ? d.cats.join("、") : "只收驗證碼"}`).join("；") : "還沒有裝置打開"}
-          <span className="block">推播以手機、平板為主。要開關只能在那台裝置自己操作。內容經過 Google／Apple 的推播伺服器轉送（加密，它們看不到）；通知裡只有文字，不放畫面。插座、自動化、生活資訊這幾類之後再加。</span>
-        </>} />
+      <SRow label="哪些裝置收推播"
+        hint="勾掉的裝置就不送；還沒打開過推播的裝置要在那台自己按一次「打開推播」（瀏覽器要那台自己同意），之後就能在這裡勾。內容經過 Google／Apple 的推播伺服器轉送（加密，它們看不到）；通知裡只有文字，不放畫面。" />
+      {list.map((d) => (
+        <SRow key={d.id} label={<span className="pl-4">{d.name}{kind(d) || d.current ? `（${[kind(d), d.current ? "這台" : ""].filter(Boolean).join("・")}）` : ""}</span>}
+          hint={<span className="pl-4">{!d.sub ? "還沒在那台打開推播" : !d.on ? "勾掉了，不會收到" : d.cats.length ? `收：${d.cats.join("、")}` : "只收驗證碼"}</span>}>
+          <Switch checked={d.on} disabled={!!busy || !d.sub} aria-label={`${d.name} 收推播`}
+            onCheckedChange={(v) => run(`dev-${d.id}`, async () => { await api("PATCH", `/api/devices/${encodeURIComponent(d.id)}`, { push: v }); toast.success(v ? `${d.name} 會收到推播` : `${d.name} 不再收推播`); })} />
+        </SRow>
+      ))}
     </>
   );
 }
@@ -1559,8 +1568,10 @@ export function SettingsPage() {
         <>
           <SCard id="s-notify" icon={Bell} title="送到哪">
             <LinkRow
-              label={<>LINE{state.notify?.error && <Badge className="bg-orange-100 text-orange-800 dark:bg-orange-500/15 dark:text-orange-300">沒送出去</Badge>}</>}
-              hint={state.notify?.line ? `已設定${state.notify.name ? `・${state.notify.name}` : ""}・每一則通知都會發` : "還沒設定・不用另外裝 App"}
+              label={<>LINE{state.notify?.error && state.notify?.line_on !== false && <Badge className="bg-orange-100 text-orange-800 dark:bg-orange-500/15 dark:text-orange-300">沒送出去</Badge>}</>}
+              hint={!state.notify?.line ? "還沒設定・不用另外裝 App"
+                : state.notify.line_on === false ? `已設定${state.notify.name ? `・${state.notify.name}` : ""}・關著，通知只用手機推播`
+                  : `已設定${state.notify.name ? `・${state.notify.name}` : ""}・每一則通知都會發`}
               onClick={() => setSheet("line")}
             />
             <PushRows />

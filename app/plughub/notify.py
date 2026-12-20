@@ -63,6 +63,7 @@ class Notifier:
         self.listeners: list[Callable[[str, str, str, str | None, str | None], None]] = []
         self._mark = threading.local()
         self.covered: Callable[[], bool] = lambda: False  # 有手機用推播收「其他通知」：LINE 則數用完也不用處理
+        self.line_on: Callable[[], bool] = lambda: True  # 設定頁的「用 LINE 送」：關掉就只靠手機推播（權杖留著）
         self._line_off: str | None = None  # LINE 則數用完的月份（"2026-12"）：這個月先不送 LINE，只靠推播；下個月自動恢復
 
     def mark(self, cat: str, link: str | None = None) -> None:
@@ -112,7 +113,7 @@ class Notifier:
     def status(self) -> dict[str, Any]:
         s = self._secrets()
         return {"line": bool(s.get("line_token")), "name": s.get("line_name") or "", "error": self.error, "covered": self.covered(),
-                "paused": self._line_off == time.strftime("%Y-%m")}
+                "paused": self._line_off == time.strftime("%Y-%m"), "line_on": self.line_on()}
 
     def usage(self) -> dict[str, Any]:
         """這個月用了幾則、上限幾則、幾個好友會收到（問 LINE，10 分鐘內不重問）。"""
@@ -141,7 +142,7 @@ class Notifier:
         _LOGGER.info("通知：%s｜%s", title, message)
         self._count(title)
         self._fan(title, message, priority)
-        if self._token():
+        if self._token() and self.line_on():
             threading.Thread(target=self._push, args=(title, message, priority), daemon=True).start()
 
     def send_sync(self, title: str, message: str, priority: str = "high") -> None:
@@ -149,7 +150,7 @@ class Notifier:
         _LOGGER.info("通知：%s｜%s", title, message)
         self._count(title)
         self._fan(title, message, priority)
-        if self._token():
+        if self._token() and self.line_on():
             self._push(title, message, priority)
 
     def push_now(self, title: str, message: str) -> None:

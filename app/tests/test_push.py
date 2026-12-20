@@ -291,3 +291,51 @@ def test_mobile_first_flag(mod):
     _t, idle = mod.auth.pair(mod.auth.new_code(), "沒開的")
     rows = home.get("/api/push/devices").json()["devices"]
     assert [(d["name"], d["on"], d["mobile"]) for d in rows] == [("Pixel 手機", True, True), ("筆電", True, False), ("沒開的", False, None)]
+
+
+def test_settings_switch_which_devices_get_push(mod, monkeypatch):
+    """設定頁勾哪些裝置收推播：勾掉的不送（訂閱留著）；勾回來、從沒選過類別的全部都收；沒訂閱過的不能勾。"""
+    inline(mod, monkeypatch)
+    home, _out, dev = phone(mod)
+    _t, other = mod.auth.pair(mod.auth.new_code(), "May 的手機")
+    _t, none = mod.auth.pair(mod.auth.new_code(), "阿爸的手機")
+    b1, b2 = Browser("https://fcm.googleapis.com/fcm/send/one"), Browser("https://fcm.googleapis.com/fcm/send/two")
+    home.post("/api/push", json={"subscription": b1.sub})
+    home.put("/api/push", json={"cats": ["urgent"]})
+    other["push"] = b2.sub  # 訂閱過、還沒選類別
+
+    rows = {d["name"]: d for d in home.get("/api/push/devices").json()["devices"]}
+    assert rows["May 的手機"]["sub"] and rows["May 的手機"]["on"] and not rows["阿爸的手機"]["sub"]
+    assert home.patch(f"/api/devices/{none['id']}", json={"push": True}).status_code == 409  # 要在那台自己打開
+
+    assert home.patch(f"/api/devices/{dev['id']}", json={"push": False}).status_code == 200
+    assert dev["push_off"] and dev["push"]  # 訂閱留著
+    assert home.get("/api/push").json()["on"] is False  # 那台自己看也是關著
+    assert home.patch(f"/api/devices/{other['id']}", json={"push": True}).status_code == 200
+    assert other["push_cats"] == ["urgent", "family", "other"]  # 全部都收（不能看攝影機的不收門口）
+
+    mod.pushed.clear()
+    mod.hub.notifier.send("⚠️ 高風險電器關不掉！", "電暖器 沒有回應", "urgent")
+    assert [e for e, _ in mod.pushed] == [b2.sub["endpoint"]]  # 勾掉的 Pixel 沒收到
+    rows = {d["name"]: d for d in home.get("/api/push/devices").json()["devices"]}
+    assert rows["Pixel 手機"]["sub"] and not rows["Pixel 手機"]["on"]
+
+    # 那台自己再按一次「打開推播」：設定頁的勾也回來
+    home.post("/api/push", json={"subscription": b1.sub})
+    assert "push_off" not in dev and home.get("/api/push").json()["on"] is True
+
+
+def test_line_switch_off_means_push_only(mod, monkeypatch):
+    """「用 LINE 送」關掉：權杖留著，通知只走推播。"""
+    inline(mod, monkeypatch)
+    n = mod.hub.notifier
+    lined = []
+    monkeypatch.setattr(n, "_token", lambda: "t")
+    monkeypatch.setattr(n, "_push", lambda *a: lined.append(a[0]))
+    home, _out, _dev = phone(mod)
+    n.send_sync("天氣", "下雨")
+    assert lined == ["天氣"]
+    assert home.put("/api/notify", json={"line_on": False}).json()["line_on"] is False
+    n.send_sync("天氣", "晴")
+    assert lined == ["天氣"] and mod.store.data["settings"]["notify"]["line"] is False
+    assert home.put("/api/notify", json={"line_on": True}).json()["line_on"] is True
