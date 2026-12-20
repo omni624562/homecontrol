@@ -130,7 +130,7 @@ export function LifeSheet({ open, onClose, topic = "garbage", inline }: { open: 
               一般垃圾 {days(g.stop.days.garbage)}・回收 {days(g.stop.days.recycling)}・廚餘 {days(g.stop.days.foodscraps)}・春節（除夕晚上～初三）停收
             </p>
           </div>
-          <SwitchRow id="g-notify" label="快到時通知" note="剩 3 站時推播（要先在設定頁設好 LINE 通知）" checked={L.garbage_notify} onChange={(v) => put({ garbage_notify: v })} />
+          <SwitchRow id="g-notify" label="快到時通知" note="剩 3 站時推播（要先在設定頁設好通知：手機推播或 LINE）" checked={L.garbage_notify} onChange={(v) => put({ garbage_notify: v })} />
         </>
       ) : null,
     };
@@ -250,7 +250,7 @@ export function LifeSheet({ open, onClose, topic = "garbage", inline }: { open: 
             </form>
             <p className="text-xs leading-relaxed text-muted-foreground">只列出、只通知範圍包含這個地址的停水停電；同一區其他路的不顯示。寫到門牌（幾巷幾號）最準，只寫路名也可以。只存在樹莓派上。</p>
           </div>
-          <SwitchRow id="o-notify" label="會影響你家時通知" note="新公告一出來就推播（要先在設定頁設好 LINE 通知）" checked={L.outage_notify} onChange={(v) => put({ outage_notify: v })} />
+          <SwitchRow id="o-notify" label="會影響你家時通知" note="新公告一出來就推播（要先在設定頁設好通知：手機推播或 LINE）" checked={L.outage_notify} onChange={(v) => put({ outage_notify: v })} />
         </>
       ),
     };
