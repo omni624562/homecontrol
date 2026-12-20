@@ -1068,6 +1068,18 @@ async def devices_patch(dev_id: str, request: Request, body: dict = Body(...)) -
         keep = [v for v in hub.cameras.viewers if v not in d["ids"]]
         hub.cameras.viewers = keep + (d["ids"] if body["view"] else [])
         hub.cameras.save()
+    if "push" in body:
+        subs = [r for r in recs if r.get("push")]
+        if not subs:
+            raise HTTPException(409, "這台還沒打開推播：要在那台裝置上打開家庭中控的「設定 → 通知」，按一次「打開推播」（瀏覽器要那台自己同意）")
+        for r in subs:
+            if body["push"]:
+                r.pop("push_off", None)
+                if not r.get("push_cats"):  # 從沒選過要收哪幾類：全部都收（門口和攝影機要能看攝影機）
+                    r["push_cats"] = [c for c in PUSH_CATS if c not in PUSH_NEED_VIEW or set(d["ids"]) & set(hub.cameras.viewers)]
+            else:
+                r["push_off"] = True
+        auth.save()
     if "auto" in body:
         if not macs:
             raise HTTPException(409, "還不知道這台的網路卡位址：讓它在家連一次 Wi-Fi 打開家庭中控，就能設成不用配對")
@@ -1334,7 +1346,7 @@ def _push_fanout(title: str, message: str, priority: str, cat: str | None, link:
     payload = {"title": title, "body": message[:300], "url": link or "/", "tag": f"{cat}:{title[:40]}",
                "actions": [{"action": "open", "title": "看錄影" if link and "/clip/" in link else "打開"}]}
     for d in list(auth.devices):
-        if not d.get("push") or cat not in (d.get("push_cats") or []):
+        if not d.get("push") or d.get("push_off") or cat not in (d.get("push_cats") or []):
             continue
         if cat in PUSH_NEED_VIEW and not (_same(d["id"]) & viewers):
             continue
@@ -1342,7 +1354,8 @@ def _push_fanout(title: str, message: str, priority: str, cat: str | None, link:
 
 
 hub.notifier.listeners.append(_push_fanout)
-hub.notifier.covered = lambda: any(d.get("push") and "other" in (d.get("push_cats") or []) for d in auth.devices)
+hub.notifier.covered = lambda: any(d.get("push") and not d.get("push_off") and "other" in (d.get("push_cats") or []) for d in auth.devices)
+hub.notifier.line_on = lambda: (store.data["settings"].get("notify") or {}).get("line", True) is not False
 
 
 def _is_mobile(ua: str) -> bool:
@@ -1366,7 +1379,7 @@ def _push_info(request: Request) -> dict[str, Any]:
     can_view = _can_view(request)
     if real:
         _note_mobile(device, request)
-    return {"key": push.public_key(), "can": real, "on": bool(real and device.get("push")), "mobile": device.get("mobile") if real else None,
+    return {"key": push.public_key(), "can": real, "on": bool(real and device.get("push") and not device.get("push_off")), "mobile": device.get("mobile") if real else None,
             "cats": [c for c in (device.get("push_cats") or []) if c in PUSH_CATS] if real else [],
             "all": [{"id": k, "name": n, "hint": h, "locked": k in PUSH_NEED_VIEW and not can_view} for k, (n, h) in PUSH_CATS.items()]}
 
@@ -1407,13 +1420,16 @@ def push_devices(request: Request) -> dict[str, Any]:
     out = []
     for d in _devices(request):
         recs = _records(d)
-        cats = [c for c in PUSH_CATS if any(c in (r.get("push_cats") or []) for r in recs if r.get("push"))]
+        subs = [r for r in recs if r.get("push")]
+        cats = [c for c in PUSH_CATS if any(c in (r.get("push_cats") or []) for r in subs)]
         if d["paired"]:
             kinds = [r["mobile"] for r in recs if r.get("push") and r.get("mobile") is not None] or [r["mobile"] for r in recs if r.get("mobile") is not None]
-            out.append({"id": d["id"], "name": d["name"], "owner": d["owner"], "current": d["current"], "on": d["push"],
+            out.append({"id": d["id"], "name": d["name"], "owner": d["owner"], "current": d["current"],
+                        "sub": bool(subs),  # 這台的瀏覽器訂閱過推播（只能在那台自己打開）
+                        "on": any(not r.get("push_off") for r in subs),  # 會收到推播（設定頁可以勾掉）
                         "mobile": (any(kinds) if kinds else None),  # True 手機／平板、False 電腦、None 還不知道
                         "cats": [PUSH_CATS[c][0] for c in cats]})
-    out.sort(key=lambda x: (not x["on"], x["mobile"] is not True))  # 開著的、行動裝置排前面
+    out.sort(key=lambda x: (not x["on"], not x["sub"], x["mobile"] is not True))  # 收得到的、訂閱過的、行動裝置排前面
     return {"devices": out}
 
 
@@ -1426,6 +1442,7 @@ def push_subscribe(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     except pushmod.PushError as err:
         raise HTTPException(400, str(err)) from err
     device["push"] = sub
+    device.pop("push_off", None)  # 這台自己按了「打開推播」：設定頁關掉的那個也一起打開
     auth.save()
     _note_mobile(device, request, body)
     _push_send(device, {"title": "推播設定好了", "body": f"「{device['name']}」收得到推播了", "url": "/#settings/s-notify", "tag": "push-on"})
@@ -4117,7 +4134,13 @@ async def kasa_auth_set(body: dict = Body(...)) -> dict[str, Any]:
 
 @app.put("/api/notify")
 async def notify_set(body: dict = Body(...)) -> dict[str, Any]:
-    """{"line_token": LINE 的 Channel access token}（空字串 = 刪除）；只存在樹莓派上，不會回傳。"""
+    """{"line_token": LINE 的 Channel access token}（空字串 = 刪除）；只存在樹莓派上，不會回傳。
+    {"line_on": false}：先不用 LINE 送（權杖留著，之後可以再打開），通知只靠手機推播。"""
+    if "line_on" in body and "line_token" not in body:
+        store.data["settings"].setdefault("notify", {})["line"] = bool(body["line_on"])
+        store.save()
+        await hub.changed()
+        return hub.notifier.status()
     token = str(body.get("line_token", "")).strip()
     if token and not re.fullmatch(r"[A-Za-z0-9+/=]{100,300}", token):
         raise HTTPException(400, "格式不對：要貼的是 Messaging API 分頁最下面的 Channel access token（很長的一串）")
