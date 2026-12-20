@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 export type Status = "ok" | "warn" | "bad" | "drift" | "info" | "unknown";
 export interface Check { id: string; group: string; label: string; status: Status; detail: string; kind: string }
-export interface Lat { t: number; gw: number | null; wan: number | null; loss: number | null }
+export interface Lat { t: number; gw: number | null; wan: number | null; loss: number | null; ploss?: number | null; jit?: number | null }
 export interface Speed { t: number; down: number; up: number; ping: number; server: string }
 export interface WatchData {
   checked_at: number;
@@ -111,7 +111,10 @@ export function NetWatch({ side }: { side?: ReactNode }) {
   const day = d.lat.filter((x) => x.t >= now - 86400);
   const wanMed = median(day.map((x) => x.wan).filter((v): v is number => v != null));
   const gwMed = median(day.map((x) => x.gw).filter((v): v is number => v != null));
-  const lossPct = day.length ? (day.reduce((a, x) => a + (x.loss || 0), 0) / day.length) * 100 : null;
+  // 掉包：有 UDP 量測的用它（掉了不會重送，才是真的掉包），舊資料用連不上的比例
+  const pl = day.filter((x) => x.ploss != null);
+  const lossPct = pl.length ? (pl.reduce((a, x) => a + (x.ploss || 0), 0) / pl.length) * 100 : day.length ? (day.reduce((a, x) => a + (x.loss || 0), 0) / day.length) * 100 : null;
+  const jitMed = median(day.map((x) => x.jit).filter((v): v is number => v != null));
   const last = d.speed[d.speed.length - 1];
   const speedBusy = busy === "speed" || d.speed_busy;
 
@@ -126,7 +129,7 @@ export function NetWatch({ side }: { side?: ReactNode }) {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <Stat k="網路監測" v={problems.length || "正常"} unit={problems.length ? "項注意" : undefined} sub={`${okN} / ${d.checks.length} 項正常`} warn={problems.length > 0} />
         <Stat k="外網連線" v={wanMed ?? "—"} unit={wanMed != null ? "ms" : undefined} sub="24 小時中位數" />
-        <Stat k="外網連不上" v={lossPct != null ? lossPct.toFixed(lossPct < 1 ? 2 : 1) : "—"} unit="%" sub="24 小時" warn={lossPct != null && lossPct >= 1} />
+        <Stat k="掉包" v={lossPct != null ? lossPct.toFixed(lossPct < 1 ? 2 : 1) : "—"} unit="%" sub={jitMed != null ? `24 小時・抖動 ${jitMed} ms` : "24 小時"} warn={lossPct != null && lossPct >= 1} />
         <Stat k="路由器回應" v={gwMed ?? "—"} unit={gwMed != null ? "ms" : undefined} sub="家裡的網路" warn={gwMed != null && gwMed > 5} />
         <Stat k="下載" v={last ? last.down : "—"} unit={last ? "Mbps" : undefined} sub={last ? `${md(last.t)} 測・方案 1 Gbps` : "還沒測過"} warn={!!last && last.down < 300} />
         <Stat k="上傳" v={last ? last.up : "—"} unit={last ? "Mbps" : undefined} sub={last ? `延遲 ${last.ping} ms` : "每週三凌晨測"} />
