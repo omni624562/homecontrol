@@ -382,8 +382,9 @@ class PresenceMixin:
             if float(t) > last:
                 dc.feed(float(t), pts)
                 last = float(t)
-                # 有人的腳不在「離開的那頭」（在家門口，或說不準）：算靠近家門。沒人在家的通知只管這種
-                if any(self._door_where(cam, door, (x, y)) != "away" for _, x, y in pts):
+                # 有人的腳真的到了家門口（DOOR_NEAR 以內）：算靠近家門。沒人在家的通知只管這種。
+                # 「說不準」那一圈不算：電梯口就在那一圈裡，搭電梯、從電梯前面走到別戶的都會被算進去（2026-12-20 16:33）
+                if any(self._door_where(cam, door, (x, y)) == "home" for _, x, y in pts):
                     self._door_near[cam["id"]] = last
         self._door_seen[cam["id"]] = last
         ways = [w for w, _ in dc.flush(max(now, last), lambda f: self._door_where(cam, door, f))]
