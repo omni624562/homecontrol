@@ -354,3 +354,18 @@ def test_room_name_stays_in_sync_between_plugs_and_map(app_module, client):
     client.patch(f"/api/rooms/{room['id']}", json={"name": "客廳"})
     client.put("/api/floorplan", json={"rooms": [{**shape, "name": "客廳"}, extra]})
     assert store.room(room["id"])["name"] == "客廳"
+
+
+def test_router_mac_not_device(app_module, monkeypatch):
+    """經過路由器轉進來的連線：ARP 上是路由器的 MAC，不能記成裝置的 MAC。"""
+    app_module.store.data["settings"]["router"] = {"host": "10.0.2.1", "user": "x"}
+    arp = {"10.0.2.1": "60:CF:84:41:27:D0", "10.0.2.50": "AA:BB:CC:DD:EE:FF", "10.0.2.60": "60:CF:84:41:27:D0"}
+    monkeypatch.setattr(app_module, "_arp_mac", lambda ip: arp.get(ip))
+    assert app_module._mac_of("10.0.2.1") is None
+    assert app_module._mac_of("10.0.2.60") is None
+    assert app_module._mac_of("10.0.2.50") == "AA:BB:CC:DD:EE:FF"
+    app_module.auth.devices.append({"id": "x1", "name": "May", "mac": "60:CF:84:41:27:D0"})
+    app_module.auth.devices.append({"id": "x2", "name": "Eric", "mac": "AA:BB:CC:DD:EE:FF"})
+    app_module._drop_router_macs()
+    assert "mac" not in app_module.auth.devices[-2]
+    assert app_module.auth.devices[-1]["mac"] == "AA:BB:CC:DD:EE:FF"
