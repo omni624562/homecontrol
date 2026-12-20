@@ -101,3 +101,31 @@ def test_daily_skips_records_family_already_cleared(tmp_path, monkeypatch):
     assert "家人標成誤報或演練的已經先拿掉" in secai.DAILY_SYSTEM
     assert __import__("re").fullmatch(r"\d\d/\d\d \d\d:\d\d", got[0]["when"])  # 跨兩天：要有日期
     assert "寫出日期和時間" in secai.DAILY_SYSTEM
+
+
+def test_api_run_daily_now(app_module, monkeypatch):
+    """早上的每天總結失敗了（例如金鑰失效）：可以現在重跑一次。"""
+    import asyncio
+
+    from fastapi.testclient import TestClient
+
+    hub, sw = app_module.hub, app_module.hub.secwatch
+    c = TestClient(app_module.app, base_url="http://hub:8100")
+    token, _ = app_module.auth.pair(app_module.auth.new_code())
+    c.cookies.set("plughub_token", token)
+    monkeypatch.setattr(type(app_module.assistant), "configured", property(lambda self: False))
+    assert c.post("/api/secwatch/run", json={"what": "daily"}).status_code == 400  # 沒有金鑰
+    monkeypatch.setattr(type(app_module.assistant), "configured", property(lambda self: True))
+
+    async def fn():
+        return {"unusual": False, "text": "外面很安靜"}
+
+    sw.daily_fn = fn
+    sw.s["daily"] = {"day": "x", "error": "invalid x-api-key"}
+    spawned = []
+    monkeypatch.setattr(hub, "_spawn", spawned.append)
+    assert c.post("/api/secwatch/run", json={"what": "daily"}).status_code == 200
+    asyncio.run(spawned.pop())  # 背景工作：請求回來之後才跑
+    assert sw.s["daily"]["text"] == "外面很安靜" and "error" not in sw.s["daily"] and sw.daily_busy is False
+    sw.daily_busy = True
+    assert c.post("/api/secwatch/run", json={"what": "daily"}).status_code == 409
