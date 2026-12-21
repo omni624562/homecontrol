@@ -10,6 +10,8 @@ interface Fw {
   counts: { block_in?: number; block_out?: number; geo?: number; jetson?: number };
   n_tw?: number | null; n_block?: number | null; n_attack?: number | null;
   ai_block: { ip: string; t: number; why: string }[]; ai_allow: string[]; manual?: { net: string; t: number; why: string }[];
+  feeds?: Record<string, { n: number; at: number | null; label: string }>; nets24?: string[];
+  hits?: { t: number; what: "out" | "jet"; mac: string | null; src: string; dst: string; port: number | null; proto: string }[];
 }
 const when = (t?: number | null) => {
   if (!t) return "還沒有";
@@ -36,9 +38,10 @@ export function RouterFw() {
   const c = d.counts || {};
   const rows: [string, string, number | undefined][] = [
     ["App 只讓台灣的 IP 連", d.n_tw ? `台灣清單 ${d.n_tw} 段（${when(d.tw_at)} 更新，每週一次）；家人用過的 IP 一定放行` : "台灣清單還沒抓到，這一項先沒開", c.geo],
-    ["封鎖已知的攻擊來源", `${d.n_block ?? 0} 段：公開的壞名單 ${d.spam} 段、掉進陷阱帶著攻擊的 ${d.n_attack ?? 0} 個、Claude 判定的 ${d.ai_block.length} 個${d.manual?.length ? `、你自己封的 ${d.manual.length} 段` : ""}；進來、出去都擋`, (c.block_in || 0) + (c.block_out || 0)],
+    ["封鎖已知的攻擊來源", `${d.n_block ?? 0} 筆：公開的壞名單 ${d.spam} 段${Object.values(d.feeds || {}).map((f) => `、${f.label} ${f.n} 個`).join("")}、${d.nets24?.length ? `好幾個攻擊者來自的整段 ${d.nets24.length} 段、` : ""}掉進陷阱帶著攻擊的 ${d.n_attack ?? 0} 個、Claude 判定的 ${d.ai_block.length} 個${d.manual?.length ? `、你自己封的 ${d.manual.length} 段` : ""}；進來、出去都擋`, (c.block_in || 0) + (c.block_out || 0)],
     ["Jetson 只能連 80、443、22", "其他的埠（挖礦、後門常用）出不去", c.jetson],
   ];
+  const hits = d.hits || [];
   return (
     <div className="space-y-4">
       <div className="overflow-hidden rounded-xl border bg-card">
@@ -69,6 +72,24 @@ export function RouterFw() {
           </ul>
         </div>
       )}
+      <div className="overflow-hidden rounded-xl border bg-card">
+        <div className="px-4 py-3 font-medium sm:px-5">家裡的裝置想連出去、被擋下的</div>
+        {hits.length ? (
+          <ul className="divide-y border-t">
+            {hits.slice(0, 10).map((h, i) => (
+              <li key={`${h.t}-${i}`} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium tabular-nums">{h.src} → {h.dst}{h.port ? `:${h.port}` : ""}</span>
+                  <span className="block truncate text-sm text-muted-foreground">{when(h.t)}・{h.what === "jet" ? "Jetson 連不准的埠" : "封鎖清單裡的位址"}</span>
+                </span>
+                {h.what === "out" && !d.ai_allow.includes(h.dst) && (
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Fw>("POST", "/api/routerfw/allow", { ip: h.dst }), "好，之後不封這個位址")}>不要封</Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">沒有，家裡的裝置都沒有想連壞位址。有的話會馬上推播通知是哪一台。</p>}
+      </div>
       <div className="overflow-hidden rounded-xl border bg-card">
         <div className="px-4 py-3 font-medium sm:px-5">Claude 判定是真的攻擊、自動封鎖的來源（30 天）</div>
         {d.ai_block.length ? (

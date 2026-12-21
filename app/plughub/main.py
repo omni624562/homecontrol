@@ -73,6 +73,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import ipaddress
 import json
 import logging
 import math
@@ -454,6 +455,47 @@ async def _fw_loop() -> None:
         await asyncio.sleep(FW_EVERY)
 
 
+JET_QUIET = {("UDP", 123)}  # Jetson 對時被擋是正常的（DNS 已經導到樹莓派），不通知
+
+
+def _hit_name(h: dict[str, Any]) -> str:
+    labels = store.data.get("net_devices") or {}
+    if h.get("mac"):
+        m = hub.router.canon(h["mac"])
+        return (labels.get(m) or {}).get("label") or hub.router.name_of(m) or h["src"]
+    return hub.netwatch.ip_names().get(h["src"]) or h["src"]
+
+
+async def _fw_watch_once(now: float) -> list[dict[str, Any]]:
+    """讀路由器紀錄裡新的 HC_OUT／HC_JET：家裡的裝置想連到封鎖清單（或 Jetson 想連不准的埠）→ 馬上通知是哪一台。"""
+    hits = routerfwmod.parse_hits(await hub.router.run_cmd(routerfwmod.HIT_CMD, timeout=30), now)
+    hits = [h for h in hits if not (h["what"] == "jet" and ((h["proto"], h["port"]) in JET_QUIET or h["proto"] == "ICMP"))]
+    groups = fw.add_hits(hits, now, notify=bool(fw.s.get("hit_seen")))  # 第一次讀：以前的紀錄只記下來，不通知
+    for g in groups:
+        name = _hit_name(g)
+        dst = "、".join(f"{d}" for d in g["dsts"][:3]) + (f" 等 {len(g['dsts'])} 個" if len(g["dsts"]) > 3 else "")
+        port = f"（{g['proto']} {g['port']}）" if g.get("port") else ""
+        if g["what"] == "out":
+            hub.notifier.send(f"家裡有裝置想連壞位址：{name}",
+                              f"{name}（{g['src']}）想連 {dst}{port}，路由器已經擋下（{g['n']} 次）。這個位址在「{fw.which(g['dsts'][0])}」裡。"
+                              "可能是中毒或裝了有問題的程式；如果是正常的網站被誤封，到安全頁「自動防禦」按「不要封」。", "high")
+        else:
+            hub.notifier.send(f"Jetson 想往外連不准的埠：{name}",
+                              f"{name} 想連 {dst}{port}，路由器已經擋下（{g['n']} 次）。Jetson 只准連 80/443/22，之前被裝過挖礦程式，請檢查是什麼程式在連。", "high")
+    return groups
+
+
+async def _fw_watch() -> None:
+    await asyncio.sleep(90)
+    while True:
+        if hub.router.configured:
+            try:
+                await _fw_watch_once(time.time())
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.info("讀路由器擋下的連線失敗：%s", err)
+        await asyncio.sleep(60)
+
+
 def _fw_family(now: float) -> list[str]:
     """家人的裝置最近 90 天從外面連過的 IP（在執行緒裡跑）。"""
     with evidence._lock:
@@ -576,8 +618,10 @@ async def lifespan(app_: FastAPI):
     https = await _https(app_) if HTTPS_PORT else None
     renew = asyncio.create_task(_tls_renew(https[0])) if https else None
     fwtask = asyncio.create_task(_fw_loop())
+    watchtask = asyncio.create_task(_fw_watch())
     yield
     fwtask.cancel()
+    watchtask.cancel()
     if renew:
         renew.cancel()
     if https:
@@ -1635,6 +1679,19 @@ async def routerfw_block(body: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(400, str(err)) from err
     fw.manual_add(net, str(body.get("why") or "自己加的"), now)
     await hub.router.run_cmd(routerfwmod.quick_net_cmd(net, True), timeout=30)  # 失敗也沒關係：已經記下來，下次更新清單會帶上
+    return routerfw_get()
+
+
+@app.post("/api/routerfw/allow")
+async def routerfw_allow(body: dict = Body(...)) -> dict[str, Any]:
+    """「不要封」：家裡裝置要連的這個 IP 是正常的（被公開清單誤列）。從清單拿掉，之後任何清單都不再封它：{"ip"}。"""
+    try:
+        ip = str(ipaddress.IPv4Address(str(body.get("ip") or "")))
+    except ValueError as err:
+        raise HTTPException(400, "要給一個 IP") from err
+    fw.ai_del(ip, time.time())
+    if hub.router.configured:
+        await hub.router.run_cmd(routerfwmod.quick_cmd(ip, False), timeout=30)
     return routerfw_get()
 
 

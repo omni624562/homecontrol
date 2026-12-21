@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import random
 import logging
@@ -23,6 +24,8 @@ import socket
 import statistics
 import struct
 import time
+import urllib.error
+import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -54,6 +57,8 @@ QUALITY_WINDOW = 900  # 秒：看最近 15 分鐘
 LOSS_WARN, LOSS_BAD = 0.02, 0.05  # 掉包比例
 DELAY_WARN, DELAY_BAD = 60.0, 150.0  # ms（平常 5 ms 上下）
 JIT_WARN, JIT_BAD = 20.0, 50.0  # ms（平常 1～3 ms）
+EXPOSE_URL = "https://internetdb.shodan.io/{ip}"  # Shodan 免費查詢：這個 IP 從網路上看得到哪些埠、已知漏洞（Shodan 本來就會掃每個 IP）
+EXPOSE_EVERY = 7 * 86400
 DHCP_WINDOW = 1800  # 秒：看最近半小時裝置跟路由器要位址幾次
 DHCP_LOOP_MIN = 20  # 半小時要 20 次以上算一直重複要（正常連上一次就夠；2026-12-19 筆電的虛擬機是每 10 秒一次）
 
@@ -63,6 +68,7 @@ for k in upnp_enable wps_enable misc_http_x sshd_enable sshd_pass fw_enable_x vp
 echo "hapd_wps=$(grep -l '^wps_state=' /tmp/*hapd.conf 2>/dev/null | wc -l)"
 echo "vpnrun=$(ps | grep '[/]etc/openvpn/vpnserver' | grep -oE 'vpnserver[0-9]+' | sed 's/vpnserver//' | sort -u | tr '\n' ',')"
 echo "fwd=$(nvram get vts_enable_x) $(nvram get vts_rulelist)"
+echo "wan_ip=$(nvram get wan0_ipaddr)"
 echo "leases=$(awk '{printf "%s/%s,", $3, $2}' /var/lib/misc/dnsmasq.leases 2>/dev/null)"
 echo "dhcp_disc=$(cat /tmp/syslog.log-1 /tmp/syslog.log 2>/dev/null | grep 'DHCPDISCOVER' | tail -n 600 | awk '{c[$1"_"$2"_"substr($3,1,5)"/"$NF]++} END{for(k in c) printf "%s/%d,", k, c[k]}')"
 """
@@ -129,6 +135,23 @@ def dhcp_loops(v: str | None, now: float) -> dict[str, int]:
     return {m: n for m, n in counts.items() if n >= DHCP_LOOP_MIN}
 
 
+def parse_exposure(data: dict[str, Any] | None) -> dict[str, Any]:
+    """InternetDB 的回答 → {ports, vulns, hostnames}（查不到 = Shodan 沒看到任何開著的埠）。"""
+    d = data or {}
+    return {"ports": sorted(int(p) for p in d.get("ports") or []), "vulns": sorted(d.get("vulns") or [])[:20],
+            "hostnames": sorted(d.get("hostnames") or [])[:5]}
+
+
+def fetch_exposure(ip: str) -> dict[str, Any]:
+    req = urllib.request.Request(EXPOSE_URL.format(ip=ip), headers={"User-Agent": "homehub-netwatch", "Accept": "application/json"})
+    try:
+        return parse_exposure(json.loads(urllib.request.urlopen(req, timeout=20).read()))
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return parse_exposure(None)
+        raise
+
+
 def csv_set(v: str | None) -> list[str]:
     return sorted(x for x in (v or "").replace(" ", ",").split(",") if x)
 
@@ -149,7 +172,7 @@ def _level(v: float | None, warn: float, bad: float) -> str:
 def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host: dict[str, Any] | None, now: float,
              wan_down: bool, adguard_dns: bool | None, certs: dict[str, float], speed: dict[str, Any] | None,
              baseline: dict[str, Any], ag_flags: list[dict[str, Any]], dhcp: list[dict[str, Any]] | None = None,
-             quality: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+             quality: dict[str, Any] | None = None, exposure: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """把讀到的資料變成一項一項的檢查結果。baseline：設定的基準（第一次看到的值；沒有的會在 NetWatch 補上）。"""
     out: list[dict[str, Any]] = []
     add = out.append
@@ -190,6 +213,16 @@ def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host
         if node is not None:
             nfw = f"{node.get('buildno', '')}.{node.get('extendno', '')}".strip(".")
             out.append(_drift("node_firmware", "wan", "節點韌體", nfw, baseline, lambda v: v, info=True))
+
+    # ---- 從外面看得到什麼（Shodan，每週）----
+    if exposure:
+        when = f"（{datetime.fromtimestamp(exposure['t']):%m/%d} 查）"
+        ports = ",".join(str(p) for p in exposure["ports"]) or "-"
+        out.append(_drift("exposed_ports", "wan", "外面看得到的連接埠", ports, baseline,
+                          lambda v: f"Shodan 看到 {v.replace(',', '、')} 開著" if v != "-" else "Shodan 沒看到任何開著的埠"))
+        v = exposure["vulns"]
+        add(_c("exposed_vulns", "wan", "外面看得到的已知漏洞", "bad" if v else "ok",
+               (f"Shodan 從外面看到 {'、'.join(v[:5])}{' 等' if len(v) > 5 else ''}：照漏洞編號查是哪個服務，更新或關掉那個埠" if v else "沒有") + when))
 
     # ---- 主機 ----
     stale = host is None or now - float(host.get("at") or 0) > HOST_STALE
@@ -610,11 +643,12 @@ class NetWatch:
             ag = await dns_ok()
             flags = ag_flags(self.s["ag_days"], self.ip_names(True), date.today(), self.ip_macs(True))
             dhcp = self._dhcp_loops()
+            await self._exposure(now)
             base = self.s["baseline"]
             checks = evaluate(router=self.router_raw, node=self.node_raw, host=host, now=now,
                               wan_down=bool(self.hub._wan.get("down")), adguard_dns=ag, certs=self._certs(),
                               speed=(self.s["speed"] or [None])[-1], baseline=base, ag_flags=flags, dhcp=dhcp,
-                              quality=quality(self.s["lat"], now))
+                              quality=quality(self.s["lat"], now), exposure=self.s.get("exposure"))
             # 第一次看到的設定記成基準
             for c in checks:
                 if c["kind"] == "drift" and c["id"] not in base and c["value"] not in (None, ""):
@@ -626,6 +660,27 @@ class NetWatch:
             self._remember_ips(now)
             self.save()
             return checks
+
+    async def _exposure(self, now: float) -> None:
+        """每週（或家裡的對外 IP 換了）問 Shodan 一次：從外面看得到哪些埠、已知漏洞。"""
+        ip = (self.router_raw or {}).get("wan_ip") or ""
+        try:
+            if not ipaddress.IPv4Address(ip).is_global:
+                return
+        except ValueError:
+            return
+        e = self.s.get("exposure") or {}
+        if e.get("ip") == ip and now - e.get("t", 0) < EXPOSE_EVERY:
+            return
+        if now - self.s.get("exposure_try", 0) < 3600:
+            return  # 失敗了一小時後再試
+        self.s["exposure_try"] = now
+        try:
+            got = await asyncio.get_running_loop().run_in_executor(None, fetch_exposure, ip)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.info("查 Shodan InternetDB 失敗：%s", err)
+            return
+        self.s["exposure"] = {**got, "ip": ip, "t": now}
 
     def _dhcp_loops(self) -> list[dict[str, Any]]:
         """路由器紀錄裡一直重複要位址的裝置（算到上次讀路由器的時間）。"""

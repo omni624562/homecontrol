@@ -68,3 +68,23 @@ def test_routerfw_manual_block(mod, monkeypatch):
     assert d["manual"] == [] and "del hc_block" in sent[-1]
     out = mk(mod, OUT)
     assert out.post("/api/routerfw/block", json={"net": "43.224.224.0/22"}).status_code in (401, 403)
+
+
+def test_fw_watch_notifies_device(mod, monkeypatch):
+    import asyncio
+    import time as _t
+    now = _t.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    log = ["Dec 21 11:00:00 kernel: HC_OUT IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:b0:4f:13:d5:04:97:08:00 SRC=10.0.2.50 DST=6.6.6.6 LEN=60 PROTO=TCP SPT=1 DPT=443 W"]
+
+    async def run_cmd(cmd, timeout=30):
+        return "\n".join(log)
+    monkeypatch.setattr(mod.hub.router, "run_cmd", run_cmd)
+    sent = []
+    monkeypatch.setattr(mod.hub.notifier, "send", lambda *a: sent.append(a))
+    mod.fw.s.update(hits=[], hit_seen=0, hit_notified={})
+    asyncio.run(mod._fw_watch_once(now))
+    assert not sent  # 第一次只記下來
+    log.append("Dec 21 11:59:00 kernel: HC_OUT IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:b0:4f:13:d5:04:97:08:00 SRC=10.0.2.50 DST=6.6.6.6 LEN=60 PROTO=TCP SPT=1 DPT=443 W")
+    log.append("Dec 21 11:59:10 kernel: HC_JET IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:3c:6d:66:1e:b0:55:08:00 SRC=10.0.2.60 DST=9.9.9.1 LEN=76 PROTO=UDP SPT=1 DPT=123 L")
+    asyncio.run(mod._fw_watch_once(now))
+    assert len(sent) == 1 and "想連壞位址" in sent[0][0] and "6.6.6.6" in sent[0][1]  # 對時被擋不通知
