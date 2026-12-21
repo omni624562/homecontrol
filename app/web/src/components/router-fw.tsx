@@ -9,7 +9,7 @@ interface Fw {
   tw: number; tw_at: number | null; spam: number; pushed_at: number | null; error: string | null;
   counts: { block_in?: number; block_out?: number; geo?: number; jetson?: number };
   n_tw?: number | null; n_block?: number | null; n_attack?: number | null;
-  ai_block: { ip: string; t: number; why: string }[]; ai_allow: string[];
+  ai_block: { ip: string; t: number; why: string }[]; ai_allow: string[]; manual?: { net: string; t: number; why: string }[];
 }
 const when = (t?: number | null) => {
   if (!t) return "還沒有";
@@ -36,7 +36,7 @@ export function RouterFw() {
   const c = d.counts || {};
   const rows: [string, string, number | undefined][] = [
     ["App 只讓台灣的 IP 連", d.n_tw ? `台灣清單 ${d.n_tw} 段（${when(d.tw_at)} 更新，每週一次）；家人用過的 IP 一定放行` : "台灣清單還沒抓到，這一項先沒開", c.geo],
-    ["封鎖已知的攻擊來源", `${d.n_block ?? 0} 段：公開的壞名單 ${d.spam} 段、掉進陷阱帶著攻擊的 ${d.n_attack ?? 0} 個、Claude 判定的 ${d.ai_block.length} 個；進來、出去都擋`, (c.block_in || 0) + (c.block_out || 0)],
+    ["封鎖已知的攻擊來源", `${d.n_block ?? 0} 段：公開的壞名單 ${d.spam} 段、掉進陷阱帶著攻擊的 ${d.n_attack ?? 0} 個、Claude 判定的 ${d.ai_block.length} 個${d.manual?.length ? `、你自己封的 ${d.manual.length} 段` : ""}；進來、出去都擋`, (c.block_in || 0) + (c.block_out || 0)],
     ["Jetson 只能連 80、443、22", "其他的埠（挖礦、後門常用）出不去", c.jetson],
   ];
   return (
@@ -56,6 +56,19 @@ export function RouterFw() {
           <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Fw>("POST", "/api/routerfw/push"), "清單更新了")}>現在更新</Button>
         </div>
       </div>
+      {!!d.manual?.length && (
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="px-4 py-3 font-medium sm:px-5">你自己封鎖的（不會到期）</div>
+          <ul className="divide-y border-t">
+            {d.manual.map((b) => (
+              <li key={b.net} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+                <span className="min-w-0 flex-1"><span className="block font-medium tabular-nums">{b.net}</span><span className="block truncate text-sm text-muted-foreground">{when(b.t)}・{b.why}</span></span>
+                <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Fw>("POST", "/api/routerfw/unblock", { net: b.net }), "解除了")}>解除</Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="overflow-hidden rounded-xl border bg-card">
         <div className="px-4 py-3 font-medium sm:px-5">Claude 判定是真的攻擊、自動封鎖的來源（30 天）</div>
         {d.ai_block.length ? (
