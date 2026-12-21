@@ -92,3 +92,37 @@ def test_quick_cmd_only_takes_an_ip():
     assert "ipset -! del hc_block 45.61.187.99" in fw.quick_cmd("45.61.187.99", False)
     with pytest.raises(ValueError):
         fw.quick_cmd("1.2.3.4; reboot", True)
+
+
+def test_check_net_rules():
+    assert fw.check_net("43.224.224.214/22", []) == "43.224.224.0/22"
+    assert fw.check_net("43.224.224.214", []) == "43.224.224.214"
+    for bad in ("10.0.0.0/24", "43.0.0.0/8", "1.1.1.0/25", "abc"):
+        try:
+            fw.check_net(bad, [])
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    try:
+        fw.check_net("43.224.224.0/22", ["43.224.225.9"])
+        raise AssertionError
+    except ValueError as err:
+        assert "家人" in str(err)
+
+
+def test_manual_in_lists_and_status(tmp_path):
+    r = fw.RouterFw(tmp_path)
+    r.s["spam"] = ["5.5.5.0/24"]
+    r.manual_add("43.224.224.0/22", "攻擊台灣網站", 1797000000)
+    _tw, block = r.lists([], [])
+    assert "43.224.224.0/22" in block
+    assert r.status()["manual"][0]["net"] == "43.224.224.0/22"
+    _tw, block = r.lists(["43.224.225.9"], [])  # 之後家人真的在這段：不封
+    assert "43.224.224.0/22" not in block
+    assert r.manual_del("43.224.224.0/22") and not r.manual_del("43.224.224.0/22")
+    assert fw.RouterFw(tmp_path).s["manual"] == {}
+
+
+def test_quick_net_cmd():
+    assert "ipset -! add hc_block 43.224.224.0/22" in fw.quick_net_cmd("43.224.224.0/22", True)
+    assert "grep -vxF 43.224.224.0/22" in fw.quick_net_cmd("43.224.224.0/22", False)

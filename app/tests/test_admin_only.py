@@ -49,3 +49,22 @@ def test_routerfw_unblock(mod):
     assert d["ai_block"] == [] and d["ai_allow"] == ["45.61.187.99"]
     assert mod.hub.secwatch.s["findings"][-1]["block"]["off"]
     assert not mod.fw.ai_add("45.61.187.99", "又來", 1797000001)
+
+
+def test_routerfw_manual_block(mod, monkeypatch):
+    home, _token, _dev = paired(mod, HOME)
+    sent = []
+
+    async def run_cmd(cmd, timeout=30):
+        sent.append(cmd)
+        return ""
+    monkeypatch.setattr(mod.hub.router, "run_cmd", run_cmd)
+    monkeypatch.setattr(type(mod.hub.router), "configured", property(lambda self: True))
+    monkeypatch.setattr(mod, "_fw_family", lambda now: [])
+    assert home.post("/api/routerfw/block", json={"net": "10.0.0.0/8"}).status_code == 400
+    d = home.post("/api/routerfw/block", json={"net": "43.224.224.214/22", "why": "攻擊台灣網站"}).json()
+    assert d["manual"][0]["net"] == "43.224.224.0/22" and "add hc_block 43.224.224.0/22" in sent[-1]
+    d = home.post("/api/routerfw/unblock", json={"net": "43.224.224.0/22"}).json()
+    assert d["manual"] == [] and "del hc_block" in sent[-1]
+    out = mk(mod, OUT)
+    assert out.post("/api/routerfw/block", json={"net": "43.224.224.0/22"}).status_code in (401, 403)

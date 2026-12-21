@@ -1621,9 +1621,33 @@ async def routerfw_push() -> dict[str, Any]:
     return routerfw_get()
 
 
+@app.post("/api/routerfw/block")
+async def routerfw_block(body: dict = Body(...)) -> dict[str, Any]:
+    """家人自己指定要封的 IP 或網段：{"net", "why"}。不會到期，用 unblock {"net"} 解除。進來、出去都擋。"""
+    if not hub.router.configured:
+        raise HTTPException(409, "還沒設定路由器")
+    now = time.time()
+    fam = await asyncio.to_thread(_fw_family, now)
+    home = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else ())
+    try:
+        net = routerfwmod.check_net(str(body.get("net") or ""), fam, set(guard.mine) | home)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    fw.manual_add(net, str(body.get("why") or "自己加的"), now)
+    await hub.router.run_cmd(routerfwmod.quick_net_cmd(net, True), timeout=30)  # 失敗也沒關係：已經記下來，下次更新清單會帶上
+    return routerfw_get()
+
+
 @app.post("/api/routerfw/unblock")
 async def routerfw_unblock(body: dict = Body(...)) -> dict[str, Any]:
-    """解除一個 Claude 自動封鎖的來源：{"ip"}。之後也不會再自動封它。"""
+    """解除一個 Claude 自動封鎖的來源：{"ip"}，之後也不會再自動封它；或解除自己封的網段：{"net"}。"""
+    if body.get("net"):
+        net = str(body["net"])
+        if not fw.manual_del(net):
+            raise HTTPException(404, "這段不在自己封鎖的名單裡")
+        if hub.router.configured:
+            await hub.router.run_cmd(routerfwmod.quick_net_cmd(net, False), timeout=30)
+        return routerfw_get()
     ip = str(body.get("ip") or "")
     if ip not in fw.s["ai_block"]:
         raise HTTPException(404, "這個 IP 不在自動封鎖的名單裡")
