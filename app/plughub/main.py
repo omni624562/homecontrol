@@ -470,7 +470,11 @@ async def _fw_watch_once(now: float) -> list[dict[str, Any]]:
     """讀路由器紀錄裡新的 HC_OUT／HC_JET：家裡的裝置想連到封鎖清單（或 Jetson 想連不准的埠）→ 馬上通知是哪一台。"""
     hits = routerfwmod.parse_hits(await hub.router.run_cmd(routerfwmod.HIT_CMD, timeout=30), now)
     hits = [h for h in hits if not (h["what"] == "jet" and ((h["proto"], h["port"]) in JET_QUIET or h["proto"] == "ICMP"))]
-    groups = fw.add_hits(hits, now, notify=bool(fw.s.get("hit_seen")))  # 第一次讀：以前的紀錄只記下來，不通知
+    first = not fw.s.get("hit_seen")
+    groups = fw.add_hits(hits, now, notify=not first)  # 第一次讀：以前的紀錄只記下來，不通知
+    if first:
+        fw.s["hit_seen"] = max(fw.s.get("hit_seen") or 0, int(now))  # 一筆都沒有也算讀過了，之後的都要通知
+        fw.save()
     for g in groups:
         name = _hit_name(g)
         dst = "、".join(f"{d}" for d in g["dsts"][:3]) + (f" 等 {len(g['dsts'])} 個" if len(g["dsts"]) > 3 else "")
