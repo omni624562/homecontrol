@@ -259,3 +259,34 @@ def test_quality_bad_notifies_after_two(tmp_path):
     assert len(sent) == 1 and "連線品質" in sent[0][0]
     w._notify([nw.quality(_lat(3), NOW)])
     assert "恢復正常" in sent[-1][0]
+
+
+def test_exposure_checks():
+    e = {"ports": [8443], "vulns": [], "hostnames": [], "t": NOW, "ip": "1.2.3.4"}
+    c = run(exposure=e)
+    assert c["exposed_ports"]["status"] == "ok" and "8443" in c["exposed_ports"]["detail"]
+    assert c["exposed_vulns"]["status"] == "ok"
+    c = run(exposure={**e, "ports": [22, 8443], "vulns": ["CVE-2024-1"]}, baseline={"exposed_ports": "8443"})
+    assert c["exposed_ports"]["status"] == "drift" and "22" in c["exposed_ports"]["detail"]
+    assert c["exposed_vulns"]["status"] == "bad" and "CVE-2024-1" in c["exposed_vulns"]["detail"]
+    c = run(exposure={**e, "ports": []}, baseline={"exposed_ports": "8443"})
+    assert c["exposed_ports"]["value"] == "-" and "沒看到" in c["exposed_ports"]["detail"]
+    assert nw.parse_exposure(None) == {"ports": [], "vulns": [], "hostnames": []}
+    assert nw.parse_exposure({"ports": [443, 22], "vulns": ["b", "a"]})["ports"] == [22, 443]
+
+
+def test_exposure_fetch_weekly(tmp_path, monkeypatch):
+    import asyncio
+    calls = []
+    monkeypatch.setattr(nw, "fetch_exposure", lambda ip: calls.append(ip) or {"ports": [8443], "vulns": [], "hostnames": []})
+    w = nw.NetWatch(SimpleNamespace(), tmp_path)
+    w.router_raw = {"wan_ip": "10.0.0.1"}
+    asyncio.run(w._exposure(NOW))
+    assert not calls  # 不是公開 IP
+    w.router_raw = {"wan_ip": "1.2.3.4"}
+    asyncio.run(w._exposure(NOW))
+    asyncio.run(w._exposure(NOW + 86400))
+    assert calls == ["1.2.3.4"] and w.s["exposure"]["ports"] == [8443]
+    w.router_raw = {"wan_ip": "5.6.7.8"}
+    asyncio.run(w._exposure(NOW + 2 * 86400))
+    assert calls == ["1.2.3.4", "5.6.7.8"]  # IP 換了馬上重查

@@ -42,7 +42,7 @@ def test_lists_never_block_family(tmp_path):
     f.s["tw"] = [f"61.{i // 256}.{i % 256}.0/24" for i in range(0, 600, 2)]
     f.s["spam"] = ["61.216.0.0/16", "5.5.5.0/24"]
     tw, block = f.lists(["61.216.89.235"], ["61.216.89.235", "45.61.187.99"])
-    assert len(tw) >= 1 and block == ["5.5.5.0/24", "45.61.187.99"]
+    assert len(tw) >= 1 and sorted(block) == ["45.61.187.99", "5.5.5.0/24"]
     f.s["tw"] = ["61.216.0.0/16"]  # 清單太短（抓壞了）：台灣限制不開
     assert f.lists([], [])[0] == []
 
@@ -126,3 +126,50 @@ def test_manual_in_lists_and_status(tmp_path):
 def test_quick_net_cmd():
     assert "ipset -! add hc_block 43.224.224.0/22" in fw.quick_net_cmd("43.224.224.0/22", True)
     assert "grep -vxF 43.224.224.0/22" in fw.quick_net_cmd("43.224.224.0/22", False)
+
+
+def test_feed_ips_and_nets24():
+    assert fw.feed_ips("# c\n1.2.3.4\n10.0.0.1\n5.6.7.8\t3\nbad\n") == ["1.2.3.4", "5.6.7.8"]
+    ips = ["9.9.1.1", "9.9.1.2", "9.9.1.3", "9.9.2.1", "8.8.8.1", "8.8.8.2", "8.8.8.3", "7.7.7.1", "7.7.7.2", "7.7.7.3"]
+    assert fw.nets24(ips, {"7.7.7"}) == ["9.9.1.0/24"]  # 8.8.8 是公共 DNS、7.7.7 是家人用過的
+
+
+def test_lists_order_dedupe_and_family(tmp_path, monkeypatch):
+    r = fw.RouterFw(tmp_path)
+    r.s["spam"] = ["5.5.5.0/24"]
+    r.s["feeds"] = {"ipsum": {"ips": ["6.6.6.6", "4.4.4.4"], "at": 1}, "blde": {"ips": ["6.6.6.6", "3.3.3.3", "1.1.1.1"], "at": 1}}
+    r.s["ai_allow"] = {"4.4.4.4": 1}
+    _tw, block = r.lists(["3.3.3.200"], ["2.2.2.1", "2.2.2.2", "2.2.2.3"])
+    assert block[:4] == ["2.2.2.1", "2.2.2.2", "2.2.2.3", "2.2.2.0/24"]
+    assert "6.6.6.6" in block and block.count("6.6.6.6") == 1
+    assert "4.4.4.4" not in block  # 按過不要封
+    assert "3.3.3.3" not in block  # 家人用過同一個 /24
+    assert "1.1.1.1" not in block  # 公共 DNS
+    assert r.which("6.6.6.6").startswith("IPsum")
+    assert "整段" in r.which("2.2.2.9")
+    monkeypatch.setattr(fw, "BLOCK_MAX", 3)
+    assert len(r.lists([], [])[1]) <= 3
+
+
+def test_parse_hits_and_notify_once(tmp_path):
+    now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    log = ("Dec 21 11:59:01 kernel: HC_OUT IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:b0:4f:13:d5:04:97:08:00 SRC=10.0.2.50 DST=6.6.6.6 "
+           "LEN=60 TOS=0x00 PROTO=TCP SPT=5555 DPT=443 WINDOW=1\n"
+           "Dec 21 11:59:30 kernel: HC_JET IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:3c:6d:66:1e:b0:55:08:00 SRC=10.0.2.60 DST=9.9.9.1 LEN=76 PROTO=UDP SPT=1 DPT=3333 LEN=56\n"
+           "Dec 21 11:59:40 kernel: something else\n")
+    hits = fw.parse_hits(log, now)
+    assert hits[0] == {"t": int(now) - 59, "what": "out", "mac": "B0:4F:13:D5:04:97", "src": "10.0.2.50", "dst": "6.6.6.6", "port": 443, "proto": "TCP"}
+    assert hits[1]["what"] == "jet" and hits[1]["port"] == 3333 and hits[1]["proto"] == "UDP"
+    r = fw.RouterFw(tmp_path)
+    g = r.add_hits(hits, now)
+    assert len(g) == 2 and g[0]["n"] == 1
+    assert r.add_hits(hits, now) == []  # 同樣的紀錄不再算
+    later = [{**hits[0], "t": hits[0]["t"] + 100}]
+    assert r.add_hits(later, now + 100) == []  # 6 小時內同一台不再通知
+    assert r.add_hits([{**hits[0], "t": hits[0]["t"] + 8 * 3600}], now + 8 * 3600)
+
+
+def test_counts_out_chain():
+    txt = "HC_OUT|7|    7   420 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0\nHC_FWD|2|    2 100 DROP all -- ppp0 * 0/0 0/0 match-set hc_block src\n"
+    c = fw.parse_counts(txt)
+    assert c["block_out"] == 7 and c["block_in"] == 2

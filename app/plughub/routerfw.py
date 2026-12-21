@@ -2,7 +2,9 @@
 
 - 台灣清單（hc_tw）：APNIC 登記在台灣的 IPv4，每週更新。App 的埠（轉送到樹莓派）只讓這些位址連；
   家人的裝置從外面連過的 IP（最近 90 天）一定放進去（所在的 /24），清單抓壞也不會把家人擋在外面。
-- 封鎖清單（hc_block）：Spamhaus DROP（每天）＋掉進陷阱、帶著攻擊的 IP（30 天）。進來、出去都擋。
+- 封鎖清單（hc_block）：Spamhaus DROP（每天）、blocklist.de 和 IPsum（每 6 小時，正在到處攻擊的 IP）
+  ＋掉進陷阱、帶著攻擊的 IP（30 天）＋同一個 /24 有 3 個以上攻擊者就封整段。進來、出去都擋。
+- 家裡的裝置想連到封鎖清單（或 Jetson 想連不准的埠）：路由器記一行 HC_OUT／HC_JET，App 每分鐘讀，馬上通知是哪一台。
 - Jetson：只能往外連 80/443/22（設定在 conf，腳本自己套用）。
 - 家人自己指定要封的網段（manual，例如聽說在攻擊台灣網站的整段；不會到期，按「解除」才拿掉）。
 - Claude 判定是真的攻擊的來源（ai_block，30 天）：馬上加進封鎖清單，不等 6 小時一次的更新。
@@ -25,6 +27,17 @@ _LOGGER = logging.getLogger(__name__)
 
 APNIC = "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest"
 SPAMHAUS = "https://www.spamhaus.org/drop/drop_v4.json"
+# 正在攻擊的 IP（公開、免金鑰；abuse.ch 從 2026-10 起要金鑰）
+FEEDS = {
+    "blde": ("https://lists.blocklist.de/lists/all.txt", "blocklist.de（最近 48 小時被回報在攻擊）"),
+    "ipsum": ("https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt", "IPsum（3 個以上黑名單都有）"),
+}
+FEED_EVERY = 6 * 3600 - 600
+FEED_MIN = 100  # 少於這麼多個就當成抓壞了，用上次的
+BLOCK_MAX = 60000  # 路由器的 ipset 最多 65536 筆
+NET24_MIN = 3  # 同一個 /24 有幾個攻擊者就封整段
+HIT_KEEP = 100
+HIT_NOTIFY_GAP = 6 * 3600  # 同一台裝置 6 小時內只通知一次
 TW_EVERY = 7 * 86400
 BLOCK_EVERY = 86400
 TRAP_DAYS = 30
@@ -114,6 +127,64 @@ def quick_cmd(ip: str, add: bool) -> str:
     return f"ipset -! del hc_block {ip}; sed -i '/^{ip.replace('.', chr(92) + '.')}$/d' {DIR}/block.txt"
 
 
+def feed_ips(text: str) -> list[str]:
+    """一行一個 IP 的清單（# 開頭是說明；IPsum 可能帶著次數）→ 公開的 IPv4。"""
+    out = []
+    for ln in text.splitlines():
+        tok = ln.split("#", 1)[0].split()
+        if not tok:
+            continue
+        try:
+            a = ipaddress.IPv4Address(tok[0])
+        except ValueError:
+            continue
+        if a.is_global:
+            out.append(str(a))
+    return out
+
+
+def _p24(ip: str) -> str:
+    return ip.rsplit(".", 1)[0]
+
+
+NEVER24 = {_p24(str(n.network_address)) for n in NEVER}
+
+
+def nets24(ips: Iterable[str], skip24: set[str]) -> list[str]:
+    """攻擊者 IP → 有 NET24_MIN 個以上在同一個 /24 的整段（家人用過的、公共 DNS 那段不算）。"""
+    cnt: dict[str, set[str]] = {}
+    for ip in ips:
+        if ":" in ip:
+            continue
+        cnt.setdefault(_p24(ip), set()).add(ip)
+    return [f"{p}.0/24" for p, v in sorted(cnt.items()) if len(v) >= NET24_MIN and p not in skip24 and p not in NEVER24]
+
+
+_HIT = re.compile(r"(HC_OUT|HC_JET) .*?MAC=([0-9a-f:]+) SRC=([0-9.]+) DST=([0-9.]+) .*?PROTO=(\w+)(?: SPT=\d+ DPT=(\d+))?")
+_LOG_T = re.compile(r"^([A-Z][a-z]{2}) +(\d{1,2}) (\d\d):(\d\d):(\d\d) ")
+_MON = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
+HIT_CMD = "grep -h 'HC_OUT \\|HC_JET ' /tmp/syslog.log-1 /tmp/syslog.log 2>/dev/null | tail -300"
+
+
+def parse_hits(text: str, now: float) -> list[dict[str, Any]]:
+    """路由器紀錄裡的 HC_OUT／HC_JET → [{t, what: out/jet, mac, src, dst, port, proto}]。紀錄沒有年份：比現在晚一天以上的算去年。"""
+    year = time.localtime(now).tm_year
+    out = []
+    for ln in text.splitlines():
+        m, h = _LOG_T.match(ln), _HIT.search(ln)
+        if not m or not h or m.group(1) not in _MON:
+            continue
+        tt = (year, _MON[m.group(1)], int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), 0, 0, -1)
+        t = time.mktime(tt)
+        if t > now + 86400:
+            t = time.mktime((year - 1, *tt[1:]))
+        mac = h.group(2).split(":")
+        src_mac = ":".join(mac[6:12]).upper() if len(mac) >= 12 else None  # MAC= 是 目的(6)＋來源(6)＋類型
+        out.append({"t": int(t), "what": "out" if h.group(1) == "HC_OUT" else "jet", "mac": src_mac, "src": h.group(3),
+                    "dst": h.group(4), "port": int(h.group(6)) if h.group(6) else None, "proto": h.group(5)})
+    return out
+
+
 def check_net(net: str, family_ips: Iterable[str], extra: Iterable[str] = ()) -> str:
     """家人要封的網段：公開的 IPv4、不能比 /16 大、不能包到家人用過的 IP、公共 DNS、家裡的對外 IP。回傳整理過的寫法（例如 43.224.224.0/22）。"""
     try:
@@ -154,7 +225,7 @@ class RouterFw:
     def __init__(self, data_dir: Path) -> None:
         self.path = Path(data_dir) / "routerfw.json"
         self.s: dict[str, Any] = {"tw": [], "tw_at": 0, "spam": [], "spam_at": 0, "pushed_at": 0, "error": None, "counts": {},
-                                  "ai_block": {}, "ai_allow": {}, "manual": {}}
+                                  "ai_block": {}, "ai_allow": {}, "manual": {}, "feeds": {}, "hits": [], "hit_seen": 0, "hit_notified": {}}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except FileNotFoundError:
@@ -186,6 +257,18 @@ class RouterFw:
                     self.s["spam"], self.s["spam_at"] = nets, now
             except Exception as err:  # noqa: BLE001
                 _LOGGER.info("抓 Spamhaus DROP 失敗：%s", err)
+        feeds = self.s.setdefault("feeds", {})
+        for k, (url, _label) in FEEDS.items():
+            if now - (feeds.get(k) or {}).get("at", 0) <= FEED_EVERY:
+                continue
+            try:
+                ips = feed_ips(_get(url))
+                if len(ips) >= FEED_MIN:
+                    feeds[k] = {"ips": ips, "at": now}
+                else:
+                    _LOGGER.warning("%s 只有 %d 個，用上次的", k, len(ips))
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.info("抓 %s 失敗：%s", k, err)
 
     def ai_add(self, ip: str, why: str, now: float) -> bool:
         """Claude 判定是真的攻擊的來源：記下來（30 天）。家人說過是誤報的不再加。"""
@@ -214,15 +297,72 @@ class RouterFw:
         return gone
 
     def lists(self, family_ips: Iterable[str], attack_ips: Iterable[str]) -> tuple[list[str], list[str]]:
+        """台灣清單、封鎖清單。封鎖清單照重要的先排（太多時從後面砍）：自己封的、攻擊者、整段、Spamhaus、IPsum、blocklist.de。"""
+        family_ips = list(family_ips)
         tw = with_family(self.s["tw"], family_ips) if len(self.s["tw"]) >= TW_MIN else []
         fam = {ipaddress.ip_address(i) for i in family_ips if ":" not in i}
-        block = [n for n in self.s["spam"] if not any(a in ipaddress.IPv4Network(n) for a in fam)]
+        fam24 = {_p24(str(a)) for a in fam}
         now = time.time()
-        ai = [ip for ip, v in self.s["ai_block"].items() if now - v["t"] < AI_DAYS * 86400 and can_block(ip, family_ips)]
         allow = set(self.s["ai_allow"])
-        block += [n for n in self.s.get("manual") or {} if not any(a in ipaddress.IPv4Network(n, strict=False) for a in fam)]
-        block += [ip for ip in dict.fromkeys([*attack_ips, *ai]) if ":" not in ip and ipaddress.ip_address(ip) not in fam and ip not in allow]
-        return tw, block
+        ai = [ip for ip, v in self.s["ai_block"].items() if now - v["t"] < AI_DAYS * 86400 and can_block(ip, family_ips)]
+        bad = [ip for ip in dict.fromkeys([*attack_ips, *ai]) if ":" not in ip and ipaddress.ip_address(ip) not in fam and ip not in allow]
+        n24 = nets24(bad, fam24)
+        self.s["nets24"] = n24
+
+        def ok_ip(ip: str) -> bool:
+            p = _p24(ip)
+            return p not in fam24 and p not in NEVER24 and ip not in allow
+        block = [n for n in self.s.get("manual") or {} if not any(a in ipaddress.IPv4Network(n, strict=False) for a in fam)]
+        block += bad + n24
+        block += [n for n in self.s["spam"] if not any(a in ipaddress.IPv4Network(n) for a in fam)]
+        for k in ("ipsum", "blde"):
+            block += [ip for ip in (self.s.get("feeds") or {}).get(k, {}).get("ips", []) if ok_ip(ip)]
+        return tw, list(dict.fromkeys(block))[:BLOCK_MAX]
+
+    def which(self, ip: str) -> str:
+        """這個位址為什麼被封（通知裡講）。"""
+        try:
+            a = ipaddress.IPv4Address(ip)
+        except ValueError:
+            return "封鎖清單"
+        for n in self.s.get("manual") or {}:
+            if a in ipaddress.IPv4Network(n, strict=False):
+                return "你自己封鎖的網段"
+        if ip in self.s["ai_block"]:
+            return "Claude 判定在攻擊家裡的來源"
+        if any(a in ipaddress.IPv4Network(n) for n in self.s.get("nets24") or []):
+            return "好幾個攻擊者來自的整段"
+        if any(a in ipaddress.IPv4Network(n) for n in self.s["spam"]):
+            return "Spamhaus（犯罪集團控制的網段）"
+        names = [FEEDS[k][1] for k in ("ipsum", "blde") if ip in set((self.s.get("feeds") or {}).get(k, {}).get("ips", []))]
+        return "、".join(names) or "掉進陷阱的攻擊者"
+
+    def add_hits(self, hits: list[dict[str, Any]], now: float, notify: bool = True) -> list[dict[str, Any]]:
+        """新的紀錄記下來；回傳這次要通知的（每台 6 小時一次，一台一筆，帶著這段時間的次數）。notify=False：只記下來。"""
+        seen = self.s.get("hit_seen") or 0
+        new = [h for h in hits if h["t"] > seen]
+        if not new:
+            return []
+        self.s["hit_seen"] = max(h["t"] for h in new)
+        self.s["hits"] = (self.s.get("hits", []) + new)[-HIT_KEEP:]
+        if not notify:
+            self.save()
+            return []
+        notified = self.s.setdefault("hit_notified", {})
+        out: dict[str, dict[str, Any]] = {}
+        for h in new:
+            key = h["mac"] or h["src"]
+            if now - notified.get(key, 0) < HIT_NOTIFY_GAP:
+                continue
+            g = out.setdefault(key, {**h, "n": 0, "dsts": []})
+            g["n"] += 1
+            if h["dst"] not in g["dsts"]:
+                g["dsts"].append(h["dst"])
+        for key in out:
+            notified[key] = now
+        self.s["hit_notified"] = {k: v for k, v in notified.items() if now - v < 7 * 86400}
+        self.save()
+        return list(out.values())
 
     @staticmethod
     def push_input(tw: list[str], block: list[str]) -> bytes:
@@ -233,6 +373,9 @@ class RouterFw:
         return {"tw": len(self.s["tw"]), "tw_at": self.s["tw_at"] or None, "spam": len(self.s["spam"]), "spam_at": self.s["spam_at"] or None,
                 "pushed_at": self.s["pushed_at"] or None, "error": self.s["error"], "counts": self.s["counts"],
                 "ai_block": [{"ip": ip, **v} for ip, v in sorted(self.s["ai_block"].items(), key=lambda kv: -kv[1]["t"])], "ai_allow": sorted(self.s["ai_allow"]),
+                "feeds": {k: {"n": len((self.s.get("feeds") or {}).get(k, {}).get("ips", [])), "at": (self.s.get("feeds") or {}).get(k, {}).get("at"), "label": FEEDS[k][1]} for k in FEEDS},
+                "nets24": self.s.get("nets24") or [],
+                "hits": list(reversed(self.s.get("hits") or []))[:30],
                 "manual": [{"net": n, **v} for n, v in sorted((self.s.get("manual") or {}).items(), key=lambda kv: -kv[1]["t"])]}
 
 
@@ -242,7 +385,7 @@ PUSH_CMD = (f"mkdir -p {DIR} && : > {DIR}/tw.txt.tmp && : > {DIR}/block.txt.tmp 
             f"mv {DIR}/tw.txt.tmp {DIR}/tw.txt && mv {DIR}/block.txt.tmp {DIR}/block.txt && "
             f"{{ [ -x {SCRIPT} ] && sh {SCRIPT} >/dev/null 2>&1; true; }}; ")
 # 擋下幾次：HC_FWD／HC_IN／HC_JET 裡 DROP 規則的封包數
-COUNT_CMD = "for c in HC_FWD HC_IN HC_JET; do iptables -L $c -v -n -x 2>/dev/null | awk -v c=$c '$3==\"DROP\"{print c\"|\"$1\"|\"$0}'; done"
+COUNT_CMD = "for c in HC_FWD HC_IN HC_JET HC_OUT; do iptables -L $c -v -n -x 2>/dev/null | awk -v c=$c '$3==\"DROP\"{print c\"|\"$1\"|\"$0}'; done"
 
 
 def parse_counts(text: str) -> dict[str, int]:
@@ -255,6 +398,8 @@ def parse_counts(text: str) -> dict[str, int]:
         c, n, rule = parts[0], int(parts[1]), parts[2]
         if c == "HC_JET":
             out["jetson"] += n
+        elif c == "HC_OUT":
+            out["block_out"] += n
         elif "hc_tw" in rule:
             out["geo"] += n
         elif "hc_block dst" in rule:
