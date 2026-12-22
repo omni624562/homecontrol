@@ -17,7 +17,7 @@ def test_parse_knocks():
 
 def test_read_new_follows_and_rotates(tmp_path):
     f = tmp_path / "e.jsonl"
-    f.write_text('{"ip":"1.1.1.9","svc":"ssh"}\n{"ip":"-","svc":"decoy"}\n{"ip":"2.2.2.2"', "utf-8")
+    f.write_text('{"ip":"1.1.1.9","svc":"ssh"}\n{"ip":"-","svc":"decoy"}\n{"ip":"10.0.2.77"}\n{"ip":"2.2.2.2"', "utf-8")
     st: dict = {}
     assert [e["ip"] for e in im.read_new(f, st)] == ["1.1.1.9"]  # 沒寫完的最後一行下次再讀
     with open(f, "a") as fh:

@@ -69,6 +69,13 @@ def parse_knocks(text: str) -> list[tuple[str, str, int, int]]:
     return out
 
 
+def _public(ip: Any) -> bool:
+    try:
+        return ipaddress.ip_address(str(ip)).is_global
+    except ValueError:
+        return False
+
+
 def read_new(path: Path, state: dict[str, Any]) -> list[dict[str, Any]]:
     """從上次讀到的地方接著讀誘餌的紀錄（檔案被換掉＝從頭讀）。state 存 {ino, pos}。"""
     try:
@@ -87,7 +94,7 @@ def read_new(path: Path, state: dict[str, Any]) -> list[dict[str, Any]]:
             ev = json.loads(ln)
         except ValueError:
             continue
-        if isinstance(ev, dict) and ev.get("ip") not in (None, "-"):
+        if isinstance(ev, dict) and _public(ev.get("ip")):  # 家裡、內部的位址（自己測試）不算
             out.append(ev)
     state["pos"] += end
     return out
