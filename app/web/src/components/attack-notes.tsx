@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Loader2, NotebookPen, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, NotebookPen, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { More, WhatIs } from "@/components/sec-ui";
@@ -67,24 +67,28 @@ export function AttackNotes() {
       </Button>
     </li>
   );
-  // 一個行動一行，點開才看細節；只有會中的、還在來又不確定的才上顏色
+  // 一個行動兩行：名稱、他們做了什麼（先看得到一行）；點開看全文和建議。只有會中的、還在來又不確定的才上顏色
   const row = (c: Campaign) => {
     const tag = c.affects_home === "yes" || (c.affects_home === "maybe" && c.status !== "quiet");
     return (
       <li key={c.id}>
         <details className="group/c">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/c:rotate-90" aria-hidden />
-            <span className="min-w-0 flex-1 text-sm font-medium">{c.name}</span>
-            {tag && <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold", AFFECTS[c.affects_home][1])}>{AFFECTS[c.affects_home][0]}</span>}
-            {c.status !== "quiet" && <span className="shrink-0 text-xs text-muted-foreground">{STATUS[c.status]}</span>}
+          <summary className="flex cursor-pointer list-none items-start gap-3 px-4 py-2.5 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="font-medium">{c.name}</span>
+                {tag && <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", AFFECTS[c.affects_home][1])}>{AFFECTS[c.affects_home][0]}</span>}
+                {c.status !== "quiet" && <span className="text-xs text-muted-foreground">{STATUS[c.status]}</span>}
+              </span>
+              <span className="line-clamp-1 text-sm text-muted-foreground group-open/c:line-clamp-none group-open/c:text-foreground">{c.what}</span>
+            </span>
+            <ChevronDown className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-open/c:rotate-180" aria-hidden />
           </summary>
-          <dl className="grid max-w-3xl grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-4 pb-3 pl-10 text-sm leading-relaxed sm:pl-11 [&_dt]:text-muted-foreground">
-            <dt>做什麼</dt><dd>{c.what}</dd>
-            {c.targets && <><dt>目標</dt><dd className="break-words">{c.targets}</dd></>}
-            <dt>家裡</dt><dd>{AFFECTS[c.affects_home][0]}{c.affects_why ? `。${c.affects_why}` : ""}</dd>
-            {c.advice && <><dt>建議</dt><dd>{c.advice}</dd></>}
-          </dl>
+          <div className="space-y-1.5 px-4 pb-3 text-sm leading-relaxed sm:px-5">
+            {c.targets && <p className="break-words"><b className="font-semibold">目標：</b>{c.targets}</p>}
+            <p><b className="font-semibold">{AFFECTS[c.affects_home][0]}{c.affects_why ? "：" : ""}</b>{c.affects_why}</p>
+            {c.advice && <p><b className="font-semibold">建議：</b>{c.advice}</p>}
+          </div>
         </details>
       </li>
     );
@@ -92,9 +96,9 @@ export function AttackNotes() {
   const active = d.campaigns.filter((c) => c.status !== "quiet");
   const quiet = d.campaigns.filter((c) => c.status === "quiet");
   return (
-    <SCard icon={NotebookPen} title="攻擊者筆記" badge={
-      <span className="flex items-center gap-2 font-normal">
-        <span className="text-xs">{d.at ? `${whenShort(d.at)} 更新` : "還沒寫過"}</span>
+    <SCard icon={NotebookPen} title="攻擊者筆記" sub="Claude 每週整理：誰來敲過家裡的 App、想做什麼" badge={
+      <span className="flex shrink-0 items-center gap-2 font-normal">
+        <span className="text-xs text-muted-foreground max-sm:hidden">{d.at ? `${whenShort(d.at)} 更新` : "還沒寫過"}</span>
         <Button size="sm" variant="outline" className="bg-background" disabled={busy || d.busy} onClick={run}>{d.busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}{d.busy ? "更新中…" : "更新"}</Button>
       </span>
     }>
@@ -107,14 +111,10 @@ export function AttackNotes() {
         {d.error && <p className="border-t px-4 py-2 text-sm text-red-700 dark:text-red-400 sm:px-5">上次更新失敗：{d.error}</p>}
         {active.length > 0 && <More items={active} render={row} className="border-t" />}
         {quiet.length > 0 && (
-          <details className="group/q border-t">
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/q:rotate-90" aria-hidden />
-              <span className="font-medium">以前來過的 {quiet.length} 個行動</span>
-              <span className="min-w-0 truncate text-muted-foreground">最近都沒來</span>
-            </summary>
-            <ul className="divide-y border-t bg-muted/30">{quiet.map(row)}</ul>
-          </details>
+          <div className="border-t">
+            <h3 className="px-4 pt-3 pb-1 text-sm font-semibold text-muted-foreground sm:px-5">以前來過的（最近都沒來）</h3>
+            <More items={quiet} n={3} render={row} />
+          </div>
         )}
         {d.rules.length > 0 && (
           <details className="group/i border-t">
