@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { ChevronRight, Loader2, NotebookPen, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { More, WhatIs } from "@/components/sec-ui";
+import { SCard } from "@/components/settings-rows";
 import { api } from "@/lib/api";
 import { whenShort } from "@/lib/sec-kinds";
 import { cn } from "@/lib/utils";
@@ -65,41 +67,76 @@ export function AttackNotes() {
       </Button>
     </li>
   );
-  const row = (c: Campaign) => (
-    <li key={c.id} className="space-y-1 px-4 py-3 sm:px-5">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-semibold">{c.name}</span>
-        <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", AFFECTS[c.affects_home][1])}>{AFFECTS[c.affects_home][0]}</span>
-        <span className="text-xs text-muted-foreground">{STATUS[c.status]}</span>
-      </div>
-      <p className="text-sm leading-relaxed">{c.what}{c.targets ? `（目標：${c.targets}）` : ""}</p>
-      {c.affects_home !== "no" && c.affects_why && <p className="text-sm text-muted-foreground">{c.affects_why}</p>}
-      {c.advice && <p className="text-sm text-muted-foreground">建議：{c.advice}</p>}
-    </li>
-  );
+  // 一個行動一行，點開才看細節；只有會中的、還在來又不確定的才上顏色
+  const row = (c: Campaign) => {
+    const tag = c.affects_home === "yes" || (c.affects_home === "maybe" && c.status !== "quiet");
+    return (
+      <li key={c.id}>
+        <details className="group/c">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/c:rotate-90" aria-hidden />
+            <span className="min-w-0 flex-1 text-sm font-medium">{c.name}</span>
+            {tag && <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold", AFFECTS[c.affects_home][1])}>{AFFECTS[c.affects_home][0]}</span>}
+            {c.status !== "quiet" && <span className="shrink-0 text-xs text-muted-foreground">{STATUS[c.status]}</span>}
+          </summary>
+          <dl className="grid max-w-3xl grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-4 pb-3 pl-10 text-sm leading-relaxed sm:pl-11 [&_dt]:text-muted-foreground">
+            <dt>做什麼</dt><dd>{c.what}</dd>
+            {c.targets && <><dt>目標</dt><dd className="break-words">{c.targets}</dd></>}
+            <dt>家裡</dt><dd>{AFFECTS[c.affects_home][0]}{c.affects_why ? `。${c.affects_why}` : ""}</dd>
+            {c.advice && <><dt>建議</dt><dd>{c.advice}</dd></>}
+          </dl>
+        </details>
+      </li>
+    );
+  };
+  const active = d.campaigns.filter((c) => c.status !== "quiet");
+  const quiet = d.campaigns.filter((c) => c.status === "quiet");
   return (
-    <section>
-      <div className="mb-1.5 flex min-h-6 flex-wrap items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground">
-        <h3>攻擊者筆記</h3>
-        <span className="font-normal">{d.at ? `${whenShort(d.at)} 更新・每週一次` : "還沒寫過"}</span>
-        <span className="ml-auto"><Button size="sm" variant="outline" disabled={busy || d.busy} onClick={run}>{d.busy ? "更新中…" : "現在更新"}</Button></span>
-      </div>
-      <div className="overflow-hidden rounded-xl border bg-card">
-        {d.summary && <p className="px-4 py-3 text-sm leading-relaxed sm:px-5">{d.summary}</p>}
-        {d.error && <p className="px-4 py-2 text-sm text-red-700 dark:text-red-400 sm:px-5">上次更新失敗：{d.error}</p>}
-        {d.campaigns.length ? <More items={d.campaigns} render={row} className={cn(d.summary && "border-t")} /> :
-          !d.summary && <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">Claude 每週會讀一次外面來的紀錄，把它們分成一個個攻擊行動記在這裡。要先在下面「安全的設定」打開「請 Claude 看」。</p>}
+    <SCard icon={NotebookPen} title="攻擊者筆記" badge={
+      <span className="flex items-center gap-2 font-normal">
+        <span className="text-xs">{d.at ? `${whenShort(d.at)} 更新` : "還沒寫過"}</span>
+        <Button size="sm" variant="outline" className="bg-background" disabled={busy || d.busy} onClick={run}>{d.busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}{d.busy ? "更新中…" : "更新"}</Button>
+      </span>
+    }>
+      <div>
+        <div className="px-4 py-3 text-sm leading-relaxed sm:px-5">
+          {active.length ? <p className="max-w-3xl">{d.summary || `有 ${active.length} 個行動還在來。`}</p> :
+            d.at ? <p><b>最近沒有人直接來敲家裡的 App。</b><span className="text-muted-foreground">它只開給台灣的 IP；誘餌抓到的在上面「攻擊情報」。</span></p> :
+              <p className="text-muted-foreground">Claude 每週會讀一次外面來的紀錄，把它們分成一個個攻擊行動記在這裡。要先在下面「安全的設定」打開「請 Claude 看」。</p>}
+        </div>
+        {d.error && <p className="border-t px-4 py-2 text-sm text-red-700 dark:text-red-400 sm:px-5">上次更新失敗：{d.error}</p>}
+        {active.length > 0 && <More items={active} render={row} className="border-t" />}
+        {quiet.length > 0 && (
+          <details className="group/q border-t">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/q:rotate-90" aria-hidden />
+              <span className="font-medium">以前來過的 {quiet.length} 個行動</span>
+              <span className="min-w-0 truncate text-muted-foreground">最近都沒來</span>
+            </summary>
+            <ul className="divide-y border-t bg-muted/30">{quiet.map(row)}</ul>
+          </details>
+        )}
         {d.rules.length > 0 && (
-          <div className="border-t">
-            <h4 className="px-4 pt-3 text-xs font-semibold text-muted-foreground sm:px-5">Claude 建議盯的線索（開了之後再出現就記到「待處理」，只記錄、不封鎖）</h4>
+          <details className="group/i border-t">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/i:rotate-90" aria-hidden />
+              <span className="shrink-0 font-medium">Claude 建議盯的線索</span>
+              <span className="min-w-0 truncate text-muted-foreground">開著 {d.rules.filter((x) => x.state === "on").length} 個，共 {d.rules.length} 個</span>
+            </summary>
+            <p className="border-t px-4 pt-3 text-xs text-muted-foreground sm:px-5">開了之後再出現就記到「待處理」，只記錄、不封鎖。</p>
             <More items={d.rules} render={(x) => idea(x, false)} n={3} what="條" />
-          </div>
+          </details>
         )}
         {d.baits.length > 0 && (
-          <div className="border-t">
-            <h4 className="px-4 pt-3 text-xs font-semibold text-muted-foreground sm:px-5">Claude 建議的假頁面（開了之後，從外面直接敲 IP 找這個網址的會看到假頁面）</h4>
+          <details className="group/i border-t">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/i:rotate-90" aria-hidden />
+              <span className="shrink-0 font-medium">Claude 建議的假頁面</span>
+              <span className="min-w-0 truncate text-muted-foreground">開著 {d.baits.filter((x) => x.state === "on").length} 個，共 {d.baits.length} 個</span>
+            </summary>
+            <p className="border-t px-4 pt-3 text-xs text-muted-foreground sm:px-5">開了之後，從外面直接敲 IP 找這個網址的會看到假頁面。</p>
             <More items={d.baits} render={(x) => idea(x, true)} n={3} what="個" />
-          </div>
+          </details>
         )}
         <WhatIs>
           <p>每週一次，Claude 讀完整週外面來的紀錄，把同一夥人、同一種目的的分成一個「攻擊行動」，記下他們要什麼、在打哪個產品或漏洞、家裡有沒有裝置會中。下一週從這份筆記接著更新，所以會越記越完整。</p>
@@ -107,6 +144,6 @@ export function AttackNotes() {
           <p>建議盯的線索和假頁面要你按「開」才會用。還沒開的也會先數「開了會記幾次」，給你參考。假頁面是寫死的範本（登入頁、假設定檔…），Claude 不會即時回應攻擊者。</p>
         </WhatIs>
       </div>
-    </section>
+    </SCard>
   );
 }

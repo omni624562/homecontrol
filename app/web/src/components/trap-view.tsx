@@ -57,7 +57,7 @@ export function TrapView() {
   return (
     <SCard icon={Fish} title="陷阱">
       <div className="px-4 py-3 text-sm sm:px-5">
-        {d.week ? <>最近 7 天 <b>{d.week}</b> 次、<b>{d.ips}</b> 個來源掉進假網站・發出 {d.given} 組有記號的假密碼</> : `${day(d.since)} 開始設陷阱，還沒有人掉進來。`}
+        {d.week ? <>最近 7 天 <b>{d.week}</b> 次、<b>{d.ips}</b> 個來源掉進假網站・發出 {d.given} 組有記號的假密碼</> : d.groups.length ? <>最近 7 天沒有人掉進來。<span className="text-muted-foreground">下面是以前的（{day(d.since)} 開始設陷阱）。</span></> : `${day(d.since)} 開始設陷阱，還沒有人掉進來。`}
       </div>
 
       {d.canary.length > 0 && (

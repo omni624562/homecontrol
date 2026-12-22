@@ -72,7 +72,7 @@ def test_run_updates_and_alerts_new_home_targets(tmp_path, monkeypatch):
 def test_run_respects_cap_and_retries_later(tmp_path, monkeypatch):
     n = an.AttackNotes(tmp_path, _assistant(cap=5, used=5), clock=lambda: 1797000000)
     try:
-        asyncio.run(n.run([], [], lambda t: t))
+        asyncio.run(n.run([{"fp": "aa", "ips": 1}], [], lambda t: t))
         raise AssertionError
     except RuntimeError:
         pass
@@ -80,7 +80,7 @@ def test_run_respects_cap_and_retries_later(tmp_path, monkeypatch):
     FakeClient.reply = {"oops": 1}
     n.assistant = _assistant()
     try:
-        asyncio.run(n.run([], [], lambda t: t))
+        asyncio.run(n.run([{"fp": "aa", "ips": 1}], [], lambda t: t))
         raise AssertionError
     except ValueError:  # 筆記格式不對
         pass
@@ -176,3 +176,13 @@ def test_notes_run_hides_home_ip(app_module, monkeypatch):
     monkeypatch.setattr(m.notes, "run", fake_run)
     asyncio.run(m._notes_run())
     assert home_ip not in seen["text"] and "家裡" in seen["text"]
+
+
+def test_empty_week_skips_claude(tmp_path):
+    """這週沒有人來：不問 Claude，舊的行動改成安靜。"""
+    import asyncio
+    n = an.AttackNotes(tmp_path, _assistant(cap=5, used=5), clock=lambda: 1797000000)  # 到上限也沒關係：根本不會問
+    n.s["campaigns"] = [{"id": "a", "name": "A", "status": "ongoing"}]
+    assert asyncio.run(n.run([], [], lambda t: t)) == []
+    assert n.s["campaigns"][0]["status"] == "quiet" and n.s["at"] == 1797000000 and n.s["error"] is None
+    assert n.s["runs"][-1]["usd"] == 0
