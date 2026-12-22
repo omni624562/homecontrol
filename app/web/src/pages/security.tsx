@@ -23,11 +23,11 @@ export function SecurityPage() {
           { key: "out", label: "外面的人", hint: "", node: null },
           { key: "intel", label: "攻擊情報", hint: "誘餌和路由器記到的：誰在敲門、試什麼帳密、要什麼網址；每週報告", node: <IntelView /> },
           { key: "trap", label: "陷阱與偵察", hint: "攻擊者筆記、假網站抓到的、慢慢偵察的人", node: (
-            <><AttackNotes /><div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 [&>*]:min-w-0"><ReconView /><TrapView /></div></>
-          ) },
+            <div className="grid grid-cols-1 divide-y lg:grid-cols-2 lg:divide-x lg:divide-y-0 [&>*]:min-w-0"><div className="divide-y"><AttackNotes /><ReconView /></div><TrapView /></div>
+          ), flat: true },
           { key: "home", label: "家裡的裝置", hint: "開的埠、韌體和漏洞、被擋上網的、連到哪裡、隱私標籤", node: <><SecWatchView /><SecFootprint /></> },
           { key: "log", label: "紀錄與證據", hint: "外面連進來的每一筆、封鎖中的來源、可以搜尋和下載的證據", node: <><OutsideLog /><EvidenceView /></> },
-          { key: "set", label: "安全的設定", hint: "哪幾項要通知、要不要請 Claude 看", node: <SecWatchSettings extra={<GuardAi />} /> },
+          { key: "set", label: "安全的設定", hint: "哪幾項要通知、要不要請 Claude 看", node: <SecWatchSettings extra={<GuardAi />} />, flat: true },
         ]} />
       </div>
     </>

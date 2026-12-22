@@ -6,6 +6,7 @@ import { GuardRows } from "@/components/guard-rows";
 import { More, WhatIs } from "@/components/sec-ui";
 import { SecScore, type Score } from "@/components/sec-score";
 import { api } from "@/lib/api";
+import { FlatCards } from "@/lib/settings-cat";
 import { cn } from "@/lib/utils";
 
 const GuardMap = lazy(() => import("@/components/guard-map"));
@@ -35,7 +36,8 @@ const CAT_SHORT: Record<string, string> = { file: "偷讀系統檔案", device: 
 const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${Math.max(1, Math.round(s / 60))} 分鐘`);
 
 // 收起來的一段：打開過才畫裡面（每一段自己會去問資料）
-export interface SecFold { key: string; label: string; hint: string; node: ReactNode }
+// flat：裡面的卡片不畫自己的框，直接接在這一段的大框裡
+export interface SecFold { key: string; label: string; hint: string; node: ReactNode; flat?: boolean }
 interface Daily { at?: number | null; unusual?: boolean | null; text?: string | null }
 
 /** 安全頁。top：最上面「待處理」；folds：下面收起來的每一段，key 為 "out" 的那一段內容是這裡畫的「外面的人」。 */
@@ -141,14 +143,15 @@ export function GuardStatsView({ top, folds }: { top: ReactNode; folds: SecFold[
       )}
       <div className="space-y-2">
         {folds.map((f) => (
-          <details key={f.key} id={`sec-${f.key}`} className="group scroll-mt-4" open={!!open[f.key]} onToggle={(e) => toggle(f.key, (e.target as HTMLDetailsElement).open)}>
-            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border bg-card px-4 py-3 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+          <details key={f.key} id={`sec-${f.key}`} className="group scroll-mt-4 overflow-hidden rounded-xl border bg-card" open={!!open[f.key]} onToggle={(e) => toggle(f.key, (e.target as HTMLDetailsElement).open)}>
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
               <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
-              <span className="shrink-0 font-medium">{f.label}</span>
+              <span className="shrink-0 font-medium group-open:text-lg group-open:font-bold">{f.label}</span>
               <span className="min-w-0 truncate text-sm text-muted-foreground">{f.key === "out" ? outHint : f.hint}</span>
             </summary>
-            {seen[f.key] && (f.key !== "out" ? <div className="mt-4 space-y-6">{f.node}</div> : (
-            <div className="mt-4 space-y-6">
+            {seen[f.key] && (f.key !== "out" ? (f.flat ? <FlatCards.Provider value><div className="border-t">{f.node}</div></FlatCards.Provider>
+              : <div className="space-y-6 border-t bg-muted/40 p-3 sm:p-4">{f.node}</div>) : (
+            <div className="space-y-6 border-t bg-muted/40 p-3 sm:p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">期間</h3>
                 <div className="flex gap-1 rounded-full bg-muted p-1" role="group" aria-label="期間">

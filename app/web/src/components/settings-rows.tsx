@@ -1,12 +1,28 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CatTitle } from "@/lib/settings-cat";
+import { CatTitle, FlatCards } from "@/lib/settings-cat";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 // 設定用的卡片和列：設定頁、自動化頁共用
 // 標題放在卡片外面一行小字（前面一個小圖示），不再用一整條灰底標題列
-export function SCard({ id, icon: I, title, badge, children }: { id?: string; icon: React.ElementType; title: string; badge?: ReactNode; children: ReactNode }) {
+export function SCard({ id, icon: I, title, sub, badge, children }: { id?: string; icon: React.ElementType; title: string; sub?: string; badge?: ReactNode; children: ReactNode }) {
   const same = useContext(CatTitle) === title;
+  const flat = useContext(FlatCards);
+  if (flat) {
+    return (
+      <section id={id} className="scroll-mt-28 pt-3">
+        <div className="flex min-h-8 items-start gap-2 px-4 sm:px-5">
+          <I className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold">{title}</h2>
+            {sub && <p className="text-sm text-muted-foreground">{sub}</p>}
+          </div>
+          {badge}
+        </div>
+        <div className="divide-y">{children}</div>
+      </section>
+    );
+  }
   return (
     <section id={id} className="scroll-mt-28">
       {same ? <h2 className="sr-only">{title}</h2> : (

@@ -173,3 +173,17 @@ def test_counts_out_chain():
     txt = "HC_OUT|7|    7   420 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0\nHC_FWD|2|    2 100 DROP all -- ppp0 * 0/0 0/0 match-set hc_block src\n"
     c = fw.parse_counts(txt)
     assert c["block_out"] == 7 and c["block_in"] == 2
+
+
+def test_decoy_hangup_is_not_a_hit():
+    """誘餌掛斷攻擊者（RST）不算樹莓派想連壞位址；真的往外開連線（SYN）就算用同一個埠也要記。"""
+    now = time.mktime((2026, 12, 22, 21, 10, 0, 0, 0, -1))
+    ln = ("Dec 22 21:07:03 kernel: HC_OUT IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:2c:cf:67:26:f7:22:08:00 SRC=10.0.2.77 DST=103.214.74.136 "
+          "LEN=40 TOS=0x00 PREC=0x00 TTL=62 ID=0 DF PROTO=TCP SPT={} DPT=58716 WINDOW=0 RES=0x00 {} URGP=0 ")
+    assert fw.parse_hits(ln.format(12222, "RST"), now) == []
+    assert fw.parse_hits(ln.format(12323, "ACK FIN"), now) == []
+    assert fw.parse_hits(ln.format(12222, "ACK SYN"), now) == []  # 回應別人連進來
+    assert len(fw.parse_hits(ln.format(12222, "SYN"), now)) == 1
+    h = fw.parse_hits(ln.format(33378, "SYN"), now)
+    assert h[0]["port"] == 58716
+    assert len(fw.parse_hits(ln.format(33378, "RST"), now)) == 1  # 別的埠照舊

@@ -160,7 +160,11 @@ def nets24(ips: Iterable[str], skip24: set[str]) -> list[str]:
     return [f"{p}.0/24" for p, v in sorted(cnt.items()) if len(v) >= NET24_MIN and p not in skip24 and p not in NEVER24]
 
 
-_HIT = re.compile(r"(HC_OUT|HC_JET) .*?MAC=([0-9a-f:]+) SRC=([0-9.]+) DST=([0-9.]+) .*?PROTO=(\w+)(?: SPT=\d+ DPT=(\d+))?")
+_HIT = re.compile(r"(HC_OUT|HC_JET) .*?MAC=([0-9a-f:]+) SRC=([0-9.]+) DST=([0-9.]+) .*?PROTO=(\w+)(?: SPT=(\d+) DPT=(\d+))?")
+# 誘餌（樹莓派）的埠：攻擊者走了之後，誘餌掛斷的封包（RST、FIN）路由器會看成「樹莓派想連壞位址」。
+# 只略過從這幾個埠送出、而且不是開新連線（SYN）的；真的往外開連線一定有 SYN，照樣通知
+DECOY_SPORTS = {12222, 12323, 18080}
+_SYN = re.compile(r"\bRES=0x\w+ SYN URGP")  # 只有 SYN、沒有 ACK：主動開新連線
 _LOG_T = re.compile(r"^([A-Z][a-z]{2}) +(\d{1,2}) (\d\d):(\d\d):(\d\d) ")
 _MON = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
 HIT_CMD = "grep -h 'HC_OUT \\|HC_JET ' /tmp/syslog.log-1 /tmp/syslog.log 2>/dev/null | tail -300"
@@ -178,10 +182,12 @@ def parse_hits(text: str, now: float) -> list[dict[str, Any]]:
         t = time.mktime(tt)
         if t > now + 86400:
             t = time.mktime((year - 1, *tt[1:]))
+        if h.group(6) and int(h.group(6)) in DECOY_SPORTS and h.group(5) == "TCP" and not _SYN.search(ln):
+            continue
         mac = h.group(2).split(":")
         src_mac = ":".join(mac[6:12]).upper() if len(mac) >= 12 else None  # MAC= 是 目的(6)＋來源(6)＋類型
         out.append({"t": int(t), "what": "out" if h.group(1) == "HC_OUT" else "jet", "mac": src_mac, "src": h.group(3),
-                    "dst": h.group(4), "port": int(h.group(6)) if h.group(6) else None, "proto": h.group(5)})
+                    "dst": h.group(4), "port": int(h.group(7)) if h.group(7) else None, "proto": h.group(5)})
     return out
 
 
