@@ -1819,6 +1819,14 @@ async def intel_get(days: int = 7) -> dict[str, Any]:
     return {**intel.status(), "stats": st, "days": days, "abuse_on": bool(_abuse_key())}
 
 
+@app.get("/api/intel/map")
+async def intel_map(days: int = 7) -> dict[str, Any]:
+    """攻擊情報的世界地圖：誘餌的訪客和敲門的人大概在哪裡（樹莓派上的離線資料庫查，不送 IP 出去）。跟 /api/guard/map（真正的 App）分開。"""
+    days, now = max(1, min(90, int(days))), time.time()
+    pts, hidden = (await asyncio.to_thread(lambda: intel.map_points(now - days * 86400, now, hub.geo.lookup, hub.asn.lookup, _intel_skip()))) if hub.geo.ready else ([], 0)
+    return {"ready": hub.geo.ready, "busy": hub.geo.busy, "error": hub.geo.error, "points": pts, "hidden": hidden}
+
+
 @app.post("/api/intel/analyze")
 async def intel_analyze() -> dict[str, Any]:
     """現在請 Claude 看新出現的東西（不用等 3 小時）。"""

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 // 安全頁 →「攻擊情報」：路由器的敲門紀錄＋誘餌（假的 SSH／Telnet／網頁），每週 Claude 寫一份報告（後端 plughub/intel.py）
+const GuardMap = lazy(() => import("@/components/guard-map"));
 type Pair = [string, number];
 interface Report { t: number; headline: string; points: string[]; advice: string; twcert: string; ips: number; logins: number }
 interface Stats {
@@ -144,6 +145,9 @@ export function IntelView() {
           {s.ips} 個來源・敲門 {s.knock_ips}・誘餌 {s.decoy_ips}（{svc}）・試登入 {s.logins} 次・帶攻擊內容 {s.exploit_ips} 個
         </span>
       </div>
+
+      {/* 地圖：誘餌和敲門的（真正 App 的那張在「外面的人」） */}
+      <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} intel wide /></Suspense>
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
         <Box title="最常被敲的埠">
