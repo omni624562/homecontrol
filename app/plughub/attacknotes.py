@@ -243,6 +243,14 @@ class AttackNotes:
 
     async def run(self, groups: list[dict[str, Any]], models: list[str], redact: Callable[[str], str]) -> list[dict[str, Any]]:
         """請 Claude 更新筆記 → 這次新出現、對準家裡的行動（給安全巡查記一筆）。"""
+        if not groups:  # 這週沒有人來（App 只開給台灣）：舊的行動改成安靜就好，不用問 Claude
+            now = self.clock()
+            for c in self.s["campaigns"]:
+                c["status"] = "quiet"
+            self.s["runs"] = (self.s["runs"] + [{"at": now, "summary": "這週沒有人直接來敲家裡的 App。", "groups": 0, "usd": 0}])[-RUNS_KEEP:]
+            self.s.update(at=now, error=None)
+            self.save()
+            return []
         st = self.assistant.status()
         if st["cap"] and st["month_usd"] >= st["cap"]:
             raise RuntimeError("這個月問家裡的費用到上限了")
