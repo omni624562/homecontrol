@@ -2194,7 +2194,8 @@ class Hub(PresenceMixin, OwedMixin):
             thumb = self.face_engine.thumb(jpeg, f["box"])
         except Exception:  # noqa: BLE001
             thumb = b""
-        self.face_log.add({"camera": cam.get("name"), "kind": "stranger", "sim": None}, thumb)
+        feat = [round(float(x), 5) for x in f["feat"]]  # 家人在紀錄上選「這是誰」時拿來學；跟照片一樣 7 天後刪掉
+        self.face_log.add({"camera": cam.get("name"), "kind": "stranger", "sim": None, "_feat": feat}, thumb)
         self._cam_pending.pop(cam["id"], None)  # 已經確定不是家人：不用再等 Wi-Fi
         people = self.people_report()
         away = bool(people) and all(p.get("home") is False for p in people)

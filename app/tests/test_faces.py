@@ -201,3 +201,62 @@ def test_faces_api_requires_camera_permission(app_module, monkeypatch):
     r = c.put("/api/faces/actions", json={"dad": {"night": "s1", "notify": True}, "ghost": {"notify": True}}).json()
     assert r["actions"] == {"dad": {"notify": True}}
     assert c.get("/api/faces/log/abc.jpg").status_code == 404
+
+
+def test_pick_who_on_log(app_module, monkeypatch):
+    """紀錄上選「這是誰」：改名字、學起來、相似的給建議；選錯可以改，學錯的會拿掉；特徵不外流。"""
+    from fastapi.testclient import TestClient
+
+    hub = app_module.hub
+    c = TestClient(app_module.app, base_url="http://hub:8100")
+    token, dev = app_module.auth.pair(app_module.auth.new_code())
+    c.cookies.set("plughub_token", token)
+    app_module.store.data["people"] = [{"id": "dad", "name": "爸爸", "macs": []}, {"id": "mom", "name": "媽媽", "macs": []}]
+    hub.gallery.people.clear()
+    hub.face_log.items.clear()
+    f = lambda i, n=0.0, s=0: [round(float(x), 5) for x in vec(i, n, s)]  # noqa: E731
+    a = hub.face_log.add({"camera": "客廳", "kind": "stranger", "sim": None, "_feat": f(0)}, b"x")
+    b = hub.face_log.add({"camera": "客廳", "kind": "stranger", "sim": None, "_feat": f(0, 0.05, 3)}, b"x")
+    z = hub.face_log.add({"camera": "客廳", "kind": "stranger", "sim": None, "_feat": f(9)}, b"x")
+    blur = hub.face_log.add({"camera": "客廳", "kind": "stranger", "sim": None, "_feat": []}, b"x")
+    fam = hub.face_log.add({"camera": "客廳", "kind": "family", "name": "媽媽", "sim": 0.6})
+    url = lambda x: f"/api/faces/log/{x['id']}/who"  # noqa: E731
+    app_module.hub.cameras.viewers = []
+    assert c.put(url(a), json={"person": "dad"}).status_code == 403
+    app_module.hub.cameras.viewers = [dev["id"]]
+    r = c.put(url(a), json={"person": "dad"}).json()
+    log = {x["id"]: x for x in r["log"]}
+    assert r["learned"] and "_feat" not in str(r)
+    assert log[a["id"]]["kind"] == "family" and log[a["id"]]["name"] == "爸爸" and log[a["id"]]["picked"] == "dad"
+    assert log[b["id"]]["guess"] == {"id": "dad", "name": "爸爸"} and log[b["id"]]["kind"] == "stranger"  # 只是建議
+    assert "guess" not in log[z["id"]]
+    # 選錯：改成媽媽，爸爸學到的要拿掉
+    r = c.put(url(a), json={"person": "mom"}).json()
+    assert "dad" not in hub.gallery.people and len(hub.gallery.people["mom"]["feats"]) == 1
+    # 新的人：先不要每次來都通知；同名不能重複；照片不清楚不能新增
+    r = c.put(url(z), json={"name": "阿嬤"}).json()
+    g = next(x for x in r["guests"] if x["name"] == "阿嬤")
+    assert g["notify"] is False and g["samples"] == 1
+    assert c.put(url(b), json={"name": "阿嬤"}).status_code == 400
+    assert c.put(url(blur), json={"name": "某人"}).status_code == 400
+    r = c.put(url(blur), json={"person": "dad"}).json()  # 看不清楚：只改名字
+    assert r["learned"] is False and "dad" not in hub.gallery.people
+    # 改回不認得：阿嬤一張都沒有了就移除
+    r = c.put(url(z), json={"person": None}).json()
+    assert not r["guests"] and next(x for x in r["log"] if x["id"] == z["id"])["kind"] == "stranger"
+    assert c.put(url(fam), json={"person": "dad"}).status_code == 404  # 自動認出來的不能改
+    assert c.put(url(a), json={"person": "ghost"}).status_code == 404
+    hub.gallery.people.clear()
+    hub.face_log.items.clear()
+
+
+def test_backfill_old_thumbs(app_module, monkeypatch):
+    hub = app_module.hub
+    hub.face_log.items.clear()
+    x = hub.face_log.add({"camera": "客廳", "kind": "stranger", "sim": None}, b"jpeg")
+    calls = []
+    monkeypatch.setattr(hub.face_engine, "from_thumb", lambda t: calls.append(t) or [0.1])
+    app_module._faces_backfill()
+    app_module._faces_backfill()
+    assert x["_feat"] == [0.1] and calls == [b"jpeg"]
+    hub.face_log.items.clear()
