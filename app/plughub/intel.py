@@ -46,6 +46,9 @@ ABUSE_CHECK_KEEP = 7 * 86400
 EXPLOIT = re.compile(r"\.\./|%2e%2e|etc/passwd|win\.ini|/bin/(ba)?sh|cmd=|exec\(|eval\(|base64_decode|\$\{jndi|wget\s|curl\s|chmod|/tmp/|;stok=|<\?php", re.I)
 
 
+_URL = re.compile(r"(?:https?|ftp)://[^\s'\"<>;|)\\]+", re.I)
+
+
 def parse_knocks(text: str) -> list[tuple[str, str, int, int]]:
     """ipset list 的成員 → [(ip, proto, port, packets)]（只要外面的公開 IP）。
     「--」後面是家裡裝置正在用的 UDP 埠：敲到這些埠的 UDP 是點對點連線的對方，不算。"""
@@ -197,6 +200,9 @@ class Intel:
             port_pk[k] += pk
         svc = Counter(r[2] for r in dc if r[3] in ("login", "request", "raw", "pubkey", "client"))
         logins = [r for r in dc if r[3] == "login"]
+        cmds = [r for r in dc if r[3] == "cmd" and r[11]]
+        calls = [r for r in dc if r[3] == "mcp"]
+        urls = Counter(u for r in dc if r[3] in ("cmd", "mcp") and r[11] for u in dict.fromkeys(_URL.findall(r[11])))
         paths = Counter(r[6] for r in dc if r[6])
         fps: dict[str, set[str]] = {}
         for r in dc:
@@ -218,6 +224,11 @@ class Intel:
             "ports": [{"port": k, "ips": len(v), "pkts": port_pk[k]} for k, v in sorted(port_ips.items(), key=lambda kv: -len(kv[1]))[:15]],
             "services": dict(svc),
             "logins": len(logins),
+            "shells": len([r for r in dc if r[3] == "shell"]), "shell_ips": len({r[1] for r in dc if r[3] == "shell"}),
+            "commands": Counter(r[11] for r in cmds).most_common(20),
+            "urls": urls.most_common(10),
+            "mcp": Counter(f"{r[7] or ''} {r[11] or ''}".strip() for r in calls).most_common(15), "mcp_ips": len({r[1] for r in calls}),
+            "relays": Counter(r[11] for r in dc if r[3] == "relay" and r[11]).most_common(10),
             "users": Counter(r[4] for r in logins if r[4]).most_common(10),
             "passwords": Counter(r[5] for r in logins if r[5]).most_common(10),
             "pairs": Counter(f"{r[4]} / {r[5]}" for r in logins).most_common(10),
@@ -312,13 +323,21 @@ class Intel:
         for ip, svc, kind, usr, pw, path, method, ua, ver, body in rows:
             if path:
                 add("p:" + path, {"what": "網址", "svc": svc, "method": method, "path": path, "ua": (ua or "")[:80]}, ip)
+            if kind == "cmd" and body:
+                add("x:" + body[:200], {"what": "在假系統裡打的指令", "svc": svc, "body": body[:400]}, ip)
+            if kind == "mcp":
+                add(f"m:{method}:{(body or '')[:200]}", {"what": "對假 AI 工具做的事", "svc": svc, "method": method, "body": f"{method} {body or ''}".strip()[:400]}, ip)
+            if kind == "relay" and body:
+                add("r:" + body[:200], {"what": "想拿誘餌當跳板連到", "svc": svc, "body": body[:200]}, ip)
             if body and kind in ("request", "raw"):
                 add("b:" + body[:200], {"what": "送來的內容", "svc": svc, "path": path, "body": body[:300]}, ip)
             if ver:
                 add("v:" + ver, {"what": "工具版本", "svc": svc, "ver": ver}, ip)
             if kind == "login" and pw not in COMMON_PW and usr is not None:
                 add(f"c:{usr}/{pw}", {"what": "帳號密碼", "svc": svc, "user": usr, "pass": pw}, ip)
-        items = sorted(out.items(), key=lambda kv: -kv[1]["n"])[:AI_ITEMS_MAX]
+        # 指令、AI 工具、跳板最有內容，排前面；帳號密碼最多也最普通，排最後（一次只問 AI_ITEMS_MAX 項）
+        rank = {"x": 0, "m": 0, "r": 0, "p": 1, "b": 1, "v": 1, "c": 2}
+        items = sorted(out.items(), key=lambda kv: (rank[kv[0][0]], -kv[1]["n"]))[:AI_ITEMS_MAX]
         return [{**v, "key": k, "ips": len(v["ips"])} for k, v in items]
 
     def mark_seen(self, keys: Iterable[str]) -> None:

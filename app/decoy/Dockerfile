@@ -2,6 +2,6 @@
 # 路由器把外面的 22／23／8080 轉到樹莓派的 12222／12323／18080，再進到這個容器。
 FROM python:3.12-slim
 RUN pip install --no-cache-dir asyncssh==2.18.0
-COPY decoy.py /decoy.py
+COPY decoy.py fake.py /
 USER 65534:65534
 CMD ["python", "-u", "/decoy.py"]
