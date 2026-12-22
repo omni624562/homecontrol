@@ -3,6 +3,7 @@ import { AttackNotes } from "@/components/attack-notes";
 import { EvidenceView } from "@/components/evidence-view";
 import { GuardAi } from "@/components/guard-rows";
 import { GuardStatsView, OutsideLog } from "@/components/guard-stats";
+import { IntelView } from "@/components/intel-view";
 import { ReconView } from "@/components/recon-view";
 import { RouterFw } from "@/components/router-fw";
 import { SecEvents } from "@/components/sec-events";
@@ -20,6 +21,7 @@ export function SecurityPage() {
         <GuardStatsView top={<SecEvents />} folds={[
           { key: "fw", label: "自動防禦", hint: "路由器自己擋的：只讓台灣連、封鎖名單、Claude 封鎖的來源", node: <RouterFw /> },
           { key: "out", label: "外面的人", hint: "", node: null },
+          { key: "intel", label: "攻擊情報", hint: "誘餌和路由器記到的：誰在敲門、試什麼帳密、要什麼網址；每週報告", node: <IntelView /> },
           { key: "trap", label: "陷阱與偵察", hint: "攻擊者筆記、假網站抓到的、慢慢偵察的人", node: (
             <><AttackNotes /><div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 [&>*]:min-w-0"><ReconView /><TrapView /></div></>
           ) },
