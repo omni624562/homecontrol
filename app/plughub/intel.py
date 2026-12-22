@@ -28,7 +28,9 @@ from typing import Any, Callable, Iterable
 _LOGGER = logging.getLogger(__name__)
 
 KEEP_DAYS = 90
-KNOCK_CMD = "ipset list hc_knock 2>/dev/null | grep -E '^[0-9]'"
+# 敲門紀錄，和家裡裝置正在用的 UDP 埠（點對點連線：對方的封包可能比家裡先到，看起來像敲門，不算）
+KNOCK_CMD = ("ipset list hc_knock 2>/dev/null | grep -E '^[0-9]'; echo --; "
+             "grep -o 'udp .*src=10\\.[0-9.]* dst=[0-9.]* sport=[0-9]*' /proc/net/nf_conntrack 2>/dev/null | sed 's/.*sport=//' | sort -u")
 KNOCK_EVERY = 1800
 _KNOCK = re.compile(r"^(\d+\.\d+\.\d+\.\d+),(\w+):(\d+)\b.*?\bpackets (\d+)")
 AI_EVERY = 3 * 3600  # 每 3 小時請 Claude 看一次新出現的東西（沒有新東西就不問）
@@ -45,9 +47,12 @@ EXPLOIT = re.compile(r"\.\./|%2e%2e|etc/passwd|win\.ini|/bin/(ba)?sh|cmd=|exec\(
 
 
 def parse_knocks(text: str) -> list[tuple[str, str, int, int]]:
-    """ipset list 的成員 → [(ip, proto, port, packets)]（只要外面的公開 IP）。"""
+    """ipset list 的成員 → [(ip, proto, port, packets)]（只要外面的公開 IP）。
+    「--」後面是家裡裝置正在用的 UDP 埠：敲到這些埠的 UDP 是點對點連線的對方，不算。"""
+    head, _, tail = text.partition("\n--\n") if "\n--\n" in text else (text.removesuffix("--\n").removesuffix("--"), "", "")
+    busy = {int(x) for x in tail.split() if x.isdigit()}
     out = []
-    for ln in text.splitlines():
+    for ln in head.splitlines():
         m = _KNOCK.match(ln.strip())
         if not m:
             continue
@@ -57,7 +62,10 @@ def parse_knocks(text: str) -> list[tuple[str, str, int, int]]:
                 continue
         except ValueError:
             continue
-        out.append((ip, m.group(2).lower(), int(m.group(3)), int(m.group(4))))
+        proto, port = m.group(2).lower(), int(m.group(3))
+        if proto == "udp" and port in busy:
+            continue
+        out.append((ip, proto, port, int(m.group(4))))
     return out
 
 
