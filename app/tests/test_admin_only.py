@@ -106,3 +106,25 @@ def test_fw_watch_first_empty_then_notifies(mod, monkeypatch):
     log.append("Dec 21 12:00:30 kernel: HC_OUT IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:b0:4f:13:d5:04:97:08:00 SRC=10.0.2.50 DST=6.6.6.6 LEN=60 PROTO=TCP SPT=1 DPT=443 W")
     asyncio.run(mod._fw_watch_once(now + 60))
     assert len(sent) == 1
+
+
+def test_intel_api(mod, monkeypatch):
+    home, _token, _dev = paired(mod, HOME)
+    monkeypatch.setattr(mod, "_fw_family", lambda now: [])
+    d = home.get("/api/intel?days=7").json()
+    assert d["days"] == 7 and "stats" in d and d["abuse_on"] is False
+    out = mk(mod, OUT)
+    assert out.get("/api/intel").status_code in (401, 403)
+
+    def bad(*a):
+        raise RuntimeError("401 Unauthorized")
+    monkeypatch.setattr(mod.intelmod, "_abuse_get", bad)
+    assert home.put("/api/intel/abuseipdb", json={"key": "nope"}).status_code == 400
+    monkeypatch.setattr(mod.intelmod, "_abuse_get", lambda *a: {"data": {}})
+    assert home.put("/api/intel/abuseipdb", json={"key": "good"}).json()["abuse_on"] is True
+    assert home.put("/api/intel/abuseipdb", json={"key": ""}).json()["abuse_on"] is False
+
+
+def test_decoy_ports_not_alarming():
+    from plughub import secwatch
+    assert {"tcp 12222", "tcp 12323", "tcp 18080"} <= secwatch.DECOY_PORTS

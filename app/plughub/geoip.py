@@ -20,6 +20,7 @@ from typing import Any
 _LOGGER = logging.getLogger(__name__)
 
 URL = "https://download.db-ip.com/free/dbip-city-lite-{}.mmdb.gz"
+ASN_URL = "https://download.db-ip.com/free/dbip-asn-lite-{}.mmdb.gz"
 REFRESH_S = 32 * 86400
 
 
@@ -35,6 +36,7 @@ class Geo:
     def __init__(self, data_dir: Path) -> None:
         self.dir = data_dir / "geo"
         self.path = self.dir / "dbip-city-lite.mmdb"
+        self.url = URL
         self._reader: Any = None
         self.error: str | None = None
         self.busy = False
@@ -91,11 +93,11 @@ class Geo:
         import maxminddb
 
         self.dir.mkdir(parents=True, exist_ok=True)
-        gz, tmp = self.dir / "dl.mmdb.gz", self.dir / "dl.mmdb"
+        gz, tmp = self.dir / f"dl-{self.path.stem}.mmdb.gz", self.dir / f"dl-{self.path.stem}.mmdb"
         last: Exception | None = None
         for month in months_back(date.today()):  # 月初新版可能還沒出：退回上個月
             try:
-                req = urllib.request.Request(URL.format(month), headers={"User-Agent": "home-hub"})
+                req = urllib.request.Request(self.url.format(month), headers={"User-Agent": "home-hub"})
                 with urllib.request.urlopen(req, timeout=120) as r, open(gz, "wb") as f:
                     shutil.copyfileobj(r, f)
                 break
@@ -111,7 +113,23 @@ class Geo:
         if old is not None:
             old.close()
         tmp.replace(self.path)
-        _LOGGER.info("IP 位置資料庫更新好了")
+        _LOGGER.info("IP 資料庫更新好了：%s", self.path.name)
+
+
+class Asn(Geo):
+    """IP 是哪個網路業者（ASN，離線資料庫，每月更新）：{asn, org}。"""
+
+    def __init__(self, data_dir: Path) -> None:
+        super().__init__(data_dir)
+        self.path = self.dir / "dbip-asn-lite.mmdb"
+        self.url = ASN_URL
+
+    @lru_cache(maxsize=4096)
+    def _lookup(self, ip: str) -> dict[str, Any] | None:
+        d = self._reader.get(ip) or {}
+        if not d.get("autonomous_system_number"):
+            return None
+        return {"asn": d["autonomous_system_number"], "org": d.get("autonomous_system_organization")}
 
 
 def points(sources: list[dict[str, Any]], geo: Geo, daily: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:

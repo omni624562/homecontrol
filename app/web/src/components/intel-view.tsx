@@ -1,0 +1,175 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { More, WhatIs } from "@/components/sec-ui";
+import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+// 安全頁 →「攻擊情報」：路由器的敲門紀錄＋誘餌（假的 SSH／Telnet／網頁），每週 Claude 寫一份報告（後端 plughub/intel.py）
+type Pair = [string, number];
+interface Report { t: number; headline: string; points: string[]; advice: string; twcert: string; ips: number; logins: number }
+interface Stats {
+  ips: number; knock_ips: number; decoy_ips: number; logins: number; exploit_ips: number;
+  countries: Pair[]; orgs: Pair[]; ports: { port: string; ips: number; pkts: number }[]; services: Record<string, number>;
+  users: Pair[]; passwords: Pair[]; pairs: Pair[]; paths: Pair[]; new_paths: string[]; tools: Pair[]; uas: Pair[];
+  clusters: { fp: string; ips: number }[]; taiwan: string[];
+  top: { ip: string; n: number; country: string | null; org: string | null; tags: string[] }[];
+}
+interface Intel {
+  knock_at: number | null; decoy_rows: number; knock_rows: number; decoy_live: boolean; reports: Report[];
+  reported_7d: number; reported_today: number; error: string | null; abuse_on: boolean; days: number; stats: Stats;
+}
+
+const when = (t?: number | null) => {
+  if (!t) return "還沒有";
+  const d = new Date(t * 1000);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const SVC: Record<string, string> = { ssh: "SSH", telnet: "Telnet", http: "網頁" };
+const TAG: Record<string, string> = { blde: "blocklist.de", ipsum: "IPsum", claude: "Claude 封鎖" };
+
+function Box({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("overflow-hidden rounded-xl border bg-card", className)}>
+      <div className="px-4 py-3 font-medium sm:px-5">{title}</div>
+      <div className="border-t">{children}</div>
+    </div>
+  );
+}
+
+function Top({ items, empty = "還沒有資料" }: { items: Pair[]; empty?: string }) {
+  if (!items.length) return <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">{empty}</p>;
+  return (
+    <More items={items} n={5} what="項" render={([k, n]) => (
+      <li key={k} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
+        <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{k || "（空的）"}</span>
+        <span className="shrink-0 tabular-nums text-muted-foreground">{n}</span>
+      </li>
+    )} />
+  );
+}
+
+export function IntelView() {
+  const [d, setD] = useState<Intel | null>(null);
+  const [days, setDays] = useState(7);
+  const [busy, setBusy] = useState(false);
+  const [key, setKey] = useState("");
+  useEffect(() => { api<Intel>("GET", `/api/intel?days=${days}`).then(setD).catch(() => {}); }, [days]);
+  if (!d) return <div className="h-32 animate-pulse rounded-xl bg-muted" />;
+  const run = async (fn: () => Promise<Intel>, ok: string) => {
+    setBusy(true);
+    try {
+      setD(await fn());
+      toast.success(ok);
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const s = d.stats;
+  const rep = d.reports[0];
+  const svc = Object.entries(s.services).map(([k, n]) => `${SVC[k] || k} ${n}`).join("・") || "還沒有人碰";
+  return (
+    <div className="space-y-4">
+      {/* 週報 */}
+      <Box title={rep ? `這週的攻擊情報（${when(rep.t)}）` : "攻擊情報週報"}>
+        {rep ? (
+          <div className="space-y-2 px-4 py-3 text-sm leading-relaxed sm:px-5">
+            <p className="font-semibold">{rep.headline}</p>
+            <ul className="list-disc space-y-1 pl-5">{rep.points.map((p, i) => <li key={i}>{p}</li>)}</ul>
+            {rep.advice && <p className="text-muted-foreground">要做什麼：{rep.advice}</p>}
+            {rep.twcert && (
+              <details className="rounded-lg bg-muted/60 px-3 py-2">
+                <summary className="cursor-pointer font-medium">可以寄給 TWCERT/CC 的說明</summary>
+                <p className="mt-2 whitespace-pre-wrap">{rep.twcert}</p>
+              </details>
+            )}
+          </div>
+        ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">每週一早上 Claude 會整理一份，放在這裡（不推播）。</p>}
+        <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">
+          <span className="min-w-0 flex-1">{d.reports.length > 1 ? `以前的 ${d.reports.length - 1} 份在下面` : "每週一 9 點多寫"}</span>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Intel>("POST", "/api/intel/report"), "週報寫好了")}>現在寫一份</Button>
+        </div>
+        {d.reports.length > 1 && (
+          <details className="border-t px-4 py-3 text-sm sm:px-5">
+            <summary className="cursor-pointer font-medium">以前的週報</summary>
+            <ul className="mt-2 space-y-2">{d.reports.slice(1).map((r) => <li key={r.t}><span className="text-muted-foreground">{when(r.t)}</span> {r.headline}</li>)}</ul>
+          </details>
+        )}
+      </Box>
+
+      {/* 一排數字 */}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        {[1, 7, 30].map((n) => (
+          <Button key={n} size="sm" variant={days === n ? "default" : "outline"} onClick={() => setDays(n)}>{n === 1 ? "24 小時" : `${n} 天`}</Button>
+        ))}
+        <span className="text-muted-foreground">
+          {s.ips} 個來源・敲門 {s.knock_ips}・誘餌 {s.decoy_ips}（{svc}）・試登入 {s.logins} 次・帶攻擊內容 {s.exploit_ips} 個
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+        <Box title="最常被敲的埠">
+          <Top items={s.ports.map((p) => [`${p.port}`, p.ips] as Pair)} empty={d.knock_at ? "沒有人敲" : "路由器的敲門紀錄還沒讀到"} />
+        </Box>
+        <Box title="從哪裡來（國家・網路業者）">
+          <Top items={s.countries} />
+          <div className="border-t" />
+          <Top items={s.orgs} />
+        </Box>
+        <Box title="試的帳號密碼（誘餌）">
+          <Top items={s.pairs} empty="還沒有人試" />
+        </Box>
+        <Box title="要的網址（誘餌）">
+          <Top items={s.paths} />
+          {s.new_paths.length > 0 && <p className="border-t px-4 py-3 text-sm sm:px-5"><span className="font-medium">這段時間才出現的：</span><span className="font-mono text-[13px]">{s.new_paths.slice(0, 8).join("、")}</span></p>}
+        </Box>
+        <Box title="工具（SSH 版本、網頁工具自稱的名字）">
+          <Top items={[...s.tools, ...s.uas].sort((a, b) => b[1] - a[1])} />
+          {s.clusters.length > 0 && <p className="border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">同一支工具換 IP：{s.clusters.slice(0, 5).map((c) => `${c.fp}（${c.ips} 個 IP）`).join("、")}</p>}
+        </Box>
+        <Box title="最常來的來源">
+          {s.top.length ? (
+            <More items={s.top} n={5} what="個" render={(t) => (
+              <li key={t.ip} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
+                <span className="min-w-0 flex-1"><span className="block font-mono text-[13px]">{t.ip}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{[t.country, t.org, ...t.tags.map((x) => TAG[x] || x)].filter(Boolean).join("・")}</span></span>
+              </li>
+            )} />
+          ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">還沒有資料</p>}
+          {s.taiwan.length > 0 && <p className="border-t px-4 py-3 text-sm sm:px-5">台灣的來源：<span className="font-mono text-[13px]">{s.taiwan.slice(0, 6).join("、")}</span></p>}
+        </Box>
+      </div>
+
+      {/* AbuseIPDB */}
+      <Box title="分享給 AbuseIPDB">
+        <div className="space-y-2 px-4 py-3 text-sm sm:px-5">
+          {d.abuse_on ? (
+            <>
+              <p>開著：在誘餌試帳密、帶攻擊內容的來源，每個 7 天回報一次（今天 {d.reported_today} 個、7 天內 {d.reported_7d} 個）。只說對方做了什麼，不帶家裡的任何資料。</p>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Intel>("PUT", "/api/intel/abuseipdb", { key: "" }), "關掉了")}>關掉</Button>
+            </>
+          ) : (
+            <>
+              <p className="text-muted-foreground">到 abuseipdb.com 註冊免費帳號，在 Account → API 建一把金鑰貼在這裡。回報能幫別人擋掉這些攻擊者，週報也會查最常來的來源的信譽。</p>
+              <div className="flex gap-2">
+                <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="AbuseIPDB 金鑰" type="password" autoComplete="off" />
+                <Button disabled={busy || !key.trim()} onClick={() => run(() => api<Intel>("PUT", "/api/intel/abuseipdb", { key: key.trim() }), "開好了").then(() => setKey(""))}>開啟</Button>
+              </div>
+            </>
+          )}
+          {d.error && <p className="text-amber-700 dark:text-amber-300">{d.error}</p>}
+        </div>
+      </Box>
+
+      <WhatIs>
+        <p>敲門紀錄：路由器記下外面每個連進來的新連線（來源、哪個埠），存在路由器的記憶體，App 每 30 分鐘讀一次。</p>
+        <p>誘餌：外面的 22（SSH）、23（Telnet）、8080（網頁）轉到樹莓派上一個獨立的容器，它只回假的畫面、記下對方送來的東西，不執行任何指令。
+          這個容器不能往外連、也連不到家裡的任何東西；真正的 App 還是只讓台灣連。</p>
+        <p>家人的 IP 不算進來。原始資料留 90 天。{d.decoy_live ? "" : "（誘餌 24 小時內沒有紀錄：可能還沒開或停了）"}</p>
+      </WhatIs>
+    </div>
+  );
+}

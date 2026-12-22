@@ -727,7 +727,7 @@ class SecWatch:
             return
         self.s["host_at"] = at
         base = self.s["host_base"]
-        known = set(self.s["host_ports"])
+        known = set(self.s["host_ports"]) | DECOY_PORTS
         changes = host_diff(base, cur, known) if base else []
         self.s["host_base"] = cur
         self.s["host_ports"] = sorted(known | set(cur.get("ports") or []))
@@ -1202,6 +1202,7 @@ class SecWatch:
 SEV_TEXT = {"CRITICAL": "非常嚴重", "HIGH": "嚴重", "MODERATE": "中等", "MEDIUM": "中等", "LOW": "輕微"}
 
 
+DECOY_PORTS = {"tcp 12222", "tcp 12323", "tcp 18080"}  # 誘餌容器（docker-compose 的 decoy）：路由器把外面的 22／23／8080 轉過來，是故意開的
 HOST_SERIOUS = "。沒有人預告過這個改動：如果不是你剛做的，要當成有人闖進來，先拔掉樹莓派的網路線，再找 Claude 一起查"
 HOST_CHECK = "。沒有人預告過：不是你裝的話，要查是誰加的"
 

@@ -86,7 +86,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import segno
 import uvicorn
@@ -115,6 +115,7 @@ from . import segment as segment_mod
 from . import tls as tlsmod
 from . import remote as remotemod
 from . import routerfw as routerfwmod
+from . import intel as intelmod
 from .locate import MIN_SAMPLES as LOCATE_MIN, TRAIN_CHOICES as LOCATE_CHOICES, TRAIN_S as LOCATE_TRAIN_S
 from .assistant import MODELS as ASSISTANT_MODELS, Assistant
 from .claude_vision import FEATURES as CV_FEATURES, ClaudeVision
@@ -212,6 +213,7 @@ trap.on_visit = guard.note
 recon = reconmod.Recon(DATA_DIR)  # 每個外面來源留一年的精簡紀錄：看有沒有人慢慢偵察
 evidence = evidencemod.Evidence(DATA_DIR)  # 外面每一筆連線永久存成證據（可以依 IP、日期查，匯出 CSV）
 fw = routerfwmod.RouterFw(DATA_DIR)  # 路由器的主動防禦清單：App 的埠只給台灣連、封鎖已知攻擊來源
+intel = intelmod.Intel(DATA_DIR)  # 攻擊情報：路由器的敲門紀錄＋誘餌，整理、週報、回報 AbuseIPDB
 notes = notesmod.AttackNotes(DATA_DIR, hub.assistant)  # 攻擊者筆記：每週請 Claude 把外面來的分成攻擊行動、接著上週的更新
 if not evidence.status()["n"]:  # 第一次：手上已經有的紀錄先放進去
     for _e in guard.log:
@@ -500,6 +502,96 @@ async def _fw_watch() -> None:
         await asyncio.sleep(60)
 
 
+INTEL_WEEKDAY, INTEL_HOUR = 0, 9  # 每週一早上 9 點多寫週報
+
+
+def _intel_skip() -> set[str]:
+    """不算進攻擊情報的：家人從外面連過的、按過「是家人」的、家裡自己的對外 IP。"""
+    home = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else ())
+    wan = (hub.netwatch.router_raw or {}).get("wan_ip")
+    return set(_fw_family(time.time())) | set(guard.mine) | home | ({wan} if wan else set())
+
+
+def _intel_tags() -> Callable[[str], list[str]]:
+    feeds = {k: set((fw.s.get("feeds") or {}).get(k, {}).get("ips", [])) for k in routerfwmod.FEEDS}
+    ai = set(fw.s.get("ai_block") or {})
+
+    def tags(ip: str) -> list[str]:
+        out = [k for k, v in feeds.items() if ip in v]
+        return out + (["claude"] if ip in ai else [])
+    return tags
+
+
+def _intel_stats(days: int, now: float | None = None) -> dict[str, Any]:
+    now = now or time.time()
+    return intel.stats(now - days * 86400, now, hub.geo.lookup, hub.asn.lookup, _intel_tags(), _intel_skip())
+
+
+def _abuse_key() -> str | None:
+    return assistant._secrets().get("abuseipdb_key") or None
+
+
+async def _intel_report(now: float) -> dict[str, Any]:
+    """這週的攻擊情報週報（Claude 寫，放在安全頁，不推播）。"""
+    from . import secai  # noqa: PLC0415
+
+    if not assistant.configured:
+        raise RuntimeError("還沒設定 Claude 的金鑰")
+    week = await asyncio.to_thread(_intel_stats, 7, now)
+    last = await asyncio.to_thread(_intel_stats, 7, now - 7 * 86400)
+    key = _abuse_key()
+    if key:
+        checks = await asyncio.to_thread(intel.abuse_check, key, [t["ip"] for t in week["top"][:10]], now)
+        for t in week["top"]:
+            if t["ip"] in checks:
+                t["abuse"] = checks[t["ip"]]
+    keep = ("ips", "ports", "services", "logins", "users", "passwords", "paths", "tools", "countries", "exploit_ips")
+    reports = intel.s.get("reports") or []
+    data = {**week, "last_week": {k: last[k] for k in keep}, "last_report": reports[-1] if reports else None}
+    home, names = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else _public_names()), hub.secwatch._ai_names()
+    got, _usd = await secai.weekly(assistant, secai.redact(json.dumps(data, ensure_ascii=False, default=list), home, names))
+    rep = {**got, "t": round(now), "ips": week["ips"], "logins": week["logins"]}
+    intel.s["reports"] = (reports + [rep])[-12:]
+    intel.save()
+    return rep
+
+
+def _intel_due(now: float) -> bool:
+    lt = time.localtime(now)
+    if lt.tm_wday != INTEL_WEEKDAY or lt.tm_hour != INTEL_HOUR:
+        return False
+    last = (intel.s.get("reports") or [{}])[-1].get("t") or 0
+    return now - last > 3 * 86400 and now - (intel.s.get("report_try") or 0) > 3600
+
+
+async def _intel_loop() -> None:
+    """每 5 分鐘讀誘餌的紀錄；每 30 分鐘讀路由器的敲門紀錄；每小時回報 AbuseIPDB（有金鑰才做）；每天清舊資料；每週一寫週報。"""
+    await asyncio.sleep(120)
+    last_knock = last_abuse = last_prune = 0.0
+    while True:
+        now = time.time()
+        try:
+            await asyncio.to_thread(intel.ingest_decoy)
+            if hub.router.configured and now - last_knock >= intelmod.KNOCK_EVERY:
+                last_knock = now
+                rows = intelmod.parse_knocks(await hub.router.run_cmd(intelmod.KNOCK_CMD, timeout=60))
+                await asyncio.to_thread(intel.add_knocks, rows, now)
+            key = _abuse_key()
+            if key and now - last_abuse >= 3600:
+                last_abuse = now
+                fam, mine = await asyncio.to_thread(_fw_family, now), set(guard.mine)
+                await asyncio.to_thread(intel.abuse_report, key, now, None, lambda ip: routerfwmod.can_block(ip, fam, mine))
+            if now - last_prune >= 86400:
+                last_prune = now
+                await asyncio.to_thread(intel.prune, now)
+            if _intel_due(now):
+                intel.s["report_try"] = now
+                await _intel_report(now)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.info("攻擊情報：%s", err)
+        await asyncio.sleep(300)
+
+
 def _fw_family(now: float) -> list[str]:
     """家人的裝置最近 90 天從外面連過的 IP（在執行緒裡跑）。"""
     with evidence._lock:
@@ -623,9 +715,11 @@ async def lifespan(app_: FastAPI):
     renew = asyncio.create_task(_tls_renew(https[0])) if https else None
     fwtask = asyncio.create_task(_fw_loop())
     watchtask = asyncio.create_task(_fw_watch())
+    inteltask = asyncio.create_task(_intel_loop())
     yield
     fwtask.cancel()
     watchtask.cancel()
+    inteltask.cancel()
     if renew:
         renew.cancel()
     if https:
@@ -675,7 +769,7 @@ HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff", "/mat
 # 管理用的（安全、網路、裝置權限、系統、Claude 設定）：只能在家裡 Wi-Fi 或 VPN 用；外面就算過關了也不給
 ADMIN_PREFIXES = ("/api/secwatch", "/api/evidence", "/api/guard", "/api/trap", "/api/recon", "/api/dnsflow", "/api/netwatch",
                   "/api/net", "/api/backup", "/api/devices", "/api/remote", "/api/setup", "/api/discover", "/api/matter",
-                  "/api/kasa/auth", "/api/tls", "/api/routerfw")
+                  "/api/kasa/auth", "/api/tls", "/api/routerfw", "/api/intel")
 ADMIN_EXACT = {"/api/assistant", "/api/evidence.csv"}
 ADMIN_OPEN = {"/api/tls/ca.crt", "/api/net/plug-health"}  # 根憑證公開；插座連線狀況是日常的
 
@@ -1684,6 +1778,44 @@ async def routerfw_block(body: dict = Body(...)) -> dict[str, Any]:
     fw.manual_add(net, str(body.get("why") or "自己加的"), now)
     await hub.router.run_cmd(routerfwmod.quick_net_cmd(net, True), timeout=30)  # 失敗也沒關係：已經記下來，下次更新清單會帶上
     return routerfw_get()
+
+
+@app.get("/api/intel")
+async def intel_get(days: int = 7) -> dict[str, Any]:
+    """攻擊情報：最近幾天（1～90）的整理、週報、AbuseIPDB 狀態。POST /api/intel/report 現在寫週報；PUT /api/intel/abuseipdb {"key"} 設定金鑰（空的＝關掉）。"""
+    days = max(1, min(90, int(days)))
+    st = await asyncio.to_thread(_intel_stats, days)
+    return {**intel.status(), "stats": st, "days": days, "abuse_on": bool(_abuse_key())}
+
+
+@app.post("/api/intel/report")
+async def intel_report() -> dict[str, Any]:
+    try:
+        await _intel_report(time.time())
+    except Exception as err:  # noqa: BLE001
+        raise HTTPException(409, f"週報沒寫成：{err}") from err
+    return await intel_get()
+
+
+@app.put("/api/intel/abuseipdb")
+async def intel_abuse_key(body: dict = Body(...)) -> dict[str, Any]:
+    key = str(body.get("key") or "").strip()
+    if key:
+        try:
+            await asyncio.to_thread(intelmod._abuse_get, key, "check", {"ipAddress": "127.0.0.1", "maxAgeInDays": "1"})
+        except Exception as err:  # noqa: BLE001
+            raise HTTPException(400, f"AbuseIPDB 不接受這把金鑰：{err}") from err
+    path = DATA_DIR / "secrets.json"
+    data = assistant._secrets()
+    if key:
+        data["abuseipdb_key"] = key
+    else:
+        data.pop("abuseipdb_key", None)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), "utf-8")
+    tmp.chmod(0o600)
+    tmp.replace(path)
+    return await intel_get()
 
 
 @app.post("/api/routerfw/allow")
