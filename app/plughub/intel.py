@@ -31,6 +31,11 @@ KEEP_DAYS = 90
 KNOCK_CMD = "ipset list hc_knock 2>/dev/null | grep -E '^[0-9]'"
 KNOCK_EVERY = 1800
 _KNOCK = re.compile(r"^(\d+\.\d+\.\d+\.\d+),(\w+):(\d+)\b.*?\bpackets (\d+)")
+AI_EVERY = 3 * 3600  # 每 3 小時請 Claude 看一次新出現的東西（沒有新東西就不問）
+AI_SEEN_MAX = 5000
+AI_ITEMS_MAX = 40
+COMMON_PW = {"123456", "password", "admin", "root", "12345678", "1234", "12345", "123456789", "qwerty", "111111", "1qaz2wsx", "admin123",
+             "test", "user", "guest", "default", "ubnt", "support", "000000", "123", "pass", "toor", "raspberry", "changeme", ""}
 ABUSE_URL = "https://api.abuseipdb.com/api/v2/"
 ABUSE_GAP = 7 * 86400  # 同一個 IP 7 天回報一次
 ABUSE_DAY_MAX = 200  # 免費方案一天 1000 筆，留餘裕
@@ -275,13 +280,48 @@ class Intel:
         self.save()
         return out
 
+    # ---- 持續分析（Claude）----
+    def novel(self, since: float) -> list[dict[str, Any]]:
+        """since 之後誘餌裡第一次看到的東西（網址、帶的內容、工具版本、不常見的密碼）。看過的記在 ai_seen，不會再問。"""
+        with self._lock:
+            rows = self.db.execute("SELECT ip, svc, kind, usr, pw, path, method, ua, ver, body FROM decoy WHERE t >= ?", (since,)).fetchall()
+        seen = set(self.s.get("ai_seen") or [])
+        out: dict[str, dict[str, Any]] = {}
+
+        def add(key: str, item: dict[str, Any], ip: str) -> None:
+            if key in seen:
+                return
+            g = out.setdefault(key, {**item, "n": 0, "ips": set()})
+            g["n"] += 1
+            g["ips"].add(ip)
+        for ip, svc, kind, usr, pw, path, method, ua, ver, body in rows:
+            if path:
+                add("p:" + path, {"what": "網址", "svc": svc, "method": method, "path": path, "ua": (ua or "")[:80]}, ip)
+            if body and kind in ("request", "raw"):
+                add("b:" + body[:200], {"what": "送來的內容", "svc": svc, "path": path, "body": body[:300]}, ip)
+            if ver:
+                add("v:" + ver, {"what": "工具版本", "svc": svc, "ver": ver}, ip)
+            if kind == "login" and pw not in COMMON_PW and usr is not None:
+                add(f"c:{usr}/{pw}", {"what": "帳號密碼", "svc": svc, "user": usr, "pass": pw}, ip)
+        items = sorted(out.items(), key=lambda kv: -kv[1]["n"])[:AI_ITEMS_MAX]
+        return [{**v, "key": k, "ips": len(v["ips"])} for k, v in items]
+
+    def mark_seen(self, keys: Iterable[str]) -> None:
+        self.s["ai_seen"] = ((self.s.get("ai_seen") or []) + list(keys))[-AI_SEEN_MAX:]
+        self.save()
+
+    def add_analysis(self, a: dict[str, Any]) -> None:
+        self.s["analyses"] = ((self.s.get("analyses") or []) + [a])[-40:]
+        self.save()
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             n_dc = self.db.execute("SELECT COUNT(*) FROM decoy").fetchone()[0]
             n_kn = self.db.execute("SELECT COUNT(*) FROM knock").fetchone()[0]
         return {"knock_at": self.s.get("knock_at") or None, "decoy_rows": n_dc, "knock_rows": n_kn,
                 "decoy_live": self.decoy_file.exists() and time.time() - os.path.getmtime(self.decoy_file) < 86400,
-                "reports": self.s.get("reports", [])[-8:][::-1], "reported_7d": len(self.s.get("reported") or {}),
+                "reports": self.s.get("reports", [])[-8:][::-1], "analyses": (self.s.get("analyses") or [])[-15:][::-1],
+                "ai_at": self.s.get("ai_at") or None, "reported_7d": len(self.s.get("reported") or {}),
                 "reported_today": (self.s.get("abuse_day") or {}).get(time.strftime("%Y-%m-%d"), 0), "error": self.s.get("error")}
 
 

@@ -128,3 +128,23 @@ def test_intel_api(mod, monkeypatch):
 def test_decoy_ports_not_alarming():
     from plughub import secwatch
     assert {"tcp 12222", "tcp 12323", "tcp 18080"} <= secwatch.DECOY_PORTS
+
+
+def test_intel_analyze_notifies_only_home(mod, monkeypatch):
+    import asyncio
+    from plughub import secai
+    mod.intel.s.update(ai_seen=[], ai_at=0, analyses=[])
+    monkeypatch.setattr(mod.intel, "novel", lambda since: [{"key": "p:/asus/cgi", "what": "網址", "svc": "http", "path": "/asus/cgi", "n": 2, "ips": 1}])
+    sent = []
+    monkeypatch.setattr(mod.hub.notifier, "send", lambda *a: sent.append(a))
+
+    async def fake(assistant, new, home):
+        assert "/asus/cgi" in new and "ASUS" in home
+        return {"summary": "有人試 ASUS 路由器的漏洞", "items": [{"key": "p:/asus/cgi", "meaning": "ASUS 漏洞", "severity": "home"}],
+                "notify": True, "notify_text": "有人在試 ASUS 路由器的漏洞，確認韌體是最新的"}, 0.01
+    monkeypatch.setattr(secai, "analyze", fake)
+    rec = asyncio.run(mod._intel_analyze(1_800_000_000.0))
+    assert rec["items"][0]["severity"] == "home" and len(sent) == 1 and "ASUS" in sent[0][1]
+    assert "p:/asus/cgi" in mod.intel.s["ai_seen"]
+    monkeypatch.setattr(mod.intel, "novel", lambda since: [])
+    assert asyncio.run(mod._intel_analyze(1_800_010_000.0)) is None  # 沒有新東西不問
