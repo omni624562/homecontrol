@@ -121,3 +121,8 @@ def test_novel_only_new_and_uncommon(tmp_path):
     assert go["ips"] == 2 and go["n"] == 3
     it.mark_seen(keys)
     assert it.novel(NOW - 1000) == []
+
+
+def test_knocks_skip_p2p_udp():
+    txt = "1.2.3.4,udp:51912 timeout 1 packets 1 bytes 1\n5.6.7.8,tcp:51912 timeout 1 packets 2 bytes 1\n--\n51912\n"
+    assert im.parse_knocks(txt) == [("5.6.7.8", "tcp", 51912, 2)]  # 只有 UDP 算點對點
