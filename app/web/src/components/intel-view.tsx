@@ -16,9 +16,11 @@ interface Stats {
   clusters: { fp: string; ips: number }[]; taiwan: string[];
   top: { ip: string; n: number; country: string | null; org: string | null; tags: string[] }[];
 }
+interface Item { key: string; what: string; svc: string; n: number; ips: number; path?: string; ver?: string; user?: string; pass?: string; body?: string; meaning: string; severity: "info" | "watch" | "home" }
+interface Analysis { t: number; summary: string; notify: boolean; notify_text: string; items: Item[] }
 interface Intel {
   knock_at: number | null; decoy_rows: number; knock_rows: number; decoy_live: boolean; reports: Report[];
-  reported_7d: number; reported_today: number; error: string | null; abuse_on: boolean; days: number; stats: Stats;
+  reported_7d: number; analyses: Analysis[]; ai_at: number | null; reported_today: number; error: string | null; abuse_on: boolean; days: number; stats: Stats;
 }
 
 const when = (t?: number | null) => {
@@ -98,6 +100,38 @@ export function IntelView() {
             <ul className="mt-2 space-y-2">{d.reports.slice(1).map((r) => <li key={r.t}><span className="text-muted-foreground">{when(r.t)}</span> {r.headline}</li>)}</ul>
           </details>
         )}
+      </Box>
+
+      {/* 即時分析 */}
+      <Box title="即時分析（每 3 小時，Claude 看新出現的東西）">
+        {d.analyses.length ? (
+          <More items={d.analyses} n={3} what="次" render={(a) => {
+            const notable = a.items.filter((i) => i.severity !== "info");
+            return (
+              <li key={a.t} className="space-y-1.5 px-4 py-3 text-sm sm:px-5">
+                <p><span className="text-muted-foreground">{when(a.t)}</span> {a.summary}</p>
+                {a.notify && <p className="rounded-lg bg-red-50 px-3 py-2 text-red-900 dark:bg-red-500/15 dark:text-red-100">{a.notify_text}</p>}
+                {notable.map((i) => (
+                  <p key={i.key} className={cn("rounded-lg px-3 py-2", i.severity === "home" ? "bg-red-50 dark:bg-red-500/10" : "bg-amber-50 dark:bg-amber-500/10")}>
+                    <span className="font-mono text-[13px]">{i.path || i.ver || (i.user != null ? `${i.user} / ${i.pass}` : "") || i.body?.slice(0, 80)}</span>
+                    <span className="text-muted-foreground">（{SVC[i.svc] || i.svc}・{i.ips} 個 IP）</span><br />{i.meaning}
+                  </p>
+                ))}
+                {a.items.length > notable.length && (
+                  <details><summary className="cursor-pointer text-muted-foreground">其他 {a.items.length - notable.length} 項（平常的普查、亂試）</summary>
+                    <ul className="mt-1 space-y-1">{a.items.filter((i) => i.severity === "info").map((i) => (
+                      <li key={i.key}><span className="font-mono text-[13px]">{i.path || i.ver || (i.user != null ? `${i.user} / ${i.pass}` : "") || i.body?.slice(0, 60)}</span>：{i.meaning}</li>
+                    ))}</ul>
+                  </details>
+                )}
+              </li>
+            );
+          }} />
+        ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">誘餌有新東西時，Claude 每 3 小時看一次（沒有新東西就不問，不花錢）。衝著家裡有的設備才會推播。</p>}
+        <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">
+          <span className="min-w-0 flex-1">上次看：{when(d.ai_at)}</span>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Intel>("POST", "/api/intel/analyze"), "看完了")}>現在看</Button>
+        </div>
       </Box>
 
       {/* 一排數字 */}

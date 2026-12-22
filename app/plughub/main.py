@@ -547,13 +547,42 @@ async def _intel_report(now: float) -> dict[str, Any]:
                 t["abuse"] = checks[t["ip"]]
     keep = ("ips", "ports", "services", "logins", "users", "passwords", "paths", "tools", "countries", "exploit_ips")
     reports = intel.s.get("reports") or []
-    data = {**week, "last_week": {k: last[k] for k in keep}, "last_report": reports[-1] if reports else None}
+    notes = [{"t": a["t"], "summary": a["summary"], "watch": [f"{i['what']}：{i.get('path') or i.get('ver') or i.get('user') or ''} → {i['meaning']}"
+                                                               for i in a["items"] if i.get("severity") in ("watch", "home")][:8]}
+             for a in intel.s.get("analyses") or [] if a["t"] >= now - 7 * 86400]
+    data = {**week, "last_week": {k: last[k] for k in keep}, "last_report": reports[-1] if reports else None, "analyses": notes[-20:]}
     home, names = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else _public_names()), hub.secwatch._ai_names()
     got, _usd = await secai.weekly(assistant, secai.redact(json.dumps(data, ensure_ascii=False, default=list), home, names))
     rep = {**got, "t": round(now), "ips": week["ips"], "logins": week["logins"]}
     intel.s["reports"] = (reports + [rep])[-12:]
     intel.save()
     return rep
+
+
+HOME_GEAR = ("ASUS 路由器（RT-BE92U，AiMesh）、TP-Link Kasa 智慧插座、Foscam 網路攝影機、Raspberry Pi（Debian、Docker、AdGuard Home、"
+             "Home Assistant、Jellyfin、PostgreSQL、Portainer、go2rtc、Matterbridge）、NVIDIA Jetson Orin Nano、Google Home／Matter、Windows 筆電、Android 手機")
+
+
+async def _intel_analyze(now: float) -> dict[str, Any] | None:
+    """把最近第一次看到的東西給 Claude 看（沒有新東西就不問）；衝著家裡有的設備才推播。"""
+    from . import secai  # noqa: PLC0415
+
+    since = intel.s.get("ai_at") or now - intelmod.AI_EVERY
+    items = await asyncio.to_thread(intel.novel, since)
+    intel.s["ai_at"] = now
+    if not items:
+        intel.save()
+        return None
+    home, names = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else _public_names()), hub.secwatch._ai_names()
+    got, _usd = await secai.analyze(assistant, secai.redact(json.dumps(items, ensure_ascii=False), home, names), HOME_GEAR)
+    by = {i["key"]: i for i in got["items"]}
+    rec = {"t": round(now), "summary": got["summary"], "notify": got["notify"], "notify_text": got["notify_text"],
+           "items": [{**i, "meaning": (by.get(i["key"]) or {}).get("meaning", ""), "severity": (by.get(i["key"]) or {}).get("severity", "info")} for i in items]}
+    intel.add_analysis(rec)
+    intel.mark_seen(i["key"] for i in items)
+    if got["notify"] and got["notify_text"]:
+        hub.notifier.send("攻擊情報：有衝著家裡設備的手法", got["notify_text"] + "（細節在安全頁「攻擊情報」）", "high")
+    return rec
 
 
 def _intel_due(now: float) -> bool:
@@ -584,6 +613,8 @@ async def _intel_loop() -> None:
             if now - last_prune >= 86400:
                 last_prune = now
                 await asyncio.to_thread(intel.prune, now)
+            if assistant.configured and now - (intel.s.get("ai_at") or 0) >= intelmod.AI_EVERY:
+                await _intel_analyze(now)
             if _intel_due(now):
                 intel.s["report_try"] = now
                 await _intel_report(now)
@@ -1786,6 +1817,16 @@ async def intel_get(days: int = 7) -> dict[str, Any]:
     days = max(1, min(90, int(days)))
     st = await asyncio.to_thread(_intel_stats, days)
     return {**intel.status(), "stats": st, "days": days, "abuse_on": bool(_abuse_key())}
+
+
+@app.post("/api/intel/analyze")
+async def intel_analyze() -> dict[str, Any]:
+    """現在請 Claude 看新出現的東西（不用等 3 小時）。"""
+    try:
+        await _intel_analyze(time.time())
+    except Exception as err:  # noqa: BLE001
+        raise HTTPException(409, f"分析沒做成：{err}") from err
+    return await intel_get()
 
 
 @app.post("/api/intel/report")

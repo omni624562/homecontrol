@@ -109,3 +109,15 @@ def test_abuse_text():
     assert im.abuse_cats("http", {"request"}, False) == [14, 21]
     assert im.abuse_comment("telnet", 3, False) == "Honeypot: Telnet login attempts (3 in 24h)"
     assert time.time() > 0
+
+
+def test_novel_only_new_and_uncommon(tmp_path):
+    it = _intel(tmp_path, EVENTS + [{"t": NOW - 90, "ip": "9.9.9.3", "svc": "ssh", "kind": "login", "user": "pi", "pass": "Taiwan2026!", "ver": "SSH-2.0-Go"}])
+    items = it.novel(NOW - 1000)
+    keys = {i["key"] for i in items}
+    assert "p:/mcp" in keys and "v:SSH-2.0-Go" in keys
+    assert "c:pi/Taiwan2026!" in keys and "c:root/123456" not in keys  # 常見密碼不問
+    go = next(i for i in items if i["key"] == "v:SSH-2.0-Go")
+    assert go["ips"] == 2 and go["n"] == 3
+    it.mark_seen(keys)
+    assert it.novel(NOW - 1000) == []
