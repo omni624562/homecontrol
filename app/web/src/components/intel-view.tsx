@@ -12,7 +12,8 @@ interface Report { t: number; headline: string; points: string[]; advice: string
 interface Stats {
   ips: number; knock_ips: number; decoy_ips: number; logins: number; exploit_ips: number;
   countries: Pair[]; orgs: Pair[]; ports: { port: string; ips: number; pkts: number }[]; services: Record<string, number>;
-  users: Pair[]; passwords: Pair[]; pairs: Pair[]; paths: Pair[]; new_paths: string[]; tools: Pair[]; uas: Pair[];
+  users: Pair[]; passwords: Pair[]; pairs: Pair[]; paths: Pair[]; new_paths: string[];
+  shells: number; shell_ips: number; commands: Pair[]; urls: Pair[]; mcp: Pair[]; mcp_ips: number; relays: Pair[]; tools: Pair[]; uas: Pair[];
   clusters: { fp: string; ips: number }[]; taiwan: string[];
   top: { ip: string; n: number; country: string | null; org: string | null; tags: string[] }[];
 }
@@ -28,7 +29,7 @@ const when = (t?: number | null) => {
   const d = new Date(t * 1000);
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
-const SVC: Record<string, string> = { ssh: "SSH", telnet: "Telnet", http: "網頁" };
+const SVC: Record<string, string> = { ssh: "SSH", telnet: "Telnet", http: "網頁", mcp: "AI 工具" };
 const TAG: Record<string, string> = { blde: "blocklist.de", ipsum: "IPsum", claude: "Claude 封鎖" };
 
 function Box({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
@@ -156,6 +157,14 @@ export function IntelView() {
         <Box title="試的帳號密碼（誘餌）">
           <Top items={s.pairs} empty="還沒有人試" />
         </Box>
+        <Box title={`在假系統裡打的指令（進來 ${s.shells} 次、${s.shell_ips} 個 IP）`}>
+          <Top items={s.commands} empty="還沒有人進到假的指令畫面" />
+          {s.urls.length > 0 && <p className="break-all border-t px-4 py-3 text-sm sm:px-5"><span className="font-medium">想下載的（沒有下載，不要打開）：</span><span className="font-mono text-[13px]">{s.urls.slice(0, 6).map(([u]) => u).join("、")}</span></p>}
+          {s.relays.length > 0 && <p className="break-all border-t px-4 py-3 text-sm sm:px-5"><span className="font-medium">想當跳板連到（都拒絕了）：</span><span className="font-mono text-[13px]">{s.relays.slice(0, 6).map(([u]) => u).join("、")}</span></p>}
+        </Box>
+        <Box title={`對假 AI 工具做的事（${s.mcp_ips} 個 IP）`}>
+          <Top items={s.mcp} empty="還沒有人用假的 AI 工具" />
+        </Box>
         <Box title="要的網址（誘餌）">
           <Top items={s.paths} />
           {s.new_paths.length > 0 && <p className="border-t px-4 py-3 text-sm sm:px-5"><span className="font-medium">這段時間才出現的：</span><span className="font-mono text-[13px]">{s.new_paths.slice(0, 8).join("、")}</span></p>}
@@ -201,6 +210,7 @@ export function IntelView() {
       <WhatIs>
         <p>敲門紀錄：路由器記下外面每個連進來的新連線（來源、哪個埠），存在路由器的記憶體，App 每 30 分鐘讀一次。</p>
         <p>誘餌：外面的 22（SSH）、23（Telnet）、8080（網頁）轉到樹莓派上一個獨立的容器，它只回假的畫面、記下對方送來的東西，不執行任何指令。
+          同一個來源試到第 3 次密碼會「登入成功」，進到假的指令畫面，這樣才看得到他們進來之後想做什麼；/mcp 是假的 AI 工具伺服器。都是寫好的假回應，不是家裡真的被登入。
           這個容器不能往外連、也連不到家裡的任何東西；真正的 App 還是只讓台灣連。</p>
         <p>家人的 IP 不算進來。原始資料留 90 天。{d.decoy_live ? "" : "（誘餌 24 小時內沒有紀錄：可能還沒開或停了）"}</p>
       </WhatIs>
