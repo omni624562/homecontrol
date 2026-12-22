@@ -95,7 +95,7 @@ export function IntelView() {
         {d.reports.length > 1 && (
           <details className="border-t px-4 py-3 text-sm sm:px-5">
             <summary className="cursor-pointer font-medium">以前的週報</summary>
-            <ul className="mt-2 space-y-2">{d.reports.slice(1).map((r) => <li key={r.t}><span className="text-muted-foreground">{when(r.t)}</span>　{r.headline}</li>)}</ul>
+            <ul className="mt-2 space-y-2">{d.reports.slice(1).map((r) => <li key={r.t}><span className="text-muted-foreground">{when(r.t)}</span> {r.headline}</li>)}</ul>
           </details>
         )}
       </Box>
