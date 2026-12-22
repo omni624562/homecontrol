@@ -3384,6 +3384,29 @@ async def cameras_delete(cam_id: str, request: Request) -> dict[str, Any]:
 # ---- 認臉（都要「可以看攝影機」的權限）----
 
 
+def _face_guess(x: dict[str, Any]) -> dict[str, Any]:
+    """不認得的人：跟登記的比，夠像就附上建議（家人按了才算）。"""
+    if x["kind"] == "stranger" and x.get("thumb"):
+        feat = (hub.face_log.get(x["id"]) or {}).get("_feat")
+        g = hub.gallery.guess(feat) if feat else None
+        if g:
+            return {**x, "guess": {"id": g[0], "name": hub.gallery.people[g[0]].get("name")}}
+    return x
+
+
+def _faces_backfill() -> None:
+    """以前的紀錄沒有存特徵：從臉的小圖算出來（在執行緒裡跑，一張約 0.1 秒）。算不出來記空的，不再試。"""
+    for x in list(hub.face_log.items):
+        if x["kind"] != "stranger" or not x.get("thumb") or "_feat" in x:
+            continue
+        p = hub.face_log.thumb_path(x["id"])
+        try:
+            x["_feat"] = hub.face_engine.from_thumb(p.read_bytes()) if p else []
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.info("從小圖算臉的特徵失敗：%s", err)
+            x["_feat"] = []
+
+
 def _faces_report() -> dict[str, Any]:
     known = {p["id"]: p for p in hub.gallery.public()}
     family = [{"id": p["id"], "name": p["name"], "kind": "family", "samples": known.get(p["id"], {}).get("samples", 0),
@@ -3391,7 +3414,7 @@ def _faces_report() -> dict[str, Any]:
     guests = [g for g in known.values() if g["kind"] == "guest"]
     return {"family": family, "guests": guests, "actions": store.data["settings"].get("face_actions") or {},
             "enroll": hub.enroll_status(), "result": hub.enroll_result, "error": hub.face_error, "slot": hub.face_slot(),
-            "log": list(reversed(hub.face_log.items[-300:]))}
+            "log": [_face_guess(x) for x in hub.face_log.public()]}
 
 
 @app.get("/api/faces")
@@ -3532,6 +3555,48 @@ async def faces_delete(pid: str, request: Request) -> dict[str, Any]:
     if not hub.gallery.remove(pid):
         raise HTTPException(404, "找不到")
     return _faces_report()
+
+
+@app.put("/api/faces/log/{item_id}/who")
+async def faces_who(item_id: str, request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """紀錄上選「這是誰」：{"person": 家人或訪客 ID} 或 {"name": 新的人} 或 {"person": null}（改回不認得）。
+    照片看得清楚的話順便學起來，下次認得；選錯可以再改，會把學錯的那張拿掉。"""
+    _need_view(request)
+    x = hub.face_log.get(item_id)
+    if not x or not (x["kind"] == "stranger" or x.get("picked")):
+        raise HTTPException(404, "找不到這筆紀錄（可能超過 7 天已經刪掉）")
+    pid, name, extra = str(body.get("person") or ""), str(body.get("name") or "").strip()[:20], {}
+    fam = next((p for p in store.data["people"] if p["id"] == pid), None)
+    if fam:
+        name, kind = fam["name"], "family"
+    elif (hub.gallery.people.get(pid) or {}).get("kind") == "guest":
+        name, kind = hub.gallery.people[pid]["name"], "guest"
+    elif pid:
+        raise HTTPException(404, "找不到這個人")
+    elif name:
+        same = next((p for p in store.data["people"] if p["name"] == name), None)
+        if same or any(g.get("name") == name for g in hub.gallery.people.values()):
+            raise HTTPException(400, f"已經有「{name}」了，直接選他")
+        pid, kind, extra = f"g-{uuid.uuid4().hex[:6]}", "guest", {"notify": False}  # 多半是住在家裡或常來的人：先不要每次來都通知
+    else:
+        kind = "stranger"
+    await asyncio.to_thread(_faces_backfill)
+    feat = x.get("_feat") or []
+    if kind == "guest" and extra and not feat:
+        raise HTTPException(400, "這張照片看不清楚臉，沒辦法用它新增一個人。換一張清楚的，或到「認出家人」用相片登記")
+    if x.get("picked") and x["picked"] != pid and feat:
+        hub.gallery.unlearn(x["picked"], feat)
+    if kind == "stranger":
+        x.update(kind="stranger", name=x.pop("_was", None))
+        x.pop("picked", None)
+        hub.face_log.prune()
+        return {**_faces_report(), "learned": False}
+    learned = bool(feat) and hub.gallery.learn(pid, name, kind, feat, **extra)
+    if not x.get("picked"):
+        x["_was"] = x.get("name")
+    x.update(kind=kind, name=name, picked=pid)
+    hub.face_log.prune()  # 存檔
+    return {**_faces_report(), "learned": learned}
 
 
 @app.get("/api/faces/log/{item_id}.jpg")

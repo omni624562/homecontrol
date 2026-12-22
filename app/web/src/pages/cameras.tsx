@@ -15,8 +15,9 @@ import { Switch } from "@/components/ui/switch";
 import { JumpChips } from "@/components/jump-chips";
 import { PageHeader } from "@/components/app-shell";
 import { DetectEditor } from "@/components/cam-detect";
-import { CamAccessBox, CamLive, FollowChip, hhmm, useCamFeed, useFollow, zoomStyle, type Cam, type CamAccess, type EmptyOff, type FacePerson, type Sound, type SoundLevel, type Still, type FaceRep } from "@/components/camera-bits";
+import { CamAccessBox, CamLive, FollowChip, hhmm, useCamFeed, useFollow, zoomStyle, type Cam, type CamAccess, type EmptyOff, type FacePerson, type Sound, type SoundLevel, type Still, type FaceLogItem, type FaceRep } from "@/components/camera-bits";
 import { ClipPlayer, ReplayCard, type ClipTarget } from "@/components/clip-player";
+import { WhoDialog } from "@/components/who-dialog";
 import type { MotionRule } from "@/components/motion-rules";
 import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
@@ -275,7 +276,7 @@ function CamDetail(p: DetailProps) {
     const t = setTimeout(() => document.getElementById(tab)?.scrollIntoView({ block: "start" }), 50);
     return () => clearTimeout(t);
   }, [tab]);
-  const log = <LogTab faces={p.faces} cam={cam} />;
+  const log = <LogTab faces={p.faces} cam={cam} setFaces={p.setFaces} />;
   return (
     <>
       <PageHeader title={cam.name} sub={`${cam.model ? `${cam.model}・` : ""}${cam.host}`}
@@ -613,13 +614,30 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: Det
   );
 }
 
-function LogTab({ faces, cam }: { faces: FaceRep | null; cam: Cam }) {
+function LogTab({ faces, cam, setFaces }: { faces: FaceRep | null; cam: Cam; setFaces: (f: FaceRep) => void }) {
+  const [who, setWho] = useState<FaceLogItem | null>(null); // 正在選「這是誰」的那一筆
+  const [busy, setBusy] = useState(false);
+  const pick = async (x: FaceLogItem, body: { person?: string | null; name?: string }) => {
+    setBusy(true);
+    const r = await call<FaceRep & { learned: boolean }>("PUT", `/api/faces/log/${x.id}/who`, body);
+    setBusy(false);
+    if (!r) return;
+    setFaces(r);
+    setWho(null);
+    const now = r.log.find((i) => i.id === x.id);
+    if (now?.kind === "stranger") toast.success("改回不認得的人了");
+    else {
+      const n = [...r.family, ...r.guests].find((p) => p.id === now?.picked)?.samples || 0;
+      const more = r.log.filter((i) => i.guess?.id === now?.picked).length;
+      toast.success(`記成${now?.name}了`, { description: `${r.learned ? `學了這張臉（共 ${n} 張${n < 5 ? "，多選幾張會更準" : ""}）` : "這張沒有拿來學（看不清楚，或已經有很像的）"}${more ? `。還有 ${more} 張可能也是他` : ""}` });
+    }
+  };
   const [all, setAll] = useState(false);
   const [play, setPlay] = useState<ClipTarget | null>(null); // 點開：影片（錄影機）＋偵測到時連拍的照片
   const every = (faces?.log || []).filter((x) => x.camera === cam.name);
   const items = all ? every : every.slice(0, 5);
   const tone = (k: string) => (k === "stranger" || k === "fall" ? "bg-orange-500" : k === "family" ? "bg-emerald-500" : k === "door" || k === "zone" ? "bg-primary" : k === "sound" ? "bg-red-500" : "bg-muted-foreground");
-  const text = (x: (typeof items)[number]) => x.kind === "stranger" ? (x.name ? `不認得的人・${x.name}` : "不認得的人") : x.kind === "guest" ? `${x.name}（訪客）` : x.kind === "pet" ? `看到${x.name}` : x.kind === "fall" ? "可能有人跌倒" : x.kind === "door" ? "門打開了" : x.kind === "zone" || x.kind === "sound" ? x.name || "偵測到" : `認出 ${x.name}`;
+  const text = (x: (typeof items)[number]) => x.picked ? x.name || "" : x.kind === "stranger" ? (x.name ? `不認得的人・${x.name}` : "不認得的人") : x.kind === "guest" ? `${x.name}（訪客）` : x.kind === "pet" ? `看到${x.name}` : x.kind === "fall" ? "可能有人跌倒" : x.kind === "door" ? "門打開了" : x.kind === "zone" || x.kind === "sound" ? x.name || "偵測到" : `認出 ${x.name}`;
   return (
     <Card className="gap-0 py-0">
       <div className="border-b px-4 py-3 font-semibold">紀錄<span className="ml-2 text-sm font-normal text-muted-foreground">最近 7 天</span></div>
@@ -630,6 +648,13 @@ function LogTab({ faces, cam }: { faces: FaceRep | null; cam: Cam }) {
               <span className="w-24 shrink-0 text-sm tabular-nums text-muted-foreground">{hhmm(x.t)}</span>
               <span className={cn("size-2.5 shrink-0 rounded-full", tone(x.kind))} aria-hidden />
               <span className={cn("min-w-0 flex-1 text-sm", (x.kind === "stranger" || x.kind === "fall") && "font-semibold text-orange-600 dark:text-orange-400")}>{text(x)}{x.sim != null && <span className="ml-1 text-xs text-muted-foreground">相似度 {x.sim}</span>}{x.desc && <span className="block text-xs font-normal text-muted-foreground">{x.desc}</span>}
+                {x.picked && <span className="ml-1 text-xs text-muted-foreground">你選的</span>}
+                {x.thumb && (x.kind === "stranger" || x.picked) && (
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5 font-normal">
+                    {x.guess && <Button size="sm" disabled={busy} onClick={() => pick(x, { person: x.guess!.id })}>是{x.guess.name}</Button>}
+                    <Button size="sm" variant="outline" className="bg-background text-foreground" disabled={busy} onClick={() => setWho(x)}>{x.picked ? "改" : x.guess ? "不是" : "這是誰？"}</Button>
+                  </span>
+                )}
                 {x.sound_t && <audio controls preload="none" src={`/api/cameras/${cam.id}/sound.wav?t=${x.sound_t}`} className="mt-1 h-8 w-full max-w-64" aria-label={`${text(x)}前後 10 秒的聲音`} />}</span>
               {x.thumb && (
                 <button type="button" onClick={() => setPlay({ cam: cam.id, t: x.t, title: text(x), photos: { id: x.id, frames: x.frames || 0 } })} className="relative shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`看${text(x)}的畫面`}>
@@ -646,8 +671,9 @@ function LogTab({ faces, cam }: { faces: FaceRep | null; cam: Cam }) {
         </ul>
       )}
       {every.length > 5 && <button type="button" onClick={() => setAll(!all)} className="w-full border-t px-4 py-2.5 text-left text-sm font-medium text-primary hover:bg-muted/60">{all ? "只看最近幾筆" : `看全部 ${every.length} 筆`}</button>}
-      <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">陌生人、跌倒、偵測（門開了、有人進來…）會存照片；有錄影機的話每一筆都能看前後的影片。照片和錄影都 7 天後自動刪掉。家人、訪客只記名字。</p>
+      <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">陌生人、跌倒、偵測（門開了、有人進來…）會存照片；有錄影機的話每一筆都能看前後的影片。照片和錄影都 7 天後自動刪掉。認出來的家人、訪客只記名字。選了「這是誰」只存臉的特徵（數字），不會把照片留得更久。</p>
       <ClipPlayer target={play} onClose={() => setPlay(null)} />
+      {faces && <WhoDialog item={who} faces={faces} busy={busy} onPick={(b) => who && pick(who, b)} onClose={() => setWho(null)} />}
     </Card>
   );
 }

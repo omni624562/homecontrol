@@ -82,6 +82,18 @@ class Engine:
                             "box": tuple(int(x) for x in full[:4])})
             return out
 
+    def from_thumb(self, thumb: bytes) -> list[float]:
+        """紀錄裡存的臉部小圖（160 像素）→ 特徵：太小找不到臉，先放大 4 倍。找不到就空的。"""
+        import cv2
+        import numpy as np
+
+        img = cv2.imdecode(np.frombuffer(thumb, np.uint8), cv2.IMREAD_COLOR)
+        if img is None or max(img.shape[:2]) > 200:  # 不是臉的小圖（整個畫面）
+            return []
+        ok, buf = cv2.imencode(".jpg", cv2.resize(img, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC))
+        found = self.analyze(buf.tobytes()) if ok else []
+        return [round(float(x), 5) for x in max(found, key=lambda f: f["w"])["feat"]] if found else []
+
     @staticmethod
     def thumb(jpeg: bytes, box: tuple[int, int, int, int], size: int = 160) -> bytes:
         """把臉（多留一點邊）裁成小圖。"""
@@ -140,6 +152,42 @@ class Gallery:
             return False
         self.save()
         return True
+
+    def learn(self, pid: str, name: str, kind: str, feat: list[float], **extra: Any) -> bool:
+        """家人在紀錄上選了「這是誰」：把那張臉加進他的特徵。太像已經有的、已經夠多的就不加。"""
+        import numpy as np
+
+        old = (self.people.get(pid) or {}).get("feats") or []
+        f = np.asarray(feat, dtype=np.float32)
+        if len(old) >= SAMPLES * 2 or any(float(np.asarray(o, dtype=np.float32) @ f) >= 0.97 for o in old):
+            return False
+        self.set(pid, name, kind, [*old, feat], **extra)
+        return True
+
+    def unlearn(self, pid: str, feat: list[float]) -> None:
+        """選錯了改掉：從那個人的特徵拿掉這張臉。訪客一張都不剩就整個移除。"""
+        import numpy as np
+
+        p = self.people.get(pid)
+        if not p:
+            return
+        f = np.asarray(feat, dtype=np.float32)
+        left = [o for o in p.get("feats") or [] if float(np.asarray(o, dtype=np.float32) @ f) < 0.9999]
+        if not left:
+            self.remove(pid)
+        elif len(left) < len(p["feats"]):
+            p["feats"] = left
+            self.save()
+
+    def guess(self, feat: list[float]) -> tuple[str, float] | None:
+        """紀錄上的建議「可能是誰」：夠像、而且比第二像的人明顯像。只是建議，家人按了才算。"""
+        import numpy as np
+
+        f = np.asarray(feat, dtype=np.float32)
+        sims = sorted(((float((np.asarray(p["feats"], dtype=np.float32) @ f).max()), pid) for pid, p in self.people.items() if p.get("feats")), reverse=True)
+        if not sims or sims[0][0] < MATCH or (len(sims) > 1 and sims[0][0] - sims[1][0] < 0.05):
+            return None
+        return sims[0][1], round(sims[0][0], 2)
 
     def match(self, feat: Any) -> tuple[str | None, float]:
         """最像誰、多像（餘弦相似度）。"""
@@ -240,6 +288,13 @@ class FaceLog:
         self.items.insert(i, item)
         self.prune()
         return item
+
+    def get(self, item_id: str) -> dict[str, Any] | None:
+        return next((x for x in self.items if x["id"] == item_id), None)
+
+    def public(self, limit: int = 300) -> list[dict[str, Any]]:
+        """給畫面的（新的在前）：底線開頭的是內部用的（臉的特徵），不送出去。"""
+        return [{k: v for k, v in x.items() if not k.startswith("_")} for x in reversed(self.items[-limit:])]
 
     def _write(self, name: str, data: bytes) -> None:
         self.dir.mkdir(exist_ok=True)
