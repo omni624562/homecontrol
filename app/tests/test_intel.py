@@ -126,3 +126,22 @@ def test_novel_only_new_and_uncommon(tmp_path):
 def test_knocks_skip_p2p_udp():
     txt = "1.2.3.4,udp:51912 timeout 1 packets 1 bytes 1\n5.6.7.8,tcp:51912 timeout 1 packets 2 bytes 1\n--\n51912\n"
     assert im.parse_knocks(txt) == [("5.6.7.8", "tcp", 51912, 2)]  # 只有 UDP 算點對點
+
+
+def test_map_points_layers(tmp_path):
+    """一個 IP 只算在最深的一層；n 是幾個 IP，不是次數；家人不算。"""
+    evs = EVENTS + [{"t": NOW - 90, "ip": "9.9.9.1", "svc": "ssh", "kind": "login", "user": "root", "pass": str(i)} for i in range(50)]
+    evs += [{"t": NOW - 80, "ip": "6.6.6.6", "svc": "ssh", "kind": "shell", "user": "root", "pass": "x"}]
+    it = _intel(tmp_path, evs)
+    it.add_knocks([("9.9.9.1", "tcp", 22, 4), ("5.5.5.5", "tcp", 445, 2), ("5.5.5.6", "tcp", 445, 1), ("5.5.5.7", "tcp", 23, 1), ("4.4.4.4", "tcp", 1, 1)], NOW)
+    geo = lambda ip: None if ip == "4.4.4.4" else {"lat": 10.0, "lon": 20.0, "city": "X", "country": "CN"}  # noqa: E731
+    pts, hidden = it.map_points(NOW - 86400, NOW + 1, geo, lambda ip: {"org": "O"}, skip={"5.5.5.7"})
+    by = {p["tags"][0]: p for p in pts}
+    assert [p["tags"][0] for p in pts] == ["inside", "decoy", "knock"] and hidden == 0
+    assert by["inside"]["ip_list"] == ["6.6.6.6"]
+    assert by["decoy"]["n"] == 4 and by["decoy"]["tries"] == 54
+    assert by["knock"]["n"] == 2 and by["knock"]["paths"] == ["tcp 445"]
+    assert sum(by["knock"]["days"].values()) == 2
+    json.dumps(pts)
+    pts, hidden = it.map_points(NOW - 86400, NOW + 1, geo, lambda ip: None, limit=2)
+    assert [p["tags"][0] for p in pts] == ["inside", "decoy"] and hidden == 1

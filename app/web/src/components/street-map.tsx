@@ -7,11 +7,11 @@ import { gmap } from "@/lib/gmap";
 
 export interface StreetPt { lat: number; lon: number; city: string | null; country: string | null; n: number; ips: number; orgs: string[]; tags: string[] }
 
-const COLOR: Record<string, string> = { maybe_mine: "#f59e0b", research: "#3b82f6", scan: "#f97316", cloud: "#71717a" };
+const COLOR: Record<string, string> = { maybe_mine: "#f59e0b", research: "#3b82f6", scan: "#f97316", cloud: "#71717a", knock: "#64748b", decoy: "#8b5cf6", inside: "#dc2626" };
 const HOME: [number, number] = [25.05, 121.5];
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export default function StreetMap({ points, tagOf }: { points: StreetPt[]; tagOf: (p: StreetPt) => string }) {
+export default function StreetMap({ points, tagOf, unit = "次" }: { points: StreetPt[]; tagOf: (p: StreetPt) => string; unit?: string }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
@@ -39,10 +39,10 @@ export default function StreetMap({ points, tagOf }: { points: StreetPt[]; tagOf
     for (const p of points) {
       const place = [p.city, p.country].filter(Boolean).join("・") || "不知道";
       L.circleMarker([p.lat, p.lon], { radius: 5 + 12 * Math.sqrt(p.n / max), color: "#fff", weight: 1, fillColor: COLOR[tagOf(p)] || COLOR.cloud, fillOpacity: 0.8 })
-        .bindPopup(`<b>${esc(place)}</b>・${p.n} 次<br>${esc(p.orgs.join("、"))}${p.ips > 1 ? `（${p.ips} 個 IP）` : ""}<br><a href="${gmap(p)}" target="_blank" rel="noreferrer">在 Google 地圖看</a><br><small>位置是城市中心，不是確切地點</small>`)
+        .bindPopup(`<b>${esc(place)}</b>・${p.n} ${unit}<br>${esc(p.orgs.join("、"))}${unit === "次" && p.ips > 1 ? `（${p.ips} 個 IP）` : ""}<br><a href="${gmap(p)}" target="_blank" rel="noreferrer">在 Google 地圖看</a><br><small>位置是城市中心，不是確切地點</small>`)
         .addTo(g);
     }
-  }, [points, tagOf]);
+  }, [points, tagOf, unit]);
 
   return <div ref={el} className="isolate aspect-[960/384] w-full bg-muted" role="region" aria-label="敲門的來源在街道地圖上的位置" />;
 }

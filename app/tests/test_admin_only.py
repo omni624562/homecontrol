@@ -148,3 +148,10 @@ def test_intel_analyze_notifies_only_home(mod, monkeypatch):
     assert "p:/asus/cgi" in mod.intel.s["ai_seen"]
     monkeypatch.setattr(mod.intel, "novel", lambda since: [])
     assert asyncio.run(mod._intel_analyze(1_800_010_000.0)) is None  # 沒有新東西不問
+
+
+def test_intel_map_api(mod, monkeypatch):
+    home, _token, _dev = paired(mod, HOME)
+    monkeypatch.setattr(mod, "_fw_family", lambda now: [])
+    assert home.get("/api/intel/map?days=7").json()["points"] == []
+    assert mk(mod, OUT).get("/api/intel/map").status_code in (401, 403)

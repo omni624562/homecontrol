@@ -34,6 +34,7 @@ KNOCK_CMD = ("ipset list hc_knock 2>/dev/null | grep -E '^[0-9]'; echo --; "
 KNOCK_EVERY = 1800
 _KNOCK = re.compile(r"^(\d+\.\d+\.\d+\.\d+),(\w+):(\d+)\b.*?\bpackets (\d+)")
 AI_EVERY = 3 * 3600  # 每 3 小時請 Claude 看一次新出現的東西（沒有新東西就不問）
+MAP_MAX = 300  # 地圖最多畫幾點（太多手機會卡）：先留進到假系統的、碰誘餌的，再來是 IP 多的敲門
 AI_SEEN_MAX = 5000
 AI_ITEMS_MAX = 40
 COMMON_PW = {"123456", "password", "admin", "root", "12345678", "1234", "12345", "123456789", "qwerty", "111111", "1qaz2wsx", "admin123",
@@ -241,6 +242,61 @@ class Intel:
             "taiwan": tw[:20],
             "top": top_ips,
         }
+
+    def map_points(self, since: float, until: float, geo: Callable[[str], dict[str, Any] | None], asn: Callable[[str], dict[str, Any] | None],
+                   skip: set[str] = frozenset(), limit: int = MAP_MAX) -> tuple[list[dict[str, Any]], int]:
+        """攻擊情報的地圖：同一個城市、同一層合成一點，n 是幾個 IP（不是次數：一個 IP 可以試上千次密碼）。
+        一個 IP 只算在最深的一層：knock 只敲門、decoy 碰了誘餌、inside 進到假系統或用了假 AI 工具。回傳 (點, 太多沒畫的有幾個)。"""
+        d0, d1 = time.strftime("%Y-%m-%d", time.localtime(since)), time.strftime("%Y-%m-%d", time.localtime(until))
+        with self._lock:
+            kn = self.db.execute("SELECT ip, proto, port, day FROM knock WHERE day >= ? AND day <= ?", (d0, d1)).fetchall()
+            dc = self.db.execute("SELECT ip, svc, kind, path, method, t FROM decoy WHERE t >= ? AND t < ?", (since, until)).fetchall()
+        per: dict[str, dict[str, Any]] = {}
+
+        def get(ip: str) -> dict[str, Any]:
+            return per.setdefault(ip, {"tag": "knock", "days": set(), "what": Counter(), "tries": 0, "last": None})
+        for ip, svc, kind, path, method, t in dc:
+            if ip in skip:
+                continue
+            g = get(ip)
+            inside = kind in ("shell", "cmd") or (kind == "mcp" and (method or "").startswith("tools/call"))
+            if inside or g["tag"] == "knock":
+                g["tag"] = "inside" if inside else "decoy"
+            g["days"].add(time.strftime("%Y-%m-%d", time.localtime(t)))
+            g["what"][path or {"ssh": "SSH", "telnet": "Telnet", "http": "網頁", "mcp": "AI 工具"}.get(svc, svc)] += 1
+            g["tries"] += kind in ("login", "request", "raw", "cmd", "mcp", "relay")
+            g["last"] = max(g["last"] or 0, t)
+        for ip, proto, port, day in kn:
+            if ip in skip:
+                continue
+            g = get(ip)
+            g["days"].add(day)
+            if g["tag"] == "knock":
+                g["what"][f"{proto} {port}"] += 1
+        pts: dict[tuple[float, float, str], dict[str, Any]] = {}
+        for ip, g in per.items():
+            loc = geo(ip)
+            if not loc:
+                continue
+            p = pts.setdefault((round(loc["lat"], 1), round(loc["lon"], 1), g["tag"]), {
+                "lat": loc["lat"], "lon": loc["lon"], "city": loc.get("city"), "country": loc.get("country"), "tags": [g["tag"]],
+                "n": 0, "tries": 0, "days": Counter(), "last": None, "_org": Counter(), "_what": Counter(), "ip_list": []})
+            p["n"] += 1
+            p["tries"] += g["tries"]
+            p["days"].update(g["days"])
+            p["_what"].update(g["what"].keys())
+            p["_org"][(asn(ip) or {}).get("org") or "不知道"] += 1
+            if g["last"]:
+                p["last"] = max(p["last"] or 0, g["last"])
+            if len(p["ip_list"]) < 5:
+                p["ip_list"].append(ip)
+        rank = {"inside": 0, "decoy": 1, "knock": 2}
+        out = sorted(pts.values(), key=lambda p: (rank[p["tags"][0]], -p["n"]))
+        for p in out:
+            p["ips"] = p["n"]
+            p["orgs"] = [o for o, _ in p.pop("_org").most_common(4)]
+            p["paths"] = [w for w, _ in p.pop("_what").most_common(6)]
+        return out[:limit], max(0, len(out) - limit)
 
     # ---- AbuseIPDB ----
     def abuse_candidates(self, now: float) -> list[dict[str, Any]]:

@@ -13,24 +13,28 @@ const StreetMap = lazy(() => import("@/components/street-map"));
 
 // 安全頁：敲門的來源大概在世界哪裡（後端用樹莓派上的 DB-IP 離線資料庫查，IP 不送出去）
 
-interface Pt { lat: number; lon: number; city: string | null; country: string | null; n: number; ips: number; orgs: string[]; tags: string[]; ip_list?: string[]; paths?: string[]; cats?: string[]; banned?: number; days?: Record<string, number>; last?: number | null }
-interface MapData { ready: boolean; busy: boolean; error: string | null; points: Pt[] }
+interface Pt { lat: number; lon: number; city: string | null; country: string | null; n: number; ips: number; orgs: string[]; tags: string[]; ip_list?: string[]; paths?: string[]; cats?: string[]; banned?: number; days?: Record<string, number>; last?: number | null; tries?: number }
+interface MapData { ready: boolean; busy: boolean; error: string | null; points: Pt[]; hidden?: number }
 
 // 平面的世界地圖（經緯度直接攤平）：寬 360 度，高只畫北緯 84 度到南緯 58 度（南極不畫）
 const W = 960, LAT_TOP = 84, LAT_BOTTOM = -58, MAP_SCALE = (W - 8) / (2 * Math.PI), H = Math.round(8 + MAP_SCALE * ((LAT_TOP - LAT_BOTTOM) * Math.PI) / 180);
 const HOME: [number, number] = [121.5, 25.05];
-const DOT: Record<string, string> = { maybe_mine: "fill-amber-500", research: "fill-blue-500", scan: "fill-orange-500", cloud: "fill-zinc-500" };
-const LINE: Record<string, string> = { maybe_mine: "stroke-amber-500", research: "stroke-blue-500", scan: "stroke-orange-500", cloud: "stroke-zinc-500" };
-const CHIP: Record<string, string> = { maybe_mine: "bg-amber-500", research: "bg-blue-500", scan: "bg-orange-500", cloud: "bg-zinc-500" };
+const DOT: Record<string, string> = { maybe_mine: "fill-amber-500", research: "fill-blue-500", scan: "fill-orange-500", cloud: "fill-zinc-500", knock: "fill-slate-500", decoy: "fill-violet-500", inside: "fill-red-600" };
+const LINE: Record<string, string> = { maybe_mine: "stroke-amber-500", research: "stroke-blue-500", scan: "stroke-orange-500", cloud: "stroke-zinc-500", knock: "stroke-slate-500", decoy: "stroke-violet-500", inside: "stroke-red-600" };
+const CHIP: Record<string, string> = { maybe_mine: "bg-amber-500", research: "bg-blue-500", scan: "bg-orange-500", cloud: "bg-zinc-500", knock: "bg-slate-500", decoy: "bg-violet-500", inside: "bg-red-600" };
 // 圖層：照來源的種類分，可以一層一層關掉
 const LAYERS: [string, string][] = [["scan", "自動掃描"], ["cloud", "雲端主機"], ["research", "研究掃描"], ["maybe_mine", "可能是自己人"]];
-const LAYER_NAME = Object.fromEntries(LAYERS);
+// 攻擊情報的地圖（誘餌、敲門）：跟真正 App 的分開，顏色也不一樣；算幾個 IP，不算次數
+const INTEL_LAYERS: [string, string][] = [["inside", "進到假系統"], ["decoy", "碰了誘餌"], ["knock", "只敲門"]];
+const INTEL_TAGS = new Set(INTEL_LAYERS.map(([t]) => t));
+const RESULT: Record<string, string> = { inside: "只進到假的系統", decoy: "只碰到誘餌", knock: "只敲了門" };
+const LAYER_NAME = Object.fromEntries([...LAYERS, ...INTEL_LAYERS]);
 const CAT: Record<string, string> = { file: "偷讀系統檔案", device: "路由器、VPN 漏洞", ai: "AI 工具連接口", web: "網站程式、設定檔", auth: "家裡的登入流程", look: "隨便看看" };
 const p2 = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const md = (s: string) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 const when = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
-const keyOf = (p: Pt) => `${p.lat},${p.lon}`;
+const keyOf = (p: Pt) => `${p.lat},${p.lon},${INTEL_TAGS.has(p.tags[0]) ? p.tags[0] : ""}`;
 
 const topo = land110 as unknown as Topology<{ land: GeometryCollection }>;
 // 以台灣這一側為中心（台灣、日本課本的世界地圖）：中線放在東經 150 度，切開的地方在大西洋，各大陸都完整
@@ -67,12 +71,14 @@ function dotLand(): string {
     return (dotCache = "");
   }
 }
-const tagOf = (p: Pt) => (p.tags.includes("maybe_mine") ? "maybe_mine" : p.tags.includes("research") && p.tags.length === 1 ? "research" : p.tags.includes("scan") ? "scan" : "cloud");
+const tagOf = (p: Pt) => (INTEL_TAGS.has(p.tags[0]) ? p.tags[0] : p.tags.includes("maybe_mine") ? "maybe_mine" : p.tags.includes("research") && p.tags.length === 1 ? "research" : p.tags.includes("scan") ? "scan" : "cloud");
 type Mode = "world" | "street";
 const MODE_KEY = "guard-map-mode";
 const readMode = (): Mode => { try { return localStorage.getItem(MODE_KEY) === "street" ? "street" : "world"; } catch { return "world"; } };
 
-export default function GuardMap({ days, onEvidence, wide }: { days: number; onEvidence?: (ip: string) => void; wide?: boolean }) {
+export default function GuardMap({ days, onEvidence, wide, intel }: { days: number; onEvidence?: (ip: string) => void; wide?: boolean; intel?: boolean }) {
+  const unit = intel ? "個 IP" : "次";
+  const layers = intel ? INTEL_LAYERS : LAYERS;
   // 地圖在畫面上多寬：標籤、圓點照比例放大（地圖畫得小的時候字才不會太小）
   const wrap = useRef<HTMLDivElement>(null);
   const [u, setU] = useState(1.5);
@@ -102,7 +108,8 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
   const landPath = (level !== undefined && land[level]) || (level === 15 && land[4]) || LAND;
   const dots = useMemo(dotLand, []);
   const dotted = k <= DOT_MAX && dots !== "";
-  useEffect(() => { api<MapData>("GET", `/api/guard/map?days=${days}`).then(setD).catch(() => {}); }, [days]);
+  useEffect(() => { api<MapData>("GET", `/api/${intel ? "intel" : "guard"}/map?days=${days}`).then(setD).catch(() => {}); }, [days, intel]);
+  useEffect(() => { setDayIdx(0); }, [days]);
   // 時間回放的日期（舊到新）：這段時間的每一天
   const dayList = useMemo(() => Array.from({ length: Math.min(days, 31) }, (_, i) => ymd(new Date(Date.now() - (Math.min(days, 31) - 1 - i) * 86400000))), [days]);
   const day = dayIdx > 0 ? dayList[dayIdx - 1] : null;
@@ -131,12 +138,12 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-1.5 lg:ml-auto" role="group" aria-label="圖層">
-        {LAYERS.filter(([t]) => (d.points || []).some((p) => tagOf(p) === t)).map(([t, name]) => {
+        {layers.filter(([t]) => (d.points || []).some((p) => tagOf(p) === t)).map(([t, name]) => {
           const on = !off.includes(t);
           return (
             <button key={t} type="button" aria-pressed={on} onClick={() => setOff(on ? [...off, t] : off.filter((x) => x !== t))}
               className={cn("flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm", on ? "bg-background font-medium" : "text-muted-foreground line-through opacity-60")}>
-              <span className={cn("h-[3px] w-5 rounded-full", CHIP[t])} aria-hidden />{name} <span className="font-normal text-muted-foreground">{total(t)} 次</span>
+              <span className={cn("h-[3px] w-5 rounded-full", CHIP[t])} aria-hidden />{name} <span className="font-normal text-muted-foreground">{total(t)} {unit}</span>
             </button>
           );
         })}
@@ -155,7 +162,7 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
       <div className={cn(wide && "lg:grid lg:grid-cols-2 lg:items-start")}>
       <div ref={wrap} className="min-w-0">
       {mode === "street" ? (
-        <Suspense fallback={<div className="aspect-[960/384] w-full animate-pulse bg-muted" />}><StreetMap points={shown} tagOf={tagOf} /></Suspense>
+        <Suspense fallback={<div className="aspect-[960/384] w-full animate-pulse bg-muted" />}><StreetMap points={shown} tagOf={tagOf} unit={unit} /></Suspense>
       ) : (
       <ZoomPan className="aspect-[960/384] w-full" max={MAX_ZOOM} apply={false} onView={setView}>
       <svg viewBox={`${view.x * W} ${view.y * H} ${W / k} ${H / k}`} className="block h-auto w-full" role="img" aria-label="敲門的來源在世界地圖上的位置">
@@ -187,14 +194,14 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
           return (
             <circle key={keyOf(p)} cx={xy[0]} cy={xy[1]} r={r} className={`${DOT[tag]} cursor-pointer opacity-90 hover:opacity-100`}
               stroke={sel && keyOf(sel) === keyOf(p) ? "currentColor" : "white"} strokeWidth={(sel && keyOf(sel) === keyOf(p) ? 2.5 : 1.5) / k} onClick={() => setSel(sel && keyOf(sel) === keyOf(p) ? null : p)}>
-              <title>{`${p.city || ""} ${p.country || ""}・${p.n} 次・${p.orgs.join("、")}`}</title>
+              <title>{`${p.city || ""} ${p.country || ""}・${p.n} ${unit}・${p.orgs.join("、")}`}</title>
             </circle>
           );
         })}
         {sel && (() => {
           const xy = proj([sel.lon, sel.lat]);
           if (!xy) return null;
-          const text = `${sel.city || sel.country || "不知道"}・${sel.ips} 個 IP・${sel.n} 次`;
+          const text = `${sel.city || sel.country || "不知道"}・${intel ? `${sel.n} 個 IP` : `${sel.ips} 個 IP・${sel.n} 次`}`;
           const w = [...text].reduce((a, ch) => a + (ch.charCodeAt(0) > 255 ? 13 : 7.5), 0) + 20;
           const sc = u / k; // 標籤裡 1 單位 = 地圖上幾單位
           const r = ((5 + 11 * Math.sqrt(sel.n / max)) * Math.max(1, u * 0.7) / Math.sqrt(k)) / sc;
@@ -223,15 +230,16 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
             <button type="button" onClick={() => setSel(null)} className="ml-auto text-sm text-muted-foreground hover:text-foreground">關掉</button>
           </div>
           <dl className={cn("mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm", !wide && "sm:grid-cols-4")}>
-            <div><dt className="text-xs text-muted-foreground">次數{day ? `（${md(day)}）` : ""}</dt><dd className="font-semibold tabular-nums">{sel.n} 次</dd></div>
-            <div><dt className="text-xs text-muted-foreground">IP</dt><dd className="font-semibold tabular-nums">{sel.ips} 個</dd></div>
-            <div><dt className="text-xs text-muted-foreground">最後一次</dt><dd className="font-semibold tabular-nums">{sel.last ? when(sel.last) : "—"}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">處理結果</dt><dd className="font-semibold">{sel.banned ? `都擋下・所屬單位被封鎖 ${sel.banned} 次` : "都擋下"}</dd></div>
+            {!intel && <div><dt className="text-xs text-muted-foreground">次數{day ? `（${md(day)}）` : ""}</dt><dd className="font-semibold tabular-nums">{sel.n} 次</dd></div>}
+            <div><dt className="text-xs text-muted-foreground">IP{intel && day ? `（${md(day)}）` : ""}</dt><dd className="font-semibold tabular-nums">{intel ? sel.n : sel.ips} 個</dd></div>
+            {intel && tagOf(sel) !== "knock" && <div><dt className="text-xs text-muted-foreground">在誘餌試了</dt><dd className="font-semibold tabular-nums">{sel.tries || 0} 次</dd></div>}
+            {(!intel || sel.last) && <div><dt className="text-xs text-muted-foreground">最後一次</dt><dd className="font-semibold tabular-nums">{sel.last ? when(sel.last) : "—"}</dd></div>}
+            <div><dt className="text-xs text-muted-foreground">處理結果</dt><dd className="font-semibold">{intel ? RESULT[tagOf(sel)] : sel.banned ? `都擋下・所屬單位被封鎖 ${sel.banned} 次` : "都擋下"}</dd></div>
           </dl>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
             單位：{sel.orgs.join("、") || "不知道"}
             {!!sel.cats?.length && <>・在試：{sel.cats.map((c) => CAT[c] || c).join("、")}</>}
-            {!!sel.paths?.length && <>・試過的網址：<span className="break-all">{sel.paths.join("、")}</span></>}
+            {!!sel.paths?.length && <>・{intel ? (tagOf(sel) === "knock" ? "敲的埠" : "碰了") : "試過的網址"}：<span className="break-all">{sel.paths.join("、")}</span></>}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm">
             {(sel.ip_list || []).map((ip) => (
@@ -256,8 +264,8 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
                   <span className="w-4 shrink-0 text-xs tabular-nums text-muted-foreground">{i + 1}</span>
                   <span className={cn("size-2.5 shrink-0 rounded-full", CHIP[tagOf(p)])} aria-hidden />
                   <span className="w-36 shrink-0 truncate font-medium sm:w-44">{[p.city, p.country].filter(Boolean).join("・") || "不知道"}</span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.orgs.join("、")}{p.ips > 1 ? `（${p.ips} 個 IP）` : ""}</span>
-                  <span className="shrink-0 tabular-nums">{p.n} 次</span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.orgs.join("、")}{!intel && p.ips > 1 ? `（${p.ips} 個 IP）` : ""}</span>
+                  <span className="shrink-0 tabular-nums">{p.n} {unit}</span>
                 </button>
               </li>
             ))}
@@ -267,7 +275,7 @@ export default function GuardMap({ days, onEvidence, wide }: { days: number; onE
       </div>
       </div>
       <WhatIs label="綠點是家裡・怎麼看？">
-        <p>線從來源連到家裡（綠點），越粗、點越大表示次數越多；全部都被擋下了，沒有進來。上面的圖層可以一層一層關掉，「時間回放」可以只看某一天。點圓點或排行看是誰、試了什麼。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍；放大後點陣會換成海岸線，越放大越細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區和這個網站的位址（它規定要帶）。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。IP 位置在樹莓派上查，不會送出去。</p>
+        <p>線從來源連到家裡（綠點），越粗、點越大表示{intel ? "IP" : "次數"}越多；{intel ? <>這裡是誘餌的訪客和敲路由器的人，不是碰到真正 App 的人（那張在「外面的人」）。紅色「進到假系統」進的是假的，不是家裡。{!!d.hidden && `點太多，IP 最少的 ${d.hidden} 個地點沒有畫。`}</> : "全部都被擋下了，沒有進來。"}上面的圖層可以一層一層關掉，「時間回放」可以只看某一天。點圓點或排行看是誰、試了什麼。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍；放大後點陣會換成海岸線，越放大越細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區和這個網站的位址（它規定要帶）。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。IP 位置在樹莓派上查，不會送出去。</p>
       </WhatIs>
       {/* DB-IP 的授權要求標出處：一直顯示 */}
       <p className="px-4 pb-2.5 text-right text-[11px] text-muted-foreground sm:px-5"><a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline">IP Geolocation by DB-IP</a></p>
