@@ -357,7 +357,7 @@ class Machines:
                 out.append({"id": i, "name": m["name"], "os": m["os"], "at": m["at"], "added": m["added"], "checkup": [{**x, "keep": x["id"] in (m.get("keep") or {})} for x in checkup.look(m["os"], f, self._reach(m))] if m["at"] else [],
                             "late": bool(m["os"] == "linux" and m["at"] and now - m["at"] > SILENT),
                             "events": sorted((e for e in m["events"] if self.is_open(e) or now - e["t"] < 14 * 86400), key=lambda e: (not self.is_open(e), -e["t"]))[:20],
-                            "facts": {k: f.get(k) for k in ("ver", "av", "fw", "rdp", "updates", "ports", "admins", "users", "auto", "containers", "keys", "logins", "busy")}})
+                            "facts": {k: f.get(k) for k in ("ver", "kernel", "av", "fw", "rdp", "updates", "ports", "admins", "users", "auto", "containers", "keys", "logins", "busy")}})
         return sorted(out, key=lambda m: m["name"])
 
     def events(self, since: float) -> list[tuple[str, dict[str, Any]]]:

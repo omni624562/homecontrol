@@ -242,3 +242,53 @@ def test_app_gives_no_personal_flows(mod, monkeypatch):  # noqa: F811
     devs = {d["mac"]: d["personal"] for d in c.get("/api/bridge/context", headers=h).json()["devs"]}
     assert devs == {"00:11:22:33:44:55": True, "00:62:6E:92:3B:C7": False, "EA:1C:F4:0C:26:B4": True, "B0:3C:DC:D9:C2:4A": True}
     assert paired(mod, HOME)[0].get("/api/bridge/flows").status_code == 403
+
+
+# ---- Linux 核心：自動比對版本 ----
+
+REUSEPORT = {"containers": {"cna": {"affected": [
+    {"defaultStatus": "unaffected", "versions": [{"version": "abc", "lessThan": "def", "status": "affected", "versionType": "git"}]},
+    {"defaultStatus": "affected", "versions": [{"version": "4.5", "status": "affected"}, {"version": "0", "lessThan": "4.5", "status": "unaffected", "versionType": "semver"},
+        *({"version": a, "lessThanOrEqual": b, "status": "unaffected", "versionType": "semver"} for a, b in (("5.10.259", "5.10.*"), ("5.15.210", "5.15.*"), ("6.12.94", "6.12.*"))),
+        {"version": "7.1", "lessThanOrEqual": "*", "status": "unaffected", "versionType": "original_commit_for_fix"}]}]}}}
+
+
+def test_judge_kernel():
+    r = kev.fixed_ranges(REUSEPORT)
+    j = lambda k: kev.judge(k, r)  # noqa: E731
+    assert j("6.12.119+rpt-rpi-v8") == ("fixed", None) and j("6.12.94") == ("fixed", None) and j("4.4.38") == ("fixed", None) and j("7.2.0") == ("fixed", None)
+    assert j("5.15.199-tegra") == ("open", "5.15.210") and j("6.12.93+rpt") == ("open", "6.12.94")
+    assert j("6.13.2") == ("open", None)  # 沒有修正的系列
+    for k in ("5.15.0-217-generic", None, "", "tegra"):  # 發行版自己補的：版本看不出來
+        assert j(k)[0] == "unknown"
+    assert kev.judge("6.12.119", [])[0] == "unknown"
+    assert kev.fixed_ranges({"containers": {"cna": {"affected": [{"versions": [{"version": "kernel 5.17 rc8", "status": "affected"}]}]}}}) == [] and kev.fixed_ranges({}) == []
+
+
+def test_linux_listed_only_where_open(tmp_path):
+    k = kev.Kev(tmp_path)
+    now = time.time()
+    r = kev.fixed_ranges(REUSEPORT)
+    k.update([v("Linux", "Kernel", "CVE-2026-1000")], [], now)
+    pi, jet = ("樹莓派", "6.12.119+rpt-rpi-v8"), ("Jetson", "5.15.199-tegra")
+    assert k.want_fix(now) == ["CVE-2026-1000"]
+    assert [w["state"] for w in k.status(now, [pi, jet])["gear"][0]["where"]] == ["unknown", "unknown"]  # 還沒查到：照樣列
+    k.set_fix("CVE-2026-1000", r, now)
+    assert k.want_fix(now) == [] and k.want_fix(now + 8 * 86400) == ["CVE-2026-1000"]
+    k = kev.Kev(tmp_path)
+    assert k.status(now, [pi])["gear"] == [] and k.status(now, [pi])["clear"] == 1
+    w = k.status(now, [pi, jet])["gear"][0]["where"]
+    assert [(x["name"], x["state"], x["need"]) for x in w] == [("樹莓派", "fixed", None), ("Jetson", "open", "5.15.210")]
+    for c in ("CVE-2026-1001", "CVE-2026-1002"):
+        k.set_fix(c, r if c.endswith("1") else [], now)
+    new = [v("Linux", "Kernel", c) for c in ("CVE-2026-1000", "CVE-2026-1001")]
+    assert k.update(new, [], now, [pi]) == []  # 都修好了：不吵
+    k.s["seen"].remove("CVE-2026-1001")
+    n = k.update(new, [], now, [pi, jet])
+    assert len(n) == 1 and "Jetson" in n[0][0] and "5.15.210" in n[0][1] and "樹莓派" not in n[0][1]
+    assert len(k.update([*new, v("Linux", "Kernel", "CVE-2026-1002")], [], now, [pi])) == 1  # 看不出來的還是講
+
+
+def test_fetch_fix_only_takes_cve_ids(monkeypatch):
+    monkeypatch.setattr(kev.urllib.request, "urlopen", lambda *a, **k: pytest.fail("不該連出去"))
+    assert kev.fetch_fix("../../x") == []

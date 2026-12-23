@@ -4,6 +4,7 @@
 - gear 設備：路由器、插座、攝影機、NAS、交換器、Jetson、樹莓派上的服務。新的會通知
 - pc 電腦和手機：Windows、Android、Chrome… 幾乎每週都有，開著自動更新就好，只列出來、不通知
 型號對得上（例如 RT-AX86U）才說「就是你家的」；只有廠牌對得上的說「看一下型號」。
+Linux 核心：拿每台的版本跟 kernel.org 公布的「哪一版修好」比，每台都修好的不列、不通知。
 """
 from __future__ import annotations
 
@@ -37,6 +38,61 @@ RULES: list[tuple[str, str, str, str, str]] = [
 ]
 
 
+LINUX = "樹莓派、Jetson 的 Linux"
+CVE_URL = "https://cveawg.mitre.org/api/cve/"
+FIX_KEEP = 7 * 86400  # 之後別的版本也可能補上修正：一星期重查一次
+
+
+def _ver(text: Any) -> tuple[int, int, int] | None:
+    m = re.match(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", str(text or ""))
+    return (int(m[1]), int(m[2] or 0), int(m[3] or 0)) if m else None
+
+
+def fixed_ranges(d: dict[str, Any]) -> list[list[str]]:
+    """CVE 的公開資料 → 沒問題的版本範圍 [[從, 到, 含不含]]。不是 kernel.org 寫的（舊的）看不出來，回空的。"""
+    out = []
+    for a in ((d.get("containers") or {}).get("cna") or {}).get("affected") or []:
+        if a.get("defaultStatus") != "affected":
+            continue
+        for x in a.get("versions") or []:
+            end, incl = x.get("lessThanOrEqual") or x.get("lessThan"), "lessThanOrEqual" in x
+            if x.get("status") == "unaffected" and _ver(x.get("version")) and re.fullmatch(r"\*|\d+(\.\d+)*(\.\*)?", str(end or "")):
+                out.append([str(x["version"])[:20], str(end)[:20], "1" if incl else ""])
+    return out
+
+
+def judge(kernel: str | None, ranges: list[list[str]]) -> tuple[str, str | None]:
+    """這個核心修好了沒 → ("fixed"｜"open"｜"unknown", 同一個系列要到哪一版)。
+    5.15.0-217 這種（Ubuntu、舊的 Debian）是自己把修正補回去的，版本號碼看不出來。"""
+    v = _ver(kernel)
+    if not v or not ranges or re.match(r"\d+\.\d+\.0-\d", kernel or ""):
+        return "unknown", None
+    need = None
+    for a, b, incl in ranges:
+        lo = _ver(a) or (0, 0, 0)
+        if b == "*":
+            ok = True
+        elif b.endswith(".*"):
+            n = [int(x) for x in b[:-2].split(".")]
+            ok = list(v[:len(n)]) == n
+            if ok and v < lo:
+                need = a
+        else:
+            hi = _ver(b) or (0, 0, 0)
+            ok = v <= hi if incl else v < hi
+        if ok and v >= lo:
+            return "fixed", None
+    return "open", need
+
+
+def fetch_fix(cve: str) -> list[list[str]]:
+    if not re.fullmatch(r"CVE-\d{4}-\d{4,7}", cve):
+        return []
+    req = urllib.request.Request(CVE_URL + cve, headers={"User-Agent": "homehub-sechub"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return fixed_ranges(json.loads(r.read(3_000_000)))
+
+
 def match(v: dict[str, Any], models: list[str]) -> dict[str, Any] | None:
     """清單上的一筆 → 家裡的哪個東西；沒有就 None。models：家裡的型號（RT-BE92U、HS105…）。"""
     vendor, product = str(v.get("vendorProject") or ""), str(v.get("product") or "")
@@ -63,7 +119,7 @@ def fetch() -> list[dict[str, Any]]:
 class Kev:
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "kev.json"
-        self.s: dict[str, Any] = {"at": 0, "total": 0, "items": [], "done": [], "seen": None}
+        self.s: dict[str, Any] = {"at": 0, "total": 0, "items": [], "done": [], "seen": None, "fix": {}}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
         except (OSError, ValueError):
@@ -75,7 +131,22 @@ class Kev:
         os.chmod(tmp, 0o600)
         tmp.replace(self.path)
 
-    def update(self, vulns: list[dict[str, Any]], models: list[str], now: float) -> list[tuple[str, str, str]]:
+    # ---- Linux：每台修好了沒 ----
+    def want_fix(self, now: float, items: list[dict[str, Any]] | None = None) -> list[str]:
+        """還要去查「哪一版修好」的 CVE（一年內的 Linux 核心）。"""
+        year = time.strftime("%Y-%m-%d", time.localtime(now - 365 * 86400))
+        ids = [i["id"] for i in (self.s["items"] if items is None else items) if i["gear"] == LINUX and str(i["added"]) >= year]
+        return [c for c in ids if now - (self.s["fix"].get(c) or {}).get("t", 0) > FIX_KEEP][:30]
+
+    def set_fix(self, cve: str, ranges: list[list[str]], now: float) -> None:
+        self.s["fix"][cve] = {"t": round(now), "r": ranges}
+        self.save()
+
+    def where(self, cve: str, hosts: list[tuple[str, str | None]]) -> list[dict[str, Any]]:
+        r = (self.s["fix"].get(cve) or {}).get("r") or []
+        return [{"name": n, "kernel": ".".join(map(str, _ver(k))) if _ver(k) else None, **dict(zip(("state", "need"), judge(k, r)))} for n, k in hosts]
+
+    def update(self, vulns: list[dict[str, Any]], models: list[str], now: float, hosts: list[tuple[str, str | None]] = ()) -> list[tuple[str, str, str]]:
         """對一次；回傳要發的通知。第一次只列出來（都是以前的），不通知。"""
         items = [m for v in vulns if (m := match(v, models))]
         first = self.s["seen"] is None
@@ -84,7 +155,16 @@ class Kev:
         self.s.update(at=round(now), total=len(vulns), seen=sorted({i["id"] for i in items}), items=sorted(items, key=lambda i: str(i["added"]), reverse=True)[:150])
         self.save()
         out = []
-        for i in fresh[:3]:
+        for i in fresh:
+            w = self.where(i["id"], list(hosts)) if i["gear"] == LINUX else []
+            if w and all(x["state"] == "fixed" for x in w):
+                continue
+            if len(out) == 3:
+                break
+            if any(x["state"] == "open" for x in w):
+                names = "、".join(f"{x['name']}（{x['kernel']}{'，要 ' + x['need'] + ' 以上' if x['need'] else ''}）" for x in w if x["state"] == "open")
+                out.append((f"Linux 有正在被攻擊的漏洞，{next(x['name'] for x in w if x['state'] == 'open')} 還沒修", f"{i['id']}：{names}。有更新就更新；廠商還沒出的話先等。細節在資安中心「家裡的裝置」。", "high"))
+                continue
             head = f"你家的 {i['model']} 有正在被攻擊的漏洞" if i["model"] else f"{i['gear']}有正在被攻擊的漏洞"
             out.append((head, f"{i['id']}（{i['product']}）。" + ("到它的管理頁更新韌體；還沒有更新的話，先不要讓它從外面連得到。" if i["model"] else "看一下家裡的型號和版本有沒有在裡面，有更新就更新。") + "細節在資安中心「家裡的裝置」。",
                         "urgent" if i["model"] else "high"))
@@ -97,11 +177,16 @@ class Kev:
         self.save()
         return True
 
-    def status(self, now: float | None = None) -> dict[str, Any]:
+    def status(self, now: float | None = None, hosts: list[tuple[str, str | None]] = ()) -> dict[str, Any]:
         now = now or time.time()
         year = time.strftime("%Y-%m-%d", time.localtime(now - 365 * 86400))
         items = [{**i, "done": i["id"] in self.s["done"]} for i in self.s["items"]]
         gear = [i for i in items if i["kind"] == "gear" and (i["model"] or not i["others"])]  # 講明是別的型號的不列
-        return {"at": self.s["at"] or None, "total": self.s["total"], "gear": [i for i in gear if i["model"] or str(i["added"]) >= year],
+        show = [i for i in gear if i["model"] or str(i["added"]) >= year]
+        for i in show:
+            if i["gear"] == LINUX and hosts:
+                i["where"] = self.where(i["id"], list(hosts))
+        clear = [i for i in show if i.get("where") and all(x["state"] == "fixed" for x in i["where"])]
+        return {"at": self.s["at"] or None, "total": self.s["total"], "gear": [i for i in show if i not in clear], "clear": len(clear),
                 "pc": [i for i in items if i["kind"] == "pc" and str(i["added"]) >= time.strftime("%Y-%m-%d", time.localtime(now - 30 * 86400))],
                 "old": len([i for i in gear if not i["model"] and str(i["added"]) < year])}

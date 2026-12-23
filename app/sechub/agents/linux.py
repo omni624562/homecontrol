@@ -127,7 +127,7 @@ def collect():
     miners, busy = procs()
     dk = run("docker", "ps", "--format", "{{.Names}}")
     ver = re.search(r'PRETTY_NAME="?([^"\n]+)', read("/etc/os-release") or "")
-    return {"ver": ver.group(1) if ver else "Linux", "ports": ports(), "logins": logins(), "users": users(), "admins": admins(), "keys": keys(), "auto": auto(),
+    return {"ver": ver.group(1) if ver else "Linux", "kernel": os.uname().release, "ports": ports(), "logins": logins(), "users": users(), "admins": admins(), "keys": keys(), "auto": auto(),
             "containers": None if dk is None else dk.split(), "miners": miners, "busy": busy, "updates": updates()}
 
 
