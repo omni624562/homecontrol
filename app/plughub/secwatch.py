@@ -68,6 +68,8 @@ PC_EVERY = 3600
 PC_KEEP_DAYS = 21
 # 路由器（華碩 AiProtection，趨勢科技）自己擋下的事件：危險網站、雙向 IPS、受感染裝置。只讀它的紀錄資料庫
 AIP_DB = "/jffs/.sys/AiProtectionMonitor/AiProtectionMonitor.db"
+# 2026-12 起 RT-BE92U 的韌體（Merlin 3006.102.10）換成 Ark 引擎：另一個資料庫、欄位和類別編號都不一樣
+ARK_DB = "/jffs/.sys/ARKMON/ArkMon.db"
 AIP_EVERY = 900
 AIP_FIRST = 30 * 86400  # 第一次：最近 30 天只拿來算統計，不記成紀錄（以前的已經看過了）
 AIP_TYPES = {"1": "受感染裝置的連線", "2": "危險網站", "3": "外面的攻擊（雙向 IPS）"}
@@ -247,11 +249,35 @@ def parse_router_logins(text: str, now: float) -> list[dict[str, Any]]:
     return out
 
 
+def aip_cmd(since: int) -> str:
+    """哪個資料庫在就讀哪個；新的那種每行前面加 ark|。"""
+    tail = f"from monitor where timestamp > {since} order by timestamp limit 20000"
+    return (f'if [ -f {ARK_DB} ]; then sqlite3 -readonly {ARK_DB} "select \'ark\',timestamp,type,mac,src,ct_type,domain {tail}"; '
+            f'else sqlite3 -readonly {AIP_DB} "select timestamp,type,mac,src,dst,id,dir,cat_id,severity {tail}"; fi')
+
+
+def _parse_ark(f: list[str]) -> dict[str, Any] | None:
+    """新引擎的一筆（ark|timestamp|type|mac|src|ct_type|domain）→ 跟以前一樣的欄位。
+    類別 1 是危險網站（從舊資料轉過去的對得出來）；2、3 是擋廣告、擋追蹤，不記；其他當成擋下的攻擊。"""
+    if len(f) < 7 or not f[1].isdigit() or f[2] in ("2", "3"):
+        return None
+    base = {"t": int(f[1]), "mac": f[3].lower(), "id": f[5], "sev": ""}
+    if f[2] == "1":
+        return {**base, "type": "2", "src": f[4], "dst": f[6]}
+    ends = [x for x in (f[4], f[6]) if x]
+    out = next((x for x in ends if _OUT_IP.fullmatch(x)), None)
+    return {**base, "type": "3", "src": out or (ends[0] if ends else "看不出來源"), "dst": next((x for x in ends if x != out and x.startswith(LAN)), "")}
+
+
 def parse_aip(text: str) -> list[dict[str, Any]]:
-    """sqlite3 輸出（timestamp|type|mac|src|dst|id|dir|cat_id|severity）→ 一筆一筆。"""
+    """sqlite3 輸出（timestamp|type|mac|src|dst|id|dir|cat_id|severity，或新引擎的）→ 一筆一筆。"""
     out = []
     for ln in text.splitlines():
         f = ln.split("|")
+        if f[0] == "ark":
+            if x := _parse_ark(f):
+                out.append(x)
+            continue
         if len(f) < 9 or not f[0].isdigit():
             continue
         out.append({"t": int(f[0]), "type": f[1], "mac": f[2].lower(), "src": f[3], "dst": f[4], "id": f[5], "sev": f[8]})
@@ -984,9 +1010,12 @@ class SecWatch:
         st = self.s["aip"]
         first = not st.get("last")
         since = int(time.time() - AIP_FIRST) if first else int(st["last"])
-        cmd = f'sqlite3 -readonly {AIP_DB} "select timestamp,type,mac,src,dst,id,dir,cat_id,severity from monitor where timestamp > {since} order by timestamp limit 20000"'
         try:
-            rows = parse_aip(await r.run_cmd(cmd, timeout=60))
+            rows = parse_aip(await r.run_cmd(aip_cmd(since), timeout=60))
+            bare = [x for x in rows if x["type"] == "3" and not x["dst"]]  # 新引擎只給網卡：查它現在的 IP
+            where = {m.lower(): ip for ip, m in self.hub.netwatch.ip_macs().items()} if bare else {}
+            for x in bare:
+                x["dst"] = where.get(x["mac"]) or x["mac"]
             self.aip_error = None
         except Exception as err:  # noqa: BLE001
             self.aip_error = str(err)[:200]

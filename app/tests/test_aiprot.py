@@ -93,3 +93,33 @@ def test_ips_on_pi_is_expected_not_port_forward_mistake():
     w.hub_ips = lambda: []
     w._aip_record({**g, "dst": "10.0.2.99"})
     assert "檢查路由器的連接埠轉送" in got[0][0]
+
+
+ARK = """ark|1796800200|1|00:15:5D:02:89:03||40|fozekikikiminu.com
+ark|1796800300|2|00:15:5D:02:89:03||0|ads.example
+ark|1796800400|1|A8:E2:91:D9:A6:F3||40|donate.v2.xmrig.com
+ark|1796800500|4|2C:CF:67:26:F7:22|79.124.49.134|7|
+ark|1796800600|4|2C:CF:67:26:F7:22|10.0.2.77|7|45.61.187.99
+ark|x|1
+"""
+
+
+def test_new_engine_format():
+    rows = sw.parse_aip(ARK)
+    assert [(r["type"], r["src"], r["dst"]) for r in rows] == [("2", "", "fozekikikiminu.com"), ("2", "", "donate.v2.xmrig.com"), ("3", "79.124.49.134", ""), ("3", "45.61.187.99", "10.0.2.77")]
+    assert {g["what"] for g in sw.aip_groups(rows)} == {"site", "miner", "ips"}  # 危險網站不能變成「受感染」
+
+
+def test_new_engine_finds_device_ip(tmp_path):
+    w = _sw(tmp_path)
+    w.hub.netwatch.ip_macs = lambda: {"10.0.2.99": "3C:6D:66:1E:B0:55"}
+    w.s["aip"]["last"] = 1
+    w.hub.router.out = "ark|1796800500|4|3C:6D:66:1E:B0:55|79.124.49.134|7|\n"
+    asyncio.run(w._aiprot())
+    f, = w.s["findings"]
+    assert "Jetson" in f["title"] and "10.0.2.99" in f["detail"] and "79.124.49.134" in f["detail"] and w.aip_error is None
+
+
+def test_reads_whichever_database_exists():
+    c = sw.aip_cmd(5)
+    assert c.startswith(f"if [ -f {sw.ARK_DB} ]") and sw.AIP_DB in c and c.count("timestamp > 5") == 2
