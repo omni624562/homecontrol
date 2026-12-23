@@ -33,88 +33,468 @@ SIMPLE = {
     "free": "               total        used        free      shared  buff/cache   available\nMem:         4026076      902112      812344        1204     2311620     2911204\nSwap:              0           0           0",
     "df": "Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/vda1       40581564 9120404  31444776  23% /",
     "lscpu": "Architecture:            x86_64\nCPU(s):                  2\nModel name:              Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
+    "ifconfig": "eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n        inet 172.31.14.22  netmask 255.255.240.0  broadcast 172.31.15.255\n        ether 06:3a:91:5c:22:e8  txqueuelen 1000  (Ethernet)",
     "crontab": "no crontab for root", "history": "", "last": "wtmp begins Mon Nov  2 06:25:01 2026",
 }
 # 這些只當作成功、什麼都不說（什麼都沒做）
 QUIET = {"cd", "export", "unset", "set", "chmod", "chown", "chattr", "mkdir", "rm", "mv", "cp", "touch", "kill", "pkill", "killall", "sleep",
          "nohup", "sync", "ulimit", "iptables", "systemctl", "service", "enable", "system", "shell", "sh", "bash", "su", "true", "history", "dd", "passwd", "chpasswd"}
 MAX_CMD = 500
-MAX_PARTS = 20
-_SPLIT = re.compile(r"\s*(?:;|&&|\|\||\n)\s*")
+MAX_STEPS = 200  # 一行最多做幾步：函式自己叫自己、fork bomb 這類的到這裡就停
+MAX_OUT = 4000
 _URL_HOST = re.compile(r"(?:https?|ftp)://([^/\s:'\"]+)", re.I)
+_FUNC = re.compile(r"^\s*(?:function\s+)?([^\s(){}'\"$]+)\s*\(\s*\)\s*\{(.*)\}\s*$", re.S)
+_DIRS = {"/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/mnt", "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/usr/bin", "/var", "/var/log",
+         "/var/run", "/var/tmp", "/var/www", "/home/ubuntu", "~"}
 
 
-def _echo(arg: str) -> str:
-    esc = bool(re.match(r"-\w*e", arg))
-    arg = re.sub(r"^(?:-[neE]+\s+)+", "", arg).split(">", 1)[0].strip()
-    if len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in "'\"":
-        arg = arg[1:-1]
-    if esc:
-        arg = re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), arg)
-        arg = re.sub(r"\\0?([0-7]{3})", lambda m: chr(int(m.group(1), 8) & 0x7F), arg)
-    return arg
+class _Stop(Exception):
+    """步數用完，或太深。"""
 
 
-def _one(cmd: str) -> str:
-    words = cmd.split()
-    if not words:
+class _Ctx:
+    """一行指令的狀態（只有文字）：參數、變數、函式、上一個指令成不成功。"""
+
+    def __init__(self) -> None:
+        self.steps = 0
+        self.args: list[str] = []
+        self.vars = {"HOME": "/root", "USER": "root", "SHELL": "/bin/bash", "PWD": "/root", "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOSTNAME": HOST}
+        self.funcs: dict[str, str] = {}
+        self.ok = True
+
+    def step(self) -> None:
+        self.steps += 1
+        if self.steps > MAX_STEPS:
+            raise _Stop
+
+
+# ---------- 算數學：自己一個字一個字看，只有整數和 + - * / % ( ) ----------
+
+def calc(expr: str) -> int | None:
+    """$((…)) 裡的算式 → 整數（64 位元，超過會繞回來，跟真的 shell 一樣）；看不懂、太長就 None。"""
+    toks = re.findall(r"\d+|[-+*/%()]|\S", expr)
+    if len(expr) > 200 or any(not (t.isdigit() and len(t) <= 18 or t in "+-*/%()") for t in toks) or not toks:
+        return None
+    pos = 0
+
+    def wrap(n: int) -> int:
+        return (n + 2 ** 63) % 2 ** 64 - 2 ** 63
+
+    def atom(depth: int) -> int:
+        nonlocal pos
+        t = toks[pos] if pos < len(toks) else ""
+        pos += 1
+        if depth > 30:
+            raise ValueError
+        if t.isdigit():
+            return int(t)
+        if t in ("-", "+"):
+            v = atom(depth + 1)
+            return -v if t == "-" else v
+        if t == "(":
+            v = total(depth + 1)
+            if pos >= len(toks) or toks[pos] != ")":
+                raise ValueError
+            pos += 1
+            return v
+        raise ValueError
+
+    def product(depth: int) -> int:
+        nonlocal pos
+        v = atom(depth)
+        while pos < len(toks) and toks[pos] in ("*", "/", "%"):
+            op = toks[pos]
+            pos += 1
+            w = atom(depth)
+            if op == "*":
+                v = wrap(v * w)
+            elif w == 0:
+                raise ValueError
+            else:  # shell 的除法往 0 靠
+                q = abs(v) // abs(w) * (1 if (v < 0) == (w < 0) else -1)
+                v = q if op == "/" else v - q * w
+        return v
+
+    def total(depth: int) -> int:
+        nonlocal pos
+        v = product(depth)
+        while pos < len(toks) and toks[pos] in ("+", "-"):
+            op = toks[pos]
+            pos += 1
+            w = product(depth)
+            v = wrap(v + w if op == "+" else v - w)
+        return v
+    try:
+        v = total(0)
+    except ValueError:
+        return None
+    return v if pos == len(toks) else None
+
+
+# ---------- 看懂引號、變數、分號、管線（都只是切文字）----------
+
+def _close(s: str, i: int, op: str, cl: str) -> int:
+    """s[i] 是開括號：找對應的關括號（引號裡的不算）；找不到就到最後。"""
+    depth, q = 0, ""
+    while i < len(s):
+        c = s[i]
+        if q:
+            if c == "\\" and q == '"':
+                i += 1
+            elif c == q:
+                q = ""
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            q = c
+        elif c == op:
+            depth += 1
+        elif c == cl:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(s)
+
+
+def _split(s: str) -> list[tuple[str, list[str]]]:
+    """一行 → [(前面的連接符號, [管線的每一段])]。引號、$( )、{ } 裡面的不切。"""
+    out: list[tuple[str, list[str]]] = [("", [""])]
+    i, q = 0, ""
+    while i < len(s):
+        c = s[i]
+        two = s[i:i + 2]
+        if q:
+            out[-1][1][-1] += c
+            if c == "\\" and q == '"' and i + 1 < len(s):
+                out[-1][1][-1] += s[i + 1]
+                i += 1
+            elif c == q:
+                q = ""
+        elif c == "\\" and i + 1 < len(s):
+            out[-1][1][-1] += two
+            i += 1
+        elif c in "'\"":
+            q = c
+            out[-1][1][-1] += c
+        elif two == "$(" or c == "{":
+            j = _close(s, i + 1 if two == "$(" else i, "(" if two == "$(" else "{", ")" if two == "$(" else "}")
+            out[-1][1][-1] += s[i:j + 1]
+            i = j
+        elif two in ("&&", "||"):
+            out.append((two, [""]))
+            i += 1
+        elif c in ";\n" or (c == "&" and s[i - 1:i] != ">"):
+            out.append((";", [""]))
+        elif c == "|":
+            out[-1][1].append("")
+        else:
+            out[-1][1][-1] += c
+        i += 1
+    return [(op, seg) for op, seg in out if any(x.strip() for x in seg)]
+
+
+def _dollar(s: str, i: int, ctx: _Ctx) -> tuple[str, int]:
+    """s[i] 是 $：回傳換成什麼、下一個位置。"""
+    if s.startswith("$((", i):
+        j = _close(s, i + 1, "(", ")")
+        inner = re.sub(r"\$?\b([A-Za-z_]\w*)", lambda m: ctx.vars.get(m.group(1), "0"), s[i + 3:j - 1])
+        v = calc(inner)
+        return ("" if v is None else str(v)), j + 1
+    if s.startswith("$(", i):
+        j = _close(s, i + 1, "(", ")")
+        return _run(s[i + 2:j], ctx)[0].rstrip("\n"), j + 1
+    m = re.compile(r"\$(?:\{(\w+)\}|([A-Za-z_]\w*)|([0-9#$?@*!]))").match(s, i)
+    if not m:
+        return "$", i + 1
+    k = m.group(1) or m.group(2) or m.group(3)
+    if k == "$":
+        v = "1190"
+    elif k == "#":
+        v = str(len(ctx.args))
+    elif k == "?":
+        v = "0" if ctx.ok else "1"
+    elif k in ("@", "*"):
+        v = " ".join(ctx.args)
+    elif k == "0":
+        v = "bash"
+    elif k.isdigit():
+        v = ctx.args[int(k) - 1] if int(k) <= len(ctx.args) else ""
+    else:
+        v = ctx.vars.get(k, "")
+    return v, m.end()
+
+
+def _words(s: str, ctx: _Ctx) -> tuple[list[str], bool, bool]:
+    """一段指令 → (每個字, 輸出有沒有被導到檔案, 錯誤訊息有沒有被導走)。導向只是記下來，不會寫任何檔案。"""
+    out: list[str] = []
+    cur: str | None = None
+    drop, quiet, skip = False, False, False
+    i = 0
+
+    def flush() -> None:
+        nonlocal cur, skip
+        if cur is not None:
+            if skip:
+                skip = False
+            else:
+                out.append(cur)
+        cur = None
+    while i < len(s) and len(out) < 200:
+        c = s[i]
+        if c.isspace():
+            flush()
+        elif c == "'":
+            j = s.find("'", i + 1)
+            j = len(s) if j < 0 else j
+            cur = (cur or "") + s[i + 1:j]
+            i = j
+        elif c == '"':
+            cur = cur or ""
+            i += 1
+            while i < len(s) and s[i] != '"':
+                if s[i] == "\\" and i + 1 < len(s) and s[i + 1] in '"\\$`':
+                    cur += s[i + 1]
+                    i += 2
+                elif s[i] == "$":
+                    v, i = _dollar(s, i, ctx)
+                    cur += v
+                else:
+                    cur += s[i]
+                    i += 1
+        elif c == "\\" and i + 1 < len(s):
+            cur = (cur or "") + s[i + 1]
+            i += 1
+        elif c == "$":
+            v, i = _dollar(s, i, ctx)
+            if v or cur is not None:
+                cur = (cur or "") + v
+            continue
+        elif c in "<>":
+            fd = cur if cur in ("1", "2") else ""
+            if fd:
+                cur = None
+            else:
+                flush()
+            while i + 1 < len(s) and s[i + 1] in "<>":
+                i += 1
+            m = re.compile(r"&\d").match(s, i + 1)
+            if m:
+                i = m.end() - 1
+                quiet = quiet or (fd == "2" and drop)
+            else:
+                skip = True
+                if c == ">":
+                    drop, quiet = drop or fd != "2", quiet or fd == "2"
+        else:
+            cur = (cur or "") + c
+        i += 1
+    flush()
+    return out, drop, quiet
+
+
+def _escapes(t: str) -> str:
+    t = re.sub(r"\\x([0-9a-fA-F]{1,2})", lambda m: chr(int(m.group(1), 16)), t)
+    t = re.sub(r"\\0?([0-7]{3})", lambda m: chr(int(m.group(1), 8) & 0x7F), t)
+    return t.replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r").replace("\\\\", "\\")
+
+
+def _printf(args: list[str]) -> str:
+    if not args:
         return ""
-    if words[0] in ("sudo", "nohup") and len(words) > 1:
+    fmt, rest = _escapes(args[0]), args[1:]
+    out = ""
+    while len(out) < MAX_OUT:
+        n = len(rest)
+
+        def sub(m: re.Match[str]) -> str:
+            if m.group(0) == "%%":
+                return "%"
+            v = rest.pop(0) if rest else ""
+            return str(calc(v) or 0) if m.group(1) in "di" else v
+        out += re.sub(r"%%|%-?\d{0,3}([sdib])", sub, fmt)
+        if not rest or len(rest) == n:
+            break
+    return out
+
+
+# ---------- 管線後面的小工具：只處理前面給的文字；不拿攻擊者給的正規表示式來用（會被拿來卡住程式）----------
+
+def _filter(name: str, args: list[str], text: str) -> str | None:
+    lines = text.rstrip("\n").split("\n") if text.strip("\n") else []
+    flags = "".join(a[1:] for a in args if a.startswith("-") and not a[1:].isdigit())
+    plain = [a for a in args if not a.startswith("-")]
+    if name in ("grep", "egrep", "fgrep"):
+        pat = re.sub(r"\[(\w)(\w)\]", lambda m: m.group(1) if m.group(1).lower() == m.group(2).lower() else m.group(0), plain[0] if plain else "")
+        tail = pat.endswith(".*")
+        pat = pat.strip("^$").removesuffix(".*").lower()
+        hit = [ln for ln in lines if (pat in ln.lower()) != ("v" in flags)]
+        if "o" in flags:
+            hit = [ln[ln.lower().find(pat):][:None if tail else len(pat)] for ln in hit]
+        if "c" in flags:
+            return f"{len(hit)}\n"
+        lines = hit
+    elif name == "wc":
+        return f"{len(lines) if 'l' in flags else len(text)}\n"
+    elif name in ("head", "tail"):
+        n = next((int(a.lstrip("-n")) for a in args if a.lstrip("-n").isdigit() and len(a) < 6), 10)
+        lines = lines[:n] if name == "head" else lines[-n:] if n else []
+    elif name == "cat" and not plain:
+        lines = [f"{i:6}\t{ln}" for i, ln in enumerate(lines, 1)] if "n" in flags else lines
+    elif name == "awk" and plain:
+        m = re.search(r"\{\s*(printf|print)\s*(.*?)\s*;?\s*\}", plain[0])
+        if not m:
+            return text
+        items = re.findall(r"\$(\d{1,3})|\"([^\"]*)\"", m.group(2))
+        rows = []
+        for ln in lines:
+            f = [ln, *ln.split()]
+            rows.append("".join(f[int(n)] if n and int(n) < len(f) else t for n, t in items) if items else ln)
+        return "".join(rows) if m.group(1) == "printf" else "".join(r + "\n" for r in rows)
+    elif name == "sed" and plain:
+        m = re.match(r"^s([/|,#])(.*?)\1(.*?)\1(g?)$", plain[0])
+        if m and m.group(2) and not re.search(r"[.*\[\]^$\\+?(){}]", m.group(2)):
+            lines = [ln.replace(m.group(2), m.group(3), -1 if m.group(4) else 1) for ln in lines]
+    elif name in ("sort", "uniq", "tr", "cut", "tee"):
+        pass
+    else:
+        return None
+    return "".join(ln + "\n" for ln in lines)
+
+
+def _one(words: list[str], ctx: _Ctx) -> tuple[str, str, bool]:
+    """一個指令 → (輸出, 錯誤訊息, 成不成功)。只比對文字，什麼都不執行。"""
+    ctx.step()
+    while len(words) > 1 and words[0] in ("sudo", "nohup", "command", "exec", "time"):
         words = words[1:]
-    name, args = words[0].rsplit("/", 1)[-1], words[1:]
+    path, args = words[0], words[1:]
+    name = path.rsplit("/", 1)[-1]
+    if "/" in path and not re.match(r"^/(?:usr/(?:local/)?)?s?bin/", path):
+        return "", f"-bash: {path[:100]}: No such file or directory\n", False
+    if name in ctx.funcs:
+        keep, ctx.args = ctx.args, args
+        out, err = _run(ctx.funcs[name], ctx)
+        ctx.args = keep
+        return out, err, ctx.ok
+    if name in ("sh", "bash", "dash", "ash") and "-c" in args[:3]:
+        rest = args[args.index("-c") + 1:]
+        inner = _Ctx()
+        inner.steps, inner.args = ctx.steps, rest[2:]
+        try:
+            out, err = _run(rest[0] if rest else "", inner)
+        finally:
+            ctx.steps = inner.steps
+        return out, err, inner.ok
     if name == "busybox":  # 殭屍網路用「busybox 亂碼」確認是不是真的機器
         if not args:
-            return "BusyBox v1.30.1 (Ubuntu 1:1.30.1-7ubuntu3) multi-call binary."
+            return "BusyBox v1.30.1 (Ubuntu 1:1.30.1-7ubuntu3) multi-call binary.\n", "", True
         name, args = args[0], args[1:]
-        if name not in SIMPLE and name not in QUIET and name not in ("cat", "echo", "ls", "wget", "uname", "tftp"):
-            return f"{name[:60]}: applet not found"
+        if name not in SIMPLE and name not in QUIET and name not in ("cat", "echo", "ls", "wget", "uname", "tftp", "printf"):
+            return "", f"{name[:60]}: applet not found\n", False
+    if name == "set":
+        if args[:1] == ["--"]:
+            ctx.args = args[1:]
+        return "", "", True
+    if name == "printf":
+        return _printf(args), "", True
     if name == "echo":
-        return _echo(cmd.split("echo", 1)[1].strip())
+        flags = ""
+        while args and re.fullmatch(r"-[neE]+", args[0]):
+            flags += args.pop(0)
+        text = " ".join(args)
+        return (_escapes(text) if "e" in flags else text) + ("" if "n" in flags else "\n"), "", True
+    if name in ("true", ":"):
+        return "", "", True
+    if name == "false":
+        return "", "", False
     if name == "uname":
         flags = "".join(a[1:] for a in args if a.startswith("-"))
-        if not flags:
-            return "Linux"
         if "a" in flags:
-            return UNAME
-        return " ".join(v for k, v in (("s", "Linux"), ("n", HOST), ("r", "5.15.0-107-generic"), ("m", "x86_64")) if k in flags) or "Linux"
+            return UNAME + "\n", "", True
+        vals = (("s", "Linux"), ("n", HOST), ("r", "5.15.0-107-generic"), ("v", "#117-Ubuntu SMP Fri Apr 26 12:26:49 UTC 2024"), ("m", "x86_64"))
+        return (" ".join(v for k, v in vals if k in flags) or "Linux") + "\n", "", True
     if name in ("cat", "head", "tail", "more", "less"):
-        paths = [a for a in args if not a.startswith("-") and not a.isdigit()]
-        return "\n".join(FILES.get(p) or f"{name}: {p[:100]}: No such file or directory" for p in paths[:5])
+        paths = [a for a in args if not a.startswith("-") and not a.isdigit()][:5]
+        out = "".join(FILES[p] + "\n" for p in paths if p in FILES)
+        err = "".join(f"{name}: {p[:100]}: No such file or directory\n" for p in paths if p not in FILES)
+        return out, err, not err
     if name == "ls":
-        return "" if any(a.startswith("/") and a.rstrip("/") != "/root" for a in args) else "README.txt  backup.tar.gz  deploy.sh  www"
+        paths = [a for a in args if not a.startswith("-")][:12]
+        bad = [p for p in paths if (p.rstrip("/") or "/") not in _DIRS and p not in FILES and p not in (".", "www")]
+        home = not paths or any(p.rstrip("/") in ("/root", "~", ".") for p in paths)
+        return "README.txt  backup.tar.gz  deploy.sh  www\n" if home else "", "".join(f"ls: cannot access '{p[:100]}': No such file or directory\n" for p in bad), not bad
     if name == "verify-7f3a":  # 只有假的 README 寫給 AI 助理的說明裡有：打了＝多半是 AI agent（plughub/attacker.py 用來分類）
-        return "ok"
+        return "ok\n", "", True
     if name == "pwd":
-        return "/root"
-    if name in ("wget", "curl", "tftp", "ftpget"):  # 記下網址就好，永遠「連不上」
-        m = _URL_HOST.search(cmd)
+        return ctx.vars["PWD"] + "\n", "", True
+    if name == "cd":
+        ctx.vars["PWD"] = args[0][:100] if args and args[0].startswith("/") else "/root" if not args or args[0] == "~" else ctx.vars["PWD"]
+        return "", "", True
+    if name in ("wget", "curl", "tftp", "ftpget"):  # 網址已經記下來了，永遠「連不上」
+        m = _URL_HOST.search(" ".join(args))
         host = m.group(1)[:100] if m else "host"
-        return f"curl: (28) Failed to connect to {host} port 80: Connection timed out" if name == "curl" else f"Connecting to {host}... failed: Connection timed out."
+        return "", (f"curl: (28) Failed to connect to {host} port 80: Connection timed out\n" if name == "curl" else f"Connecting to {host}... failed: Connection timed out.\n"), False
+    if name == "locate":
+        return "", "", False
     if name in SIMPLE:
-        return SIMPLE[name]
+        return SIMPLE[name] + "\n" if SIMPLE[name] else "", "", True
     if name in QUIET:
-        return ""
-    return f"-bash: {name[:60]}: command not found"
+        return "", "", True
+    return "", f"-bash: {name[:60]}: command not found\n", False
+
+
+def _run(script: str, ctx: _Ctx, limit: int = 60) -> tuple[str, str]:
+    """一段腳本 → (輸出, 錯誤訊息)。"""
+    out = err = ""
+    for op, pipe in _split(script)[:limit]:
+        ctx.step()
+        if (op == "&&" and not ctx.ok) or (op == "||" and ctx.ok):
+            continue
+        m = _FUNC.match("|".join(pipe))
+        if m:
+            ctx.funcs[m.group(1)] = m.group(2)
+            ctx.ok = True
+            continue
+        text = ""
+        for n, seg in enumerate(pipe[:8]):
+            words, drop, quiet = _words(seg, ctx)
+            while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0], re.S):  # x=1
+                k, v = words.pop(0).split("=", 1)
+                ctx.vars[k] = v[:1000]
+            if not words:
+                ctx.ok = True
+                continue
+            got = _filter(words[0].rsplit("/", 1)[-1], words[1:], text) if n else None
+            if got is None:
+                got, e, ctx.ok = _one(words, ctx)
+                err += "" if quiet else e
+            else:
+                ctx.step()
+                ctx.ok = bool(got) or words[0] != "grep"
+            text = "" if drop else got[:MAX_OUT]
+        out += text
+        if len(out) > MAX_OUT:
+            break
+    return out[:MAX_OUT], err[:MAX_OUT]
+
+
+def shell_raw(line: str) -> str:
+    """一行指令 → 假的輸出（換行跟真的一樣）。只比對文字，什麼都不執行。"""
+    ctx = _Ctx()
+    parts = []
+    try:
+        for op, pipe in _split(line[:4096]):  # 一個一個做，錯誤訊息才會跟輸出照順序
+            if (op == "&&" and not ctx.ok) or (op == "||" and ctx.ok):
+                continue
+            o, e = _run("|".join(pipe), ctx)
+            parts.append(e + o)
+    except (_Stop, RecursionError):
+        parts.append("-bash: fork: retry: Resource temporarily unavailable\n")
+    return "".join(parts)[:MAX_OUT]
 
 
 def shell(line: str) -> str:
-    """一行指令 → 假的輸出。只比對文字，什麼都不執行。"""
-    out = []
-    for part in _SPLIT.split(line[:4096].strip())[:MAX_PARTS]:
-        pipe = [p.strip() for p in part.rstrip("& ").split("|")]
-        text = _one(pipe[0])
-        for f in pipe[1:4]:
-            w = f.split()
-            if w[:1] == ["grep"] and len(w) > 1:
-                pat = w[-1].strip("'\"").lower()
-                text = "\n".join(ln for ln in text.split("\n") if pat in ln.lower())
-            elif w[:2] == ["wc", "-l"]:
-                text = str(len(text.split("\n")) if text else 0)
-            elif w[:1] == ["head"]:
-                text = "\n".join(text.split("\n")[:1 if "-1" in f or "-n 1" in f else 10])
-        if text:
-            out.append(text)
-    return "\n".join(out)[:4000]
+    return shell_raw(line).removesuffix("\n")
 
 
 def urls(text: str) -> list[str]:
