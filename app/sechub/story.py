@@ -124,7 +124,12 @@ def _outside(ips: list[str], src: dict[str, Any]) -> list[dict[str, Any]]:
 
 def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict[str, Any]]:
     """src：{findings, decoy, door, knock, blocks, inside, links}（core.story_sources 整理好的）→ 事件，最近的在前。"""
+    alias = src.get("alias") or {}
+    closed = [[f"in:{alias.get(c[0][3:], c[0][3:])}" if c[0].startswith("in:") else c[0], c[1], c[2]] for c in closed]  # 合併前結案的還是結案
     ins: dict[str, list[dict[str, Any]]] = {}
+
+    def name(n: str) -> str:
+        return _who(alias.get(n, n))
     out_f: dict[str, list[dict[str, Any]]] = {}
     for f in src["findings"]:
         if f["kind"] in SKIP or (f.get("bg") and not aimed_at_decoy(f, src)) or now - f["t"] > DAYS * 86400:
@@ -137,13 +142,14 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
             ins.setdefault("門口", []).append(s)
         else:
             who = next((n for n in src["names"] if f["title"].startswith(n)), None) or ("樹莓派" if f["kind"] == "host" or f["title"].startswith("樹莓派") else OTHER.get(f["kind"], "家裡"))
-            ins.setdefault(who, []).append(s)
+            s["text"] = s["text"].replace(who, name(who))
+            ins.setdefault(name(who), []).append(s)
     for who, s in src["inside"]:
-        ins.setdefault(_who(who), []).append(s)
+        ins.setdefault(name(who), []).append(s)
     linked: set[str] = set()
     for ln in src["links"]:
         linked.add(ln["ip"])
-        ins.setdefault(_who(ln["name"]), []).append(_step(ln["t"], "串起來看", f"連到 {ln['ip']}（{ln['port']} 埠），這個 IP 攻擊過你家：{ln['did']}", "high", done=bool(ln.get("ok"))))
+        ins.setdefault(name(ln["name"]), []).append(_step(ln["t"], "串起來看", f"連到 {ln['ip']}（{ln['port']} 埠），這個 IP 攻擊過你家：{ln['did']}", "high", done=bool(ln.get("ok"))))
 
     pick = set(out_f) | linked | {ip for ip, d in src["decoy"].items() if d["shells"] or d["relays"] or d["mcp"]} | (set(src["door"]) & set(src["decoy"])) \
         | {ip for ip, d in src["door"].items() if {"canary", "trip", "peek", "cred"} & set(d["kinds"])}

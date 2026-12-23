@@ -36,6 +36,9 @@ SETS = {"admins": ("多了管理員帳號", "high", "high"), "users": ("多了�
         "auto": ("多了會自己啟動的東西", "mid", "low"), "ports": ("多開了埠", "mid", "low"), "containers": ("多了容器", "mid", "low"), "logins": ("有新的地方登入", "mid", "mid")}
 
 
+NOISE = re.compile(r"task:(ActionCenter|SoftLanding)\w*Task")  # Windows 自己一直加減的提醒，不是裝了什麼
+
+
 def sign(secret: str, what: str, *parts: str) -> str:
     return hmac.new(secret.encode(), "|".join((what, *parts)).encode(), hashlib.sha256).hexdigest()
 
@@ -172,7 +175,7 @@ class Machines:
         for k, (label, lin, w) in SETS.items():
             if not isinstance(f.get(k), list):
                 continue  # 這次沒讀到：不能當成「都不見了」
-            cur = _strs(f[k])
+            cur = [x for x in _strs(f[k]) if not NOISE.match(x)]
             known = m["known"].get(k)
             m["known"][k] = list(dict.fromkeys([*(known or []), *cur]))[-1000:]
             fresh = [x for x in dict.fromkeys(cur) if x not in known] if known is not None else []
@@ -289,10 +292,22 @@ class Machines:
     def ip(self, i: str) -> str | None:
         return (self.s["m"].get(i) or {}).get("ip")
 
-    def came_from(self, i: str, ip: str) -> None:
+    def came_from(self, i: str, ip: str, devs: list[dict[str, Any]] = (), ips: dict[str, str] | None = None) -> None:
+        """從哪個 IP 回報的；順便認出它在家庭中控叫什麼（同一台不要有兩個名字）。"""
         with self.lock:
-            if i in self.s["m"]:
-                self.s["m"][i]["ip"] = ip
+            m = self.s["m"].get(i)
+            if not m:
+                return
+            m["ip"] = ip
+            real = {d["name"] for d in devs if d.get("name")}
+            host = {x.split("\\")[0] for x in _strs(m["facts"].get("admins")) if re.fullmatch(r"[A-Za-z0-9-]{1,15}\\.+", x)}  # Windows 的電腦名稱
+            aka = {n for n in ({(ips or {}).get(ip)} | host) if n in real and n not in {x["name"] for x in self.s["m"].values()}}
+            if aka:  # 用 VPN 回報時認不出來：留著上次的
+                m["aka"] = sorted(aka)
+
+    def alias(self) -> dict[str, str]:
+        """家庭中控的名字 → 這裡取的名字。"""
+        return {n: m["name"] for m in self.s["m"].values() for n in m.get("aka") or []}
 
     def keep(self, i: str, item: str, on: bool, now: float) -> bool:
         with self.lock:

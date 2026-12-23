@@ -276,3 +276,18 @@ def test_linux_agent_works_from_cron(monkeypatch):
     spec.loader.exec_module(a)
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     assert a.run("sh", "-c", "echo $XDG_RUNTIME_DIR").strip().startswith("/run/user/")
+
+
+def test_knows_its_other_names(tmp_path):
+    m = Machines(tmp_path)
+    i = m.add("ERIC筆電", "windows", [], T)["id"]
+    s = m.s["m"][i]["secret"]
+    put(m, i, s, {"admins": ["LAPTOP-NAN\\nan", "x y\\z"], "auto": []})
+    devs = [{"name": "NAN LAPTOP"}, {"name": "LAPTOP-NAN"}, {"name": "NAS"}]
+    m.came_from(i, "10.0.2.138", devs, {"10.0.2.138": "NAN LAPTOP", "10.0.2.42": "NAS"})
+    assert m.alias() == {"NAN LAPTOP": "ERIC筆電", "LAPTOP-NAN": "ERIC筆電"}
+    put(m, i, s, {"auto": ["task:ActionCenterDeferralTask-*", "task:SoftLandingX_Task-*"]})
+    assert not m.status(T)[0]["events"]
+    m.s["m"][i]["facts"] = {}
+    m.came_from(i, "10.16.0.9", devs, {})  # VPN：認不出來就留著
+    assert "NAN LAPTOP" in m.alias()
