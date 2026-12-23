@@ -16,14 +16,44 @@ services:
     network_mode: host
     environment:
       - TZ=Asia/Taipei
+      - PLUGHUB_BRIDGE=/bridge
+      - PLUGHUB_SECDATA=/secdata
       - PLUGHUB_BACKUP_SUBDIR=${BACKUP_SUBDIR:-}
       - PLUGHUB_BACKUP_LABEL=${BACKUP_LABEL:-}
     volumes:
       - ./data:/data
+      # 跟資安中心（sec）的連線金鑰；它的資料只讀掛進來，跟著每天的備份走
+      - ./secbridge:/bridge
+      - ./secdata:/secdata:ro
       # rslave：NAS 是開機後才自動掛上（或斷線重掛）時，容器裡也看得到
       - ${BACKUP_HOST_DIR:-./backup}:/backup:rslave
       # 登入路由器的金鑰（只讀路由器的連線裝置清單）；沒有這個檔案就不讀路由器
       - ${HOME}/.ssh/homehub_router:/keys/router:ro
+    restart: unless-stopped
+
+  # 資安中心（sechub/）：https://樹莓派的IP:8444，只在家裡和 VPN 用。攻擊情報、路由器的封鎖清單由它管。
+  # 主機網路：要看得到是哪台裝置連進來、跟家庭中控走本機講話。唯讀、不是 root、沒有任何權限；只寫得到 ./secdata。
+  sec:
+    build:
+      context: .
+      dockerfile: Dockerfile.sec
+    container_name: sec
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    environment:
+      - TZ=Asia/Taipei
+    volumes:
+      - ./secdata:/data
+      - ./secbridge:/bridge:ro
+      - ./data/decoy:/decoy:ro
+      - ./data/geo:/shared/geo:ro
+      - ${HOME}/.ssh/homehub_router:/keys/router:ro
+    logging:
+      options: {max-size: "2m", max-file: "2"}
     restart: unless-stopped
 
   # 誘餌：假的 SSH／Telnet／網頁，收集攻擊者的行為（只聽、只記錄）。外面的 22／23／8080 由路由器轉到這裡。

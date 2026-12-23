@@ -73,7 +73,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
-import ipaddress
 import json
 import logging
 import math
@@ -86,7 +85,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import segno
 import uvicorn
@@ -115,7 +114,7 @@ from . import segment as segment_mod
 from . import tls as tlsmod
 from . import remote as remotemod
 from . import routerfw as routerfwmod
-from . import intel as intelmod
+from . import secbridge as secbridgemod
 from .locate import MIN_SAMPLES as LOCATE_MIN, TRAIN_CHOICES as LOCATE_CHOICES, TRAIN_S as LOCATE_TRAIN_S
 from .assistant import MODELS as ASSISTANT_MODELS, Assistant
 from .claude_vision import FEATURES as CV_FEATURES, ClaudeVision
@@ -212,8 +211,8 @@ trap = honeypotmod.Trap(DATA_DIR)  # 外面直接敲 IP 的：送進假網站、
 trap.on_visit = guard.note
 recon = reconmod.Recon(DATA_DIR)  # 每個外面來源留一年的精簡紀錄：看有沒有人慢慢偵察
 evidence = evidencemod.Evidence(DATA_DIR)  # 外面每一筆連線永久存成證據（可以依 IP、日期查，匯出 CSV）
-fw = routerfwmod.RouterFw(DATA_DIR)  # 路由器的主動防禦清單：App 的埠只給台灣連、封鎖已知攻擊來源
-intel = intelmod.Intel(DATA_DIR)  # 攻擊情報：路由器的敲門紀錄＋誘餌，整理、週報、回報 AbuseIPDB
+# 攻擊情報、路由器的封鎖清單在「資安中心」（另一個容器，sechub/）；這裡只代轉給舊的安全頁
+sec = secbridgemod.SecLink(Path(os.environ.get("PLUGHUB_BRIDGE") or DATA_DIR / "bridge"), os.environ.get("PLUGHUB_SEC", "http://127.0.0.1:8101"))
 notes = notesmod.AttackNotes(DATA_DIR, hub.assistant)  # 攻擊者筆記：每週請 Claude 把外面來的分成攻擊行動、接著上週的更新
 if not evidence.status()["n"]:  # 第一次：手上已經有的紀錄先放進去
     for _e in guard.log:
@@ -446,183 +445,8 @@ async def _https(app_: FastAPI) -> tuple[uvicorn.Server, asyncio.Task] | None:
         return None
 
 
-FW_EVERY = 6 * 3600
-
-
-async def _fw_loop() -> None:
-    """每 6 小時（開機後 3 分鐘先一次）：更新台灣清單、Spamhaus、陷阱攻擊者，推到路由器，讀回擋下幾次。"""
-    await asyncio.sleep(180)
-    while True:
-        await _fw_push()
-        await asyncio.sleep(FW_EVERY)
-
-
-JET_QUIET = {("UDP", 123)}  # Jetson 對時被擋是正常的（DNS 已經導到樹莓派），不通知
-
-
-def _hit_name(h: dict[str, Any]) -> str:
-    labels = store.data.get("net_devices") or {}
-    if h.get("mac"):
-        m = hub.router.canon(h["mac"])
-        return (labels.get(m) or {}).get("label") or hub.router.name_of(m) or h["src"]
-    return hub.netwatch.ip_names().get(h["src"]) or h["src"]
-
-
-async def _fw_watch_once(now: float) -> list[dict[str, Any]]:
-    """讀路由器紀錄裡新的 HC_OUT／HC_JET：家裡的裝置想連到封鎖清單（或 Jetson 想連不准的埠）→ 馬上通知是哪一台。"""
-    hits = routerfwmod.parse_hits(await hub.router.run_cmd(routerfwmod.HIT_CMD, timeout=30), now)
-    hits = [h for h in hits if not (h["what"] == "jet" and ((h["proto"], h["port"]) in JET_QUIET or h["proto"] == "ICMP"))]
-    first = not fw.s.get("hit_seen")
-    groups = fw.add_hits(hits, now, notify=not first)  # 第一次讀：以前的紀錄只記下來，不通知
-    if first:
-        fw.s["hit_seen"] = max(fw.s.get("hit_seen") or 0, int(now))  # 一筆都沒有也算讀過了，之後的都要通知
-        fw.save()
-    for g in groups:
-        name = _hit_name(g)
-        dst = "、".join(f"{d}" for d in g["dsts"][:3]) + (f" 等 {len(g['dsts'])} 個" if len(g["dsts"]) > 3 else "")
-        port = f"（{g['proto']} {g['port']}）" if g.get("port") else ""
-        if g["what"] == "out":
-            hub.notifier.send(f"家裡有裝置想連壞位址：{name}",
-                              f"{name}（{g['src']}）想連 {dst}{port}，路由器已經擋下（{g['n']} 次）。這個位址在「{fw.which(g['dsts'][0])}」裡。"
-                              "可能是中毒或裝了有問題的程式；如果是正常的網站被誤封，到安全頁「自動防禦」按「不要封」。", "high")
-        else:
-            hub.notifier.send(f"Jetson 想往外連不准的埠：{name}",
-                              f"{name} 想連 {dst}{port}，路由器已經擋下（{g['n']} 次）。Jetson 只准連 80/443/22，之前被裝過挖礦程式，請檢查是什麼程式在連。", "high")
-    return groups
-
-
-async def _fw_watch() -> None:
-    await asyncio.sleep(90)
-    while True:
-        if hub.router.configured:
-            try:
-                await _fw_watch_once(time.time())
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.info("讀路由器擋下的連線失敗：%s", err)
-        await asyncio.sleep(60)
-
-
-INTEL_WEEKDAY, INTEL_HOUR = 0, 9  # 每週一早上 9 點多寫週報
-
-
-def _intel_skip() -> set[str]:
-    """不算進攻擊情報的：家人從外面連過的、按過「是家人」的、家裡自己的對外 IP。"""
-    home = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else ())
-    wan = (hub.netwatch.router_raw or {}).get("wan_ip")
-    return set(_fw_family(time.time())) | set(guard.mine) | home | ({wan} if wan else set())
-
-
-def _intel_tags() -> Callable[[str], list[str]]:
-    feeds = {k: set((fw.s.get("feeds") or {}).get(k, {}).get("ips", [])) for k in routerfwmod.FEEDS}
-    ai = set(fw.s.get("ai_block") or {})
-
-    def tags(ip: str) -> list[str]:
-        out = [k for k, v in feeds.items() if ip in v]
-        return out + (["claude"] if ip in ai else [])
-    return tags
-
-
-def _intel_stats(days: int, now: float | None = None) -> dict[str, Any]:
-    now = now or time.time()
-    return intel.stats(now - days * 86400, now, hub.geo.lookup, hub.asn.lookup, _intel_tags(), _intel_skip())
-
-
-def _abuse_key() -> str | None:
-    return assistant._secrets().get("abuseipdb_key") or None
-
-
-async def _intel_report(now: float) -> dict[str, Any]:
-    """這週的攻擊情報週報（Claude 寫，放在安全頁，不推播）。"""
-    from . import secai  # noqa: PLC0415
-
-    if not assistant.configured:
-        raise RuntimeError("還沒設定 Claude 的金鑰")
-    week = await asyncio.to_thread(_intel_stats, 7, now)
-    last = await asyncio.to_thread(_intel_stats, 7, now - 7 * 86400)
-    key = _abuse_key()
-    if key:
-        checks = await asyncio.to_thread(intel.abuse_check, key, [t["ip"] for t in week["top"][:10]], now)
-        for t in week["top"]:
-            if t["ip"] in checks:
-                t["abuse"] = checks[t["ip"]]
-    keep = ("ips", "ports", "services", "logins", "users", "passwords", "paths", "tools", "countries", "exploit_ips", "who")
-    reports = intel.s.get("reports") or []
-    notes = [{"t": a["t"], "summary": a["summary"], "watch": [f"{i['what']}：{i.get('path') or i.get('ver') or i.get('user') or ''} → {i['meaning']}"
-                                                               for i in a["items"] if i.get("severity") in ("watch", "home")][:8]}
-             for a in intel.s.get("analyses") or [] if a["t"] >= now - 7 * 86400]
-    for st in (week, last):  # 只送每種幾個 IP，和少見的（人、agent）是哪些：批次的名單很長，沒什麼好看
-        st["who"] = {"ips": {w["label"]: w["ips"] for w in st["who"]}, "notable": [{"type": w["label"], **t} for w in st["who"] if w["type"] in ("person", "agent", "hybrid") for t in w["top"][:5]]}
-    data = {**week, "last_week": {k: last[k] for k in keep}, "last_report": reports[-1] if reports else None, "analyses": notes[-20:]}
-    home, names = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else _public_names()), hub.secwatch._ai_names()
-    got, _usd = await secai.weekly(assistant, secai.redact(json.dumps(data, ensure_ascii=False, default=list), home, names))
-    rep = {**got, "t": round(now), "ips": week["ips"], "logins": week["logins"]}
-    intel.s["reports"] = (reports + [rep])[-12:]
-    intel.save()
-    return rep
-
-
 HOME_GEAR = ("ASUS 路由器（RT-BE92U，AiMesh）、TP-Link Kasa 智慧插座、Foscam 網路攝影機、Raspberry Pi（Debian、Docker、AdGuard Home、"
              "Home Assistant、Jellyfin、PostgreSQL、Portainer、go2rtc、Matterbridge）、NVIDIA Jetson Orin Nano、Google Home／Matter、Windows 筆電、Android 手機")
-
-
-async def _intel_analyze(now: float) -> dict[str, Any] | None:
-    """把最近第一次看到的東西給 Claude 看（沒有新東西就不問）；衝著家裡有的設備才推播。"""
-    from . import secai  # noqa: PLC0415
-
-    since = intel.s.get("ai_at") or now - intelmod.AI_EVERY
-    items = await asyncio.to_thread(intel.novel, since)
-    intel.s["ai_at"] = now
-    if not items:
-        intel.save()
-        return None
-    home, names = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else _public_names()), hub.secwatch._ai_names()
-    got, _usd = await secai.analyze(assistant, secai.redact(json.dumps(items, ensure_ascii=False), home, names), HOME_GEAR)
-    by = {i["key"]: i for i in got["items"]}
-    rec = {"t": round(now), "summary": got["summary"], "notify": got["notify"], "notify_text": got["notify_text"],
-           "items": [{**i, "meaning": (by.get(i["key"]) or {}).get("meaning", ""), "severity": (by.get(i["key"]) or {}).get("severity", "info")} for i in items]}
-    intel.add_analysis(rec)
-    intel.mark_seen(i["key"] for i in items)
-    if got["notify"] and got["notify_text"]:
-        hub.notifier.send("攻擊情報：有衝著家裡設備的手法", got["notify_text"] + "（細節在安全頁「攻擊情報」）", "high")
-    return rec
-
-
-def _intel_due(now: float) -> bool:
-    lt = time.localtime(now)
-    if lt.tm_wday != INTEL_WEEKDAY or lt.tm_hour != INTEL_HOUR:
-        return False
-    last = (intel.s.get("reports") or [{}])[-1].get("t") or 0
-    return now - last > 3 * 86400 and now - (intel.s.get("report_try") or 0) > 3600
-
-
-async def _intel_loop() -> None:
-    """每 5 分鐘讀誘餌的紀錄；每 30 分鐘讀路由器的敲門紀錄；每小時回報 AbuseIPDB（有金鑰才做）；每天清舊資料；每週一寫週報。"""
-    await asyncio.sleep(120)
-    last_knock = last_abuse = last_prune = 0.0
-    while True:
-        now = time.time()
-        try:
-            await asyncio.to_thread(intel.ingest_decoy)
-            if hub.router.configured and now - last_knock >= intelmod.KNOCK_EVERY:
-                last_knock = now
-                rows = intelmod.parse_knocks(await hub.router.run_cmd(intelmod.KNOCK_CMD, timeout=60))
-                await asyncio.to_thread(intel.add_knocks, rows, now)
-            key = _abuse_key()
-            if key and now - last_abuse >= 3600:
-                last_abuse = now
-                fam, mine = await asyncio.to_thread(_fw_family, now), set(guard.mine)
-                await asyncio.to_thread(intel.abuse_report, key, now, None, lambda ip: routerfwmod.can_block(ip, fam, mine))
-            if now - last_prune >= 86400:
-                last_prune = now
-                await asyncio.to_thread(intel.prune, now)
-            if assistant.configured and now - (intel.s.get("ai_at") or 0) >= intelmod.AI_EVERY:
-                await _intel_analyze(now)
-            if _intel_due(now):
-                intel.s["report_try"] = now
-                await _intel_report(now)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.info("攻擊情報：%s", err)
-        await asyncio.sleep(300)
 
 
 def _fw_family(now: float) -> list[str]:
@@ -632,27 +456,32 @@ def _fw_family(now: float) -> list[str]:
     return [ip for ip in fam if remotemod.is_outside(ip)]
 
 
+def _home_ips() -> set[str]:
+    return set(hub.secwatch.ai_home() if hub.secwatch.ai_home else ())
+
+
 async def _ai_real(f: dict[str, Any]) -> dict[str, Any] | None:
-    """Claude 判定某一筆是真的攻擊 → 來源馬上加進路由器的封鎖清單（30 天）。
-    來源是 App 記的 f["src"]，不是 Claude 講的；家人用過的、標過是家人的、家裡自己的對外 IP、公共 DNS 不封。"""
+    """Claude 判定某一筆是真的攻擊 → 請資安中心把來源加進路由器的封鎖清單（30 天）。
+    來源是 App 記的 f["src"]，不是 Claude 講的；家人用過的、標過是家人的、家裡自己的對外 IP、公共 DNS 不封（資安中心會檢查）。"""
     ip = f.get("src")
-    if f["kind"] not in routerfwmod.AI_KINDS or not ip or not hub.router.configured or not remotemod.is_outside(ip):
+    if f["kind"] not in routerfwmod.AI_KINDS or not ip or not remotemod.is_outside(ip):
         return None
-    now = time.time()
-    fam = await asyncio.to_thread(_fw_family, now)
-    home = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else ())
-    if not routerfwmod.can_block(ip, fam, set(guard.mine) | home) or not fw.ai_add(ip, f["title"], now):
+    try:
+        return (await asyncio.to_thread(sec.json, "POST", "/api/bridge/ai-block", {"ip": ip, "why": f["title"]}, 60))["block"]
+    except secbridgemod.SecDown as err:
+        _LOGGER.warning("沒有封鎖 %s：%s", ip, err)
         return None
-    await hub.router.run_cmd(routerfwmod.quick_cmd(ip, True), timeout=30)  # 失敗也沒關係：已經記下來，下次更新清單會帶上
-    _LOGGER.info("Claude 判定是真的攻擊，路由器封鎖 %s（%s）", ip, f["title"])
-    return {"ip": ip, "t": round(now), "days": routerfwmod.AI_DAYS}
 
 
 def _ai_unblock(ip: str) -> None:
     """家人把那一筆標成誤報：解除封鎖，之後也不再自動封這個 IP。"""
-    fw.ai_del(ip, time.time())
-    if hub.router.configured:
-        hub._spawn(hub.router.run_cmd(routerfwmod.quick_cmd(ip, False), timeout=30))
+    async def go() -> None:
+        try:
+            await asyncio.to_thread(sec.json, "POST", "/api/bridge/ai-unblock", {"ip": ip}, 60)
+        except secbridgemod.SecDown as err:
+            _LOGGER.warning("沒有解除 %s：%s", ip, err)
+            hub.notifier.send("沒有解除封鎖", f"資安中心現在連不上，{ip} 還封著。等它恢復後，到資安中心「自動防禦」按「解除」。")
+    hub._spawn(go())
 
 
 async def _daily_run() -> dict[str, Any]:
@@ -662,6 +491,10 @@ async def _daily_run() -> dict[str, Any]:
     from . import secai  # noqa: PLC0415
 
     now = time.time()
+    try:
+        blocked = await asyncio.to_thread(sec.json, "GET", "/api/bridge/fw")
+    except secbridgemod.SecDown:
+        blocked = {"counts": None, "ai_block": {}}
     week = [r for r in evidence.query(since=now - 7 * 86400, limit=20000) if r["kind"] != "login" and remotemod.is_outside(r["ip"]) and r["ip"] not in guard.mine and not r.get("device")]
     rows = [r for r in week if r["t"] >= now - 86400]
     per_day = Counter(time.strftime("%m/%d", time.localtime(r["t"])) for r in week)
@@ -671,8 +504,8 @@ async def _daily_run() -> dict[str, Any]:
         "per_day": dict(sorted(per_day.items())),
         "groups": notesmod.summarize(rows, guard.info.get, guardmod.source_tag)[:15],
         "records": sw.daily_records(now),
-        "router": {"since_last_list_update": fw.s.get("counts"), "ips_30_days": sw._aip_stats().get("total")},
-        "auto_blocked": [ip for ip, v in fw.s["ai_block"].items() if v["t"] >= now - 86400],
+        "router": {"since_last_list_update": blocked["counts"], "ips_30_days": sw._aip_stats().get("total")},
+        "auto_blocked": [ip for ip, v in blocked["ai_block"].items() if v["t"] >= now - 86400],
         "yesterday": (sw.s.get("daily") or {}).get("text"),
     }
     home, names = set(sw.ai_home() if sw.ai_home else _public_names()), sw._ai_names()
@@ -684,32 +517,6 @@ async def _daily_run() -> dict[str, Any]:
 hub.secwatch.on_real = _ai_real
 hub.secwatch.on_unblock = _ai_unblock
 hub.secwatch.daily_fn = _daily_run
-
-
-async def _fw_push() -> dict[str, Any]:
-    if not hub.router.configured or fw.busy:
-        return fw.status()
-    fw.busy = True
-    try:
-        now = time.time()
-        await asyncio.to_thread(fw.fetch, now)
-
-        def rows() -> list[tuple[str, str, str | None]]:
-            with evidence._lock:
-                return evidence.db.execute("SELECT ip, kind, path FROM visits WHERE kind IN ('trap','cred','canary') AND t >= ?", (now - routerfwmod.TRAP_DAYS * 86400,)).fetchall()
-
-        fam, hits = await asyncio.to_thread(_fw_family, now), await asyncio.to_thread(rows)
-        attack = routerfwmod.attackers(hits, lambda ip: remotemod.is_outside(ip) and ip not in guard.mine)
-        tw, block = fw.lists(fam, attack)
-        out = await hub.router.run_cmd(routerfwmod.PUSH_CMD + routerfwmod.COUNT_CMD, timeout=90, data=fw.push_input(tw, block))
-        fw.s.update(pushed_at=round(now), error=None, counts=routerfwmod.parse_counts(out), n_tw=len(tw), n_block=len(block), n_attack=len(attack))
-    except Exception as err:  # noqa: BLE001
-        fw.s["error"] = str(err)[:200]
-        _LOGGER.warning("更新路由器防禦清單失敗：%s", err)
-    finally:
-        fw.busy = False
-        fw.save()
-    return fw.status()
 
 
 async def _tls_renew(srv: uvicorn.Server) -> None:
@@ -742,18 +549,16 @@ async def _tls_renew(srv: uvicorn.Server) -> None:
 async def lifespan(app_: FastAPI):
     global _LOOP  # noqa: PLW0603
     _LOOP = asyncio.get_running_loop()
+    try:
+        await asyncio.to_thread(sec.export, DATA_DIR)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("交給資安中心的資料沒有放好：%s", err)
     await hub.start()
     _drop_router_macs()
     https = await _https(app_) if HTTPS_PORT else None
     renew = asyncio.create_task(_tls_renew(https[0])) if https else None
-    fwtask = asyncio.create_task(_fw_loop())
-    watchtask = asyncio.create_task(_fw_watch())
-    inteltask = asyncio.create_task(_intel_loop())
     migrate = asyncio.create_task(asyncio.to_thread(_visits_migrate))  # 留著參照，不然可能被收掉
     yield
-    fwtask.cancel()
-    watchtask.cancel()
-    inteltask.cancel()
     migrate.cancel()
     if renew:
         renew.cancel()
@@ -804,7 +609,7 @@ HOME_ONLY = {"/api/auth/pair", "/api/auth/send-code", "/api/auth/handoff", "/mat
 # 管理用的（安全、網路、裝置權限、系統、Claude 設定）：只能在家裡 Wi-Fi 或 VPN 用；外面就算過關了也不給
 ADMIN_PREFIXES = ("/api/secwatch", "/api/evidence", "/api/guard", "/api/trap", "/api/recon", "/api/dnsflow", "/api/netwatch",
                   "/api/net", "/api/backup", "/api/devices", "/api/remote", "/api/setup", "/api/discover", "/api/matter",
-                  "/api/kasa/auth", "/api/tls", "/api/routerfw", "/api/intel")
+                  "/api/kasa/auth", "/api/tls", "/api/routerfw", "/api/intel", "/api/bridge")
 ADMIN_EXACT = {"/api/assistant", "/api/evidence.csv"}
 ADMIN_OPEN = {"/api/tls/ca.crt", "/api/net/plug-health"}  # 根憑證公開；插座連線狀況是日常的
 
@@ -885,9 +690,11 @@ def trusted_devices() -> dict[str, str]:
 
 
 def _trusted(request: Request) -> dict[str, Any] | None:
-    if not request.client:
-        return None
-    mac = _mac_of(request.client.host)
+    return _trusted_ip(request.client.host) if request.client else None
+
+
+def _trusted_ip(ip: str) -> dict[str, Any] | None:
+    mac = _mac_of(ip)
     name = trusted_devices().get(mac or "")
     return {"id": f"mac:{mac}", "name": name, "trusted": True} if name else None
 
@@ -1786,123 +1593,115 @@ def _tw_day(s: str | None, end: bool = False) -> float | None:
     return t + 86400 if end else t
 
 
-@app.get("/api/routerfw")
-def routerfw_get() -> dict[str, Any]:
-    """路由器的主動防禦：台灣清單幾段、封鎖幾段、擋下幾次、Claude 自動封鎖的來源。POST /api/routerfw/push 現在更新清單；POST /api/routerfw/unblock {"ip"} 解除。"""
-    return {**fw.status(), "n_tw": fw.s.get("n_tw"), "n_block": fw.s.get("n_block"), "n_attack": fw.s.get("n_attack")}
+# ---- 資安中心（sechub/）：舊的安全頁還在用的兩塊，原樣轉過去 ----
+
+@app.api_route("/api/routerfw", methods=["GET"])
+@app.api_route("/api/routerfw/{rest:path}", methods=["POST"])
+@app.api_route("/api/intel", methods=["GET"])
+@app.api_route("/api/intel/{rest:path}", methods=["GET", "POST", "PUT"])
+async def sec_proxy(request: Request, rest: str = "") -> Response:
+    """路由器的封鎖清單（/api/routerfw…）、攻擊情報（/api/intel…）：由資安中心回答。"""
+    path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    try:
+        code, raw = await asyncio.to_thread(sec.call, request.method, path, (await request.body()) or None, 180)
+    except secbridgemod.SecDown as err:
+        raise HTTPException(503, "資安中心現在沒有在跑，等一下再試") from err
+    return Response(raw, status_code=code, media_type="application/json")
 
 
-@app.post("/api/routerfw/push")
-async def routerfw_push() -> dict[str, Any]:
-    await _fw_push()
-    return routerfw_get()
+def _bridge_only(request: Request) -> None:
+    """只給樹莓派上的資安中心：本機來的、而且金鑰對。"""
+    if not _is_local(request) or not sec.ok(request.headers.get(secbridgemod.HEADER)):
+        raise HTTPException(403, "只給資安中心用")
 
 
-@app.post("/api/routerfw/block")
-async def routerfw_block(body: dict = Body(...)) -> dict[str, Any]:
-    """家人自己指定要封的 IP 或網段：{"net", "why"}。不會到期，用 unblock {"net"} 解除。進來、出去都擋。"""
-    if not hub.router.configured:
-        raise HTTPException(409, "還沒設定路由器")
+def _bridge_context() -> dict[str, Any]:
     now = time.time()
-    fam = await asyncio.to_thread(_fw_family, now)
-    home = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else ())
-    try:
-        net = routerfwmod.check_net(str(body.get("net") or ""), fam, set(guard.mine) | home)
-    except ValueError as err:
-        raise HTTPException(400, str(err)) from err
-    fw.manual_add(net, str(body.get("why") or "自己加的"), now)
-    await hub.router.run_cmd(routerfwmod.quick_net_cmd(net, True), timeout=30)  # 失敗也沒關係：已經記下來，下次更新清單會帶上
-    return routerfw_get()
+    with evidence._lock:
+        rows = evidence.db.execute("SELECT ip, kind, path FROM visits WHERE kind IN ('trap','cred','canary') AND t >= ?", (now - routerfwmod.TRAP_DAYS * 86400,)).fetchall()
+    labels = store.data.get("net_devices") or {}
+    macs = {m.upper(): (labels.get(m) or {}).get("label") or hub.router.name_of(m) for m in {*labels, *hub.router.clients}}
+    macs |= {link.upper(): macs[m.upper()] for link, m in hub.router.alias.items() if macs.get(m.upper())}
+    cfg = store.data["settings"].get("router") or {}
+    return {
+        "family": _fw_family(now), "attack": routerfwmod.attackers(rows, lambda ip: remotemod.is_outside(ip) and ip not in guard.mine),
+        "mine": sorted(guard.mine), "home": sorted(_home_ips()), "wan_ip": (hub.netwatch.router_raw or {}).get("wan_ip"),
+        "macs": {k: v for k, v in macs.items() if v}, "ips": hub.netwatch.ip_names(), "names": sorted(_public_names()),
+        "router": {k: cfg.get(k) for k in ("host", "user", "port")}, "ai": bool(assistant.configured),
+    }
 
 
-@app.get("/api/intel")
-async def intel_get(days: int = 7) -> dict[str, Any]:
-    """攻擊情報：最近幾天（1～90）的整理、週報、AbuseIPDB 狀態。POST /api/intel/report 現在寫週報；PUT /api/intel/abuseipdb {"key"} 設定金鑰（空的＝關掉）。"""
-    days = max(1, min(90, int(days)))
-    st = await asyncio.to_thread(_intel_stats, days)
-    return {**intel.status(), "stats": st, "days": days, "abuse_on": bool(_abuse_key())}
+@app.get("/api/bridge/context")
+async def bridge_context(request: Request) -> dict[str, Any]:
+    """資安中心要知道的：家人用過的 IP（不能封）、陷阱裡的攻擊者、裝置名稱、路由器怎麼連（沒有密碼，用金鑰檔）。"""
+    _bridge_only(request)
+    return await asyncio.to_thread(_bridge_context)
 
 
-@app.get("/api/intel/map")
-async def intel_map(days: int = 7) -> dict[str, Any]:
-    """攻擊情報的世界地圖：誘餌的訪客和敲門的人大概在哪裡（樹莓派上的離線資料庫查，不送 IP 出去）。跟 /api/guard/map（真正的 App）分開。"""
-    days, now = max(1, min(90, int(days))), time.time()
-    pts, hidden = (await asyncio.to_thread(lambda: intel.map_points(now - days * 86400, now, hub.geo.lookup, hub.asn.lookup, _intel_skip()))) if hub.geo.ready else ([], 0)
-    return {"ready": hub.geo.ready, "busy": hub.geo.busy, "error": hub.geo.error, "points": pts, "hidden": hidden}
-
-
-@app.post("/api/intel/analyze")
-async def intel_analyze() -> dict[str, Any]:
-    """現在請 Claude 看新出現的東西（不用等 3 小時）。"""
-    try:
-        await _intel_analyze(time.time())
-    except Exception as err:  # noqa: BLE001
-        raise HTTPException(409, f"分析沒做成：{err}") from err
-    return await intel_get()
-
-
-@app.post("/api/intel/report")
-async def intel_report() -> dict[str, Any]:
-    try:
-        await _intel_report(time.time())
-    except Exception as err:  # noqa: BLE001
-        raise HTTPException(409, f"週報沒寫成：{err}") from err
-    return await intel_get()
-
-
-@app.put("/api/intel/abuseipdb")
-async def intel_abuse_key(body: dict = Body(...)) -> dict[str, Any]:
-    key = str(body.get("key") or "").strip()
-    if key:
-        try:
-            await asyncio.to_thread(intelmod._abuse_get, key, "check", {"ipAddress": "127.0.0.1", "maxAgeInDays": "1"})
-        except Exception as err:  # noqa: BLE001
-            raise HTTPException(400, f"AbuseIPDB 不接受這把金鑰：{err}") from err
-    path = DATA_DIR / "secrets.json"
-    data = assistant._secrets()
-    if key:
-        data["abuseipdb_key"] = key
-    else:
-        data.pop("abuseipdb_key", None)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data), "utf-8")
-    tmp.chmod(0o600)
-    tmp.replace(path)
-    return await intel_get()
-
-
-@app.post("/api/routerfw/allow")
-async def routerfw_allow(body: dict = Body(...)) -> dict[str, Any]:
-    """「不要封」：家裡裝置要連的這個 IP 是正常的（被公開清單誤列）。從清單拿掉，之後任何清單都不再封它：{"ip"}。"""
-    try:
-        ip = str(ipaddress.IPv4Address(str(body.get("ip") or "")))
-    except ValueError as err:
-        raise HTTPException(400, "要給一個 IP") from err
-    fw.ai_del(ip, time.time())
-    if hub.router.configured:
-        await hub.router.run_cmd(routerfwmod.quick_cmd(ip, False), timeout=30)
-    return routerfw_get()
-
-
-@app.post("/api/routerfw/unblock")
-async def routerfw_unblock(body: dict = Body(...)) -> dict[str, Any]:
-    """解除一個 Claude 自動封鎖的來源：{"ip"}，之後也不會再自動封它；或解除自己封的網段：{"net"}。"""
-    if body.get("net"):
-        net = str(body["net"])
-        if not fw.manual_del(net):
-            raise HTTPException(404, "這段不在自己封鎖的名單裡")
-        if hub.router.configured:
-            await hub.router.run_cmd(routerfwmod.quick_net_cmd(net, False), timeout=30)
-        return routerfw_get()
+@app.post("/api/bridge/check")
+async def bridge_check(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """這個來源（IP＋通行證）是不是認得的裝置；規則跟家庭中控在家裡用時一樣。"""
+    _bridge_only(request)
     ip = str(body.get("ip") or "")
-    if ip not in fw.s["ai_block"]:
-        raise HTTPException(404, "這個 IP 不在自動封鎖的名單裡")
-    _ai_unblock(ip)
+    if not ip or remotemod.is_outside(ip):
+        return {"ok": False}
+    device = auth.check(str(body.get("token") or "") or None) or _trusted_ip(ip)
+    return {"ok": True, "id": device["id"], "name": device["name"]} if device else {"ok": False}
+
+
+@app.post("/api/bridge/notify")
+async def bridge_notify(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    _bridge_only(request)
+    level = body.get("level") if body.get("level") in ("default", "high", "urgent") else "default"
+    hub.notifier.send(str(body.get("title") or "")[:120], str(body.get("text") or "")[:1000], level)
+    return {"ok": True}
+
+
+@app.post("/api/bridge/claude")
+async def bridge_claude(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """資安中心請 Claude 看（週報、即時分析）：金鑰、每月上限、遮掉家裡位址都在這邊。"""
+    from . import secai  # noqa: PLC0415
+
+    _bridge_only(request)
+    if not assistant.configured:
+        raise HTTPException(409, "還沒設定 Claude 的金鑰")
+    data = secai.redact(str(body.get("data") or ""), _home_ips() or _public_names(), hub.secwatch._ai_names())
+    try:
+        if body.get("what") == "weekly":
+            return (await secai.weekly(assistant, data))[0]
+        if body.get("what") == "analyze":
+            return (await secai.analyze(assistant, data, HOME_GEAR))[0]
+    except Exception as err:  # noqa: BLE001
+        raise HTTPException(409, str(err)[:200]) from err
+    raise HTTPException(400, "不知道要看什麼")
+
+
+@app.post("/api/bridge/unblocked")
+async def bridge_unblocked(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """在資安中心解除了 Claude 自動封鎖的來源：安全巡查那幾筆標「已解除」。"""
+    _bridge_only(request)
     for f in hub.secwatch.s["findings"]:
-        if (f.get("block") or {}).get("ip") == ip and not f["block"].get("off"):
+        if (f.get("block") or {}).get("ip") == body.get("ip") and not f["block"].get("off"):
             f["block"]["off"] = round(time.time())
     hub.secwatch.save()
-    return routerfw_get()
+    return {"ok": True}
+
+
+@app.get("/api/bridge/cert")
+async def bridge_cert(request: Request) -> dict[str, str]:
+    """資安中心用同一張憑證（只走本機；根憑證的私鑰不給）。"""
+    _bridge_only(request)
+    d = DATA_DIR / "tls"
+
+    def read(name: str) -> str:
+        try:
+            return (d / name).read_text("utf-8")
+        except OSError:
+            return ""
+    out = {n: await asyncio.to_thread(read, n) for n in ("server.crt", "server.key", "public.crt", "public.key")}
+    if not out["server.crt"] or not out["server.key"]:
+        raise HTTPException(503, "憑證還沒好")
+    return {**out, "host": remote.sync_host() or ""}
 
 
 @app.get("/api/evidence")

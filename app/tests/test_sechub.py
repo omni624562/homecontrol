@@ -1,0 +1,348 @@
+"""資安中心：誰能用、跟家庭中控的連線、第一次搬資料、搬過去的工作（封鎖清單、通知、分析）。"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+import pytest
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from sechub import server as sv  # noqa: E402
+from sechub.bridge import HEADER, Bridge, BridgeError  # noqa: E402
+from sechub.core import Core, import_old  # noqa: E402
+from tests.test_passkey import HOME, OUT, mk, mod, paired  # noqa: E402,F401
+
+KEY = "k" * 64
+CTX = {"family": ["1.160.5.5"], "attack": ["45.61.187.99"], "mine": [], "home": ["122.116.1.1"], "wan_ip": "122.116.1.1", "macs": {"B0:4F:13:D5:04:97": "ERIC 筆電"},
+       "ips": {"10.0.2.60": "Jetson"}, "router": {"host": "10.0.2.1", "user": "x", "port": 22}, "ai": True, "names": ["home.example.net"]}
+
+
+class App:
+    """假的家庭中控。"""
+
+    def __init__(self) -> None:
+        self.up = True
+        self.calls: list[tuple[str, str, object]] = []
+        self.tokens = {"good": "Pixel"}
+        self.claude: dict = {}
+
+    def call(self, method, path, body=None, timeout=15):
+        if not self.up:
+            raise BridgeError("連不上家庭中控")
+        self.calls.append((method, path, body))
+        if path == "context":
+            return CTX
+        if path == "check":
+            n = self.tokens.get(body["token"])
+            return {"ok": True, "name": n} if n else {"ok": False}
+        if path == "claude":
+            return self.claude
+        return {"ok": True}
+
+    def sent(self):
+        return [b for _m, p, b in self.calls if p == "notify"]
+
+
+@pytest.fixture
+def sec(tmp_path, monkeypatch):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "key").write_text(KEY)
+    (tmp_path / "router").write_text("x")
+    br = Bridge("http://x", tmp_path / "key", tmp_path / "data")
+    fake = App()
+    monkeypatch.setattr(br, "call", fake.call)
+    core = Core(tmp_path / "data", br, tmp_path, tmp_path / "events.jsonl", str(tmp_path / "router"))
+    core.cmds = []
+
+    async def run_cmd(cmd, timeout=30, data=None):
+        core.cmds.append((cmd, data))
+        return ""
+    monkeypatch.setattr(core, "run_cmd", run_cmd)
+    br.refresh(force=True)
+    core.app, core.web = fake, sv.create_app(core, start=False)
+    return core
+
+
+def client(core, ip="10.0.2.50", host="10.0.2.77:8444", token="good", origin=True):
+    async def app(scope, receive, send):
+        await core.web({**scope, "client": (ip, 5555)}, receive, send)
+    c = TestClient(app, base_url=f"https://{host}", headers={"Origin": f"https://{host}"} if origin else {})
+    if token:
+        c.cookies.set("plughub_token", token)
+    return c
+
+
+# ---- 誰能用 ----
+
+def test_only_known_devices_at_home(sec):
+    assert client(sec).get("/api/overview").status_code == 200
+    assert client(sec, token=None).get("/api/overview").status_code == 401
+    assert client(sec, token="stolen").get("/api/intel").status_code == 401
+    assert client(sec, token=None).get("/api/auth").json()["paired"] is False
+    for ip in ("8.8.8.8", "1.160.5.5", "2001:4860:4860::8888"):  # 外面的：就算有通行證也不給
+        for path in ("/api/overview", "/api/auth", "/", "/assets/x.js"):
+            assert client(sec, ip=ip).get(path).status_code == 403, (ip, path)
+    assert client(sec, ip="10.16.0.2").get("/api/overview").status_code == 200  # VPN
+
+
+def test_other_sites_cannot_press_buttons(sec):
+    ok = client(sec)
+    assert ok.post("/api/routerfw/block", json={"net": "43.224.224.0/22"}).status_code == 200
+    for bad in ({"Origin": "https://evil.example"}, {"Origin": "https://10.0.2.77:8443"}, {"Origin": "null"}):  # 同一台的別的埠也不行
+        assert ok.post("/api/routerfw/block", json={"net": "44.0.0.0/22"}, headers=bad).status_code == 403
+    assert client(sec, origin=False).post("/api/routerfw/push").status_code == 403
+    assert client(sec, host="evil.example").get("/api/overview").status_code == 421  # 別的網域指到這裡
+    assert client(sec, host="home.example.net:8444").get("/api/overview").status_code == 200
+    r = ok.get("/api/overview")
+    assert r.headers["x-frame-options"] == "DENY" and "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+def test_bridge_key_only_from_localhost(sec):
+    h = {HEADER: KEY}
+    assert client(sec, ip="127.0.0.1", token=None).get("/api/bridge/fw", headers=h).status_code == 200
+    assert client(sec, ip="127.0.0.1", token=None).get("/api/bridge/fw", headers={HEADER: "wrong"}).status_code == 401
+    assert client(sec, ip="10.0.2.50", token=None).get("/api/bridge/fw", headers=h).status_code == 401  # 金鑰外流也不能從別台用
+    assert client(sec).get("/api/bridge/fw").status_code == 403
+    assert client(sec).post("/api/bridge/ai-block", json={"ip": "9.9.1.1"}).status_code == 403
+
+
+def test_empty_key_never_matches(sec, tmp_path):
+    (tmp_path / "key").write_text("")
+    assert client(sec, ip="127.0.0.1", token=None).get("/api/bridge/fw", headers={HEADER: ""}).status_code == 401
+
+
+def test_app_down_keeps_known_devices(sec):
+    gate = sec.web.state.gate
+    assert gate.check("10.0.2.50", "good", 1000.0)
+    sec.app.up = False
+    assert gate.check("10.0.2.50", "good", 1000.0 + 3600)  # 剛確認過的照樣能看
+    assert not gate.check("10.0.2.51", "good", 1000.0 + 3600)  # 沒確認過的不行
+    assert not gate.check("10.0.2.50", "good", 1000.0 + 2 * 86400)
+    sec.app.up = True
+    sec.app.tokens.clear()  # 家庭中控移除了這台：一分鐘內失效，之後停掉也不行
+    assert not gate.check("10.0.2.50", "good", 1000.0 + 7200)
+    sec.app.up = False
+    assert not gate.check("10.0.2.50", "good", 1000.0 + 7300)
+
+
+# ---- 通知、家裡的狀況 ----
+
+def test_notify_waits_until_app_is_back(sec, tmp_path):
+    sec.app.up = False
+    sec.bridge.notify("A", "a", "high")
+    sec.bridge.notify("B", "b")
+    assert len(Bridge("http://x", tmp_path / "key", tmp_path / "data").pending) == 2  # 存起來了，重開也還在
+    sec.app.up = True
+    assert sec.bridge.flush() == 2 and [n["title"] for n in sec.app.sent()] == ["A", "B"] and not sec.bridge.pending
+
+
+def test_context_survives_app_down(sec, tmp_path):
+    sec.app.up = False
+    assert sec.bridge.refresh(time.time() + 9999)["family"] == ["1.160.5.5"]
+    assert Bridge("http://x", tmp_path / "key", tmp_path / "data").ctx["wan_ip"] == "122.116.1.1"
+
+
+# ---- 封鎖清單 ----
+
+def test_block_rules_and_unblock(sec):
+    c = client(sec)
+    assert c.post("/api/routerfw/block", json={"net": "10.0.0.0/8"}).status_code == 400
+    assert c.post("/api/routerfw/block", json={"net": "1.160.5.0/24"}).status_code == 400  # 家人用過的
+    assert c.post("/api/routerfw/block", json={"net": "122.116.1.1"}).status_code == 400  # 家裡自己的
+    d = c.post("/api/routerfw/block", json={"net": "43.224.224.214/22", "why": "攻擊台灣網站"}).json()
+    assert d["manual"][0]["net"] == "43.224.224.0/22" and "add hc_block 43.224.224.0/22" in sec.cmds[-1][0]
+    assert c.post("/api/routerfw/unblock", json={"net": "43.224.224.0/22"}).json()["manual"] == [] and "del hc_block" in sec.cmds[-1][0]
+    assert c.post("/api/routerfw/unblock", json={"net": "43.224.224.0/22"}).status_code == 404
+
+
+def test_ai_block_and_unblock(sec):
+    app = client(sec, ip="127.0.0.1", token=None)
+    h = {HEADER: KEY}
+    assert app.post("/api/bridge/ai-block", json={"ip": "45.61.187.99", "why": "攻擊"}, headers=h).json()["block"]["days"] == 30
+    for ip in ("1.160.5.9", "122.116.1.1", "8.8.8.8", "10.0.2.5"):
+        assert app.post("/api/bridge/ai-block", json={"ip": ip, "why": "x"}, headers=h).json()["block"] is None, ip
+    c = client(sec)
+    assert c.post("/api/routerfw/unblock", json={"ip": "8.8.8.8"}).status_code == 404
+    d = c.post("/api/routerfw/unblock", json={"ip": "45.61.187.99"}).json()
+    assert d["ai_block"] == [] and d["ai_allow"] == ["45.61.187.99"]
+    assert ("POST", "unblocked", {"ip": "45.61.187.99"}) in sec.app.calls
+    assert app.post("/api/bridge/ai-block", json={"ip": "45.61.187.99", "why": "又來"}, headers=h).json()["block"] is None
+
+
+def test_push_needs_family_list(sec, monkeypatch):
+    monkeypatch.setattr(sec.fw, "fetch", lambda now: None)
+    asyncio.run(sec.fw_push())
+    assert sec.fw.s["n_attack"] == 1 and b"45.61.187.99" in sec.cmds[-1][1]
+    n = len(sec.cmds)
+    sec.bridge.ctx_at, sec.app.up = 0, False
+    asyncio.run(sec.fw_push())  # 從來沒問到家人用過哪些 IP：不能推，會把家人擋在外面
+    assert len(sec.cmds) == n and "家人" in sec.fw.s["error"]
+
+
+def test_outbound_hit_notifies_device(sec, monkeypatch):
+    now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+    ln = "Dec 21 {} kernel: {} IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:{}:08:00 SRC={} DST=6.6.6.6 LEN=60 PROTO={} SPT=1 DPT={} W"
+    log: list[str] = []
+
+    async def run_cmd(cmd, timeout=30, data=None):
+        return "\n".join(log)
+    monkeypatch.setattr(sec, "run_cmd", run_cmd)
+    asyncio.run(sec.fw_watch_once(now - 60))
+    assert not sec.app.sent()
+    log += [ln.format("11:59:30", "HC_OUT", "b0:4f:13:d5:04:97", "10.0.2.50", "TCP", 443), ln.format("11:59:31", "HC_JET", "3c:6d:66:1e:b0:55", "10.0.2.60", "UDP", 123)]
+    asyncio.run(sec.fw_watch_once(now))
+    s = sec.app.sent()
+    assert len(s) == 1 and s[0]["title"] == "家裡有裝置想連壞位址：ERIC 筆電" and s[0]["level"] == "high" and "6.6.6.6" in s[0]["text"]  # 對時被擋不通知
+
+
+# ---- 攻擊情報 ----
+
+def test_intel_api_and_abuse_key(sec, monkeypatch, tmp_path):
+    c = client(sec)
+    d = c.get("/api/intel?days=7").json()
+    assert d["days"] == 7 and "who" in d["stats"] and d["abuse_on"] is False
+    assert c.get("/api/intel/map").json()["points"] == []
+
+    def bad(*a):
+        raise RuntimeError("401")
+    monkeypatch.setattr(sv.intelmod, "_abuse_get", bad)
+    assert c.put("/api/intel/abuseipdb", json={"key": "nope"}).status_code == 400
+    monkeypatch.setattr(sv.intelmod, "_abuse_get", lambda *a: {"data": {}})
+    assert c.put("/api/intel/abuseipdb", json={"key": "good"}).json()["abuse_on"] is True
+    assert (tmp_path / "data" / "secrets.json").stat().st_mode & 0o077 == 0
+    assert c.put("/api/intel/abuseipdb", json={"key": ""}).json()["abuse_on"] is False
+
+
+def test_analyze_notifies_only_home_and_retries(sec, monkeypatch):
+    item = {"key": "p:/asus/cgi", "what": "網址", "svc": "http", "path": "/asus/cgi", "n": 2, "ips": 1}
+    monkeypatch.setattr(sec.intel, "novel", lambda since: [item])
+    sec.app.claude = {"summary": "有人試 ASUS", "items": [{"key": "p:/asus/cgi", "meaning": "ASUS 漏洞", "severity": "home"}], "notify": True, "notify_text": "確認韌體"}
+    sec.app.up = False
+    with pytest.raises(BridgeError):
+        asyncio.run(sec.analyze(1000.0))
+    assert not sec.intel.s.get("ai_at")  # 沒問成：這批下次還會再問，不會漏掉
+    sec.app.up = True
+    rec = asyncio.run(sec.analyze(2000.0))
+    assert rec["items"][0]["severity"] == "home" and "確認韌體" in sec.app.sent()[0]["text"] and "p:/asus/cgi" in sec.intel.s["ai_seen"]
+    monkeypatch.setattr(sec.intel, "novel", lambda since: [])
+    n = len(sec.app.calls)
+    assert asyncio.run(sec.analyze(3000.0)) is None and len(sec.app.calls) == n
+
+
+def test_weekly_report_small_enough(sec):
+    sec.app.claude = {"headline": "平常", "points": ["a"], "advice": "不用", "twcert": ""}
+    rep = asyncio.run(sec.report(time.time()))
+    assert rep["headline"] == "平常" and sec.intel.s["reports"][-1] == rep
+    body = next(b for _m, p, b in sec.app.calls if p == "claude")
+    assert body["what"] == "weekly" and "notable" in json.loads(body["data"])["who"]
+
+
+def test_overview_says_what_is_wrong(sec):
+    o = client(sec).get("/api/overview").json()
+    assert {p["key"]: p["ok"] for p in o["parts"]} == {"decoy": False, "knock": False, "fw": False, "app": True} and o["who"]["agent"] == 0
+
+
+def test_tick_one_failure_does_not_stop_others(sec, monkeypatch):
+    done = []
+
+    async def boom(now):
+        raise RuntimeError("路由器沒有回應")
+    monkeypatch.setattr(sec, "fw_watch_once", boom)
+    monkeypatch.setattr(sec, "fw_push", lambda: done.append("fw"))
+    monkeypatch.setattr(sec.intel, "ingest_decoy", lambda: done.append("decoy"))
+    monkeypatch.setattr(sec, "analyze", lambda now: done.append("ai"))
+    at: dict = {}
+    asyncio.run(sec.tick(time.time(), at))
+    assert set(done) == {"fw", "decoy", "ai"}
+    done.clear()
+    asyncio.run(sec.tick(time.time() + 5, at))
+    assert not done  # 時間還沒到
+
+
+# ---- 家庭中控那邊 ----
+
+def test_export_then_import_once(mod, tmp_path):
+    from plughub.intel import Intel
+
+    d = mod.DATA_DIR
+    it = Intel(d)
+    it.add_knocks([("9.9.9.9", "tcp", 22, 3)], time.time())
+    (d / "routerfw.json").write_text(json.dumps({"manual": {"43.224.224.0/22": {"t": 1, "why": "x"}}, "pushed_at": 5}))
+    (d / "secrets.json").write_text(json.dumps({"anthropic_api_key": "SECRET", "abuseipdb_key": "ab"}))
+    assert mod.sec.export(d) and not mod.sec.export(d)
+    assert "SECRET" not in (mod.sec.dir / "import" / "secrets.json").read_text()
+    new = tmp_path / "secdata"
+    new.mkdir()
+    assert import_old(new, mod.sec.dir, wait=0)
+    assert Intel(new).status()["knock_rows"] == 1 and "43.224.224.0/22" in (new / "routerfw.json").read_text()
+    assert not import_old(new, mod.sec.dir, wait=0)  # 有自己的資料了：不會被舊的蓋掉
+    empty = tmp_path / "e"
+    empty.mkdir()
+    assert not import_old(empty, tmp_path / "nothing", wait=0)
+
+
+def test_app_bridge_endpoints(mod, monkeypatch):
+    h = {HEADER: mod.sec.key}
+    local = mk(mod, ("127.0.0.1", 1))
+    home, token, _dev = paired(mod, HOME)
+    for c, hd in ((local, {}), (local, {HEADER: "x"}), (home, h)):  # 金鑰不對、不是本機：都不行
+        for m, p in (("GET", "context"), ("GET", "cert"), ("POST", "check"), ("POST", "notify"), ("POST", "claude"), ("POST", "unblocked")):
+            assert c.request(m, f"/api/bridge/{p}", json={} if m == "POST" else None, headers=hd).status_code == 403, p
+    assert mk(mod, OUT).get("/api/bridge/context", headers=h).status_code in (401, 403)
+    ctx = local.get("/api/bridge/context", headers=h).json()
+    assert {"family", "attack", "mine", "home", "macs", "ips", "router", "names"} <= set(ctx) and "password" not in json.dumps(ctx).lower()
+    ask = lambda ip, t: local.post("/api/bridge/check", json={"ip": ip, "token": t}, headers=h).json()["ok"]  # noqa: E731
+    assert ask(HOME[0], token) and not ask(HOME[0], "bad") and not ask(HOME[0], None) and not ask(OUT[0], token) and not ask("", token)
+    assert local.post("/api/bridge/notify", json={"title": "T", "text": "x"}, headers=h).json()["ok"] and "T" in mod.sent
+
+
+def test_old_page_goes_through(mod, monkeypatch):
+    home, _t, _d = paired(mod, HOME)
+    assert home.get("/api/intel?days=7").status_code == 503  # 資安中心沒在跑：說清楚，不會壞掉
+    seen = []
+
+    def call(method, path, body=None, timeout=30):
+        seen.append((method, path, body))
+        return 400, b'{"detail":"x"}'
+    monkeypatch.setattr(mod.sec, "call", call)
+    r = home.post("/api/routerfw/block", json={"net": "1"})
+    assert r.status_code == 400 and r.json()["detail"] == "x" and seen[0][:2] == ("POST", "/api/routerfw/block")
+    home.get("/api/intel/map?days=30")
+    assert seen[-1][:2] == ("GET", "/api/intel/map?days=30")
+    n = len(seen)
+    out = mk(mod, OUT)
+    assert out.get("/api/intel").status_code in (401, 403) and out.post("/api/routerfw/push").status_code in (401, 403) and len(seen) == n
+
+
+def test_real_attack_asks_sechub(mod, monkeypatch):
+    got = []
+    monkeypatch.setattr(mod.sec, "json", lambda m, p, b=None, timeout=30: got.append((p, b)) or {"block": {"ip": b["ip"], "days": 30}})
+    f = {"kind": "trap", "src": "45.61.187.99", "title": "攻擊"}
+    assert asyncio.run(mod._ai_real(f))["days"] == 30 and got[0][1]["ip"] == "45.61.187.99"
+    assert asyncio.run(mod._ai_real({**f, "src": "10.0.2.5"})) is None and len(got) == 1
+
+    def down(*a, **k):
+        raise mod.secbridgemod.SecDown("x")
+    monkeypatch.setattr(mod.sec, "json", down)
+    assert asyncio.run(mod._ai_real(f)) is None  # 沒封到就不能說封了
+
+
+def test_backup_includes_sechub(tmp_path, monkeypatch):
+    import sqlite3
+    import tarfile
+
+    from plughub import backup
+
+    d, s = tmp_path / "data", tmp_path / "sec"
+    d.mkdir(), s.mkdir()
+    (d / "store.json").write_text("{}")
+    sqlite3.connect(s / "intel.db").close()
+    (s / "intel.db").write_bytes(b"") if not (s / "intel.db").exists() else None
+    (s / "routerfw.json").write_text("{}")
+    monkeypatch.setenv("PLUGHUB_SECDATA", str(s))
+    f = backup.make_backup(d, tmp_path / "out")
+    assert {"secdata/intel.db", "secdata/routerfw.json"} <= set(tarfile.open(f).getnames())
+    backup.verify(f)
