@@ -629,7 +629,7 @@ function LogTab({ faces, cam, setFaces }: { faces: FaceRep | null; cam: Cam; set
     else {
       const n = [...r.family, ...r.guests].find((p) => p.id === now?.picked)?.samples || 0;
       const more = r.log.filter((i) => i.guess?.id === now?.picked).length;
-      toast.success(`記成${now?.name}了`, { description: `${r.learned ? `學了這張臉（共 ${n} 張${n < 5 ? "，多選幾張會更準" : ""}）` : "這張沒有拿來學（看不清楚，或已經有很像的）"}${more ? `。還有 ${more} 張可能也是他` : ""}` });
+      toast.success(`記成${now?.name}了`, { description: `${r.learned && x.kind === "visit" ? "記住他這次的穿著，這幾天穿得像的會先建議你" : r.learned ? `學了這張臉（共 ${n} 張${n < 5 ? "，多選幾張會更準" : ""}）` : "只記名字，這張沒有拿來學（看不清楚，或已經有很像的）"}${more ? `。還有 ${more} 張可能也是他` : ""}` });
     }
   };
   const [all, setAll] = useState(false);
@@ -637,7 +637,7 @@ function LogTab({ faces, cam, setFaces }: { faces: FaceRep | null; cam: Cam; set
   const every = (faces?.log || []).filter((x) => x.camera === cam.name);
   const items = all ? every : every.slice(0, 5);
   const tone = (k: string) => (k === "stranger" || k === "fall" ? "bg-orange-500" : k === "family" ? "bg-emerald-500" : k === "door" || k === "zone" ? "bg-primary" : k === "sound" ? "bg-red-500" : "bg-muted-foreground");
-  const text = (x: (typeof items)[number]) => x.picked ? x.name || "" : x.kind === "stranger" ? (x.name ? `不認得的人・${x.name}` : "不認得的人") : x.kind === "guest" ? `${x.name}（訪客）` : x.kind === "pet" ? `看到${x.name}` : x.kind === "fall" ? "可能有人跌倒" : x.kind === "door" ? "門打開了" : x.kind === "zone" || x.kind === "sound" ? x.name || "偵測到" : `認出 ${x.name}`;
+  const text = (x: (typeof items)[number]) => x.picked ? x.name || "" : x.kind === "stranger" ? (x.name ? `不認得的人・${x.name}` : "不認得的人") : x.kind === "guest" ? `${x.name}（訪客）` : x.kind === "pet" ? `看到${x.name}` : x.kind === "fall" ? "可能有人跌倒" : x.kind === "visit" ? "有人來" : x.kind === "door" ? "門打開了" : x.kind === "zone" || x.kind === "sound" ? x.name || "偵測到" : `認出 ${x.name}`;
   return (
     <Card className="gap-0 py-0">
       <div className="border-b px-4 py-3 font-semibold">紀錄<span className="ml-2 text-sm font-normal text-muted-foreground">最近 7 天</span></div>
@@ -649,7 +649,7 @@ function LogTab({ faces, cam, setFaces }: { faces: FaceRep | null; cam: Cam; set
               <span className={cn("size-2.5 shrink-0 rounded-full", tone(x.kind))} aria-hidden />
               <span className={cn("min-w-0 flex-1 text-sm", (x.kind === "stranger" || x.kind === "fall") && "font-semibold text-orange-600 dark:text-orange-400")}>{text(x)}{x.sim != null && <span className="ml-1 text-xs text-muted-foreground">相似度 {x.sim}</span>}{x.desc && <span className="block text-xs font-normal text-muted-foreground">{x.desc}</span>}
                 {x.picked && <span className="ml-1 text-xs text-muted-foreground">你選的</span>}
-                {x.thumb && (x.kind === "stranger" || x.picked) && (
+                {x.thumb && (x.kind === "stranger" || x.kind === "visit" || x.picked) && (
                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5 font-normal">
                     {x.guess && <Button size="sm" disabled={busy} onClick={() => pick(x, { person: x.guess!.id })}>是{x.guess.name}</Button>}
                     <Button size="sm" variant="outline" className="bg-background text-foreground" disabled={busy} onClick={() => setWho(x)}>{x.picked ? "改" : x.guess ? "不是" : "這是誰？"}</Button>
@@ -671,7 +671,7 @@ function LogTab({ faces, cam, setFaces }: { faces: FaceRep | null; cam: Cam; set
         </ul>
       )}
       {every.length > 5 && <button type="button" onClick={() => setAll(!all)} className="w-full border-t px-4 py-2.5 text-left text-sm font-medium text-primary hover:bg-muted/60">{all ? "只看最近幾筆" : `看全部 ${every.length} 筆`}</button>}
-      <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">陌生人、跌倒、偵測（門開了、有人進來…）會存照片；有錄影機的話每一筆都能看前後的影片。照片和錄影都 7 天後自動刪掉。認出來的家人、訪客只記名字。選了「這是誰」只存臉的特徵（數字），不會把照片留得更久。</p>
+      <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">陌生人、門口有人來、跌倒、偵測（門開了…）會存照片；有錄影機的話每一筆都能看前後的影片。照片和錄影都 7 天後自動刪掉。認出來的家人、訪客只記名字。選了「這是誰」只存臉的特徵（數字），不會把照片留得更久。</p>
       <ClipPlayer target={play} onClose={() => setPlay(null)} />
       {faces && <WhoDialog item={who} faces={faces} busy={busy} onPick={(b) => who && pick(who, b)} onClose={() => setWho(null)} />}
     </Card>
@@ -722,14 +722,14 @@ function HeatCard({ cam }: { cam: Cam }) {
 // 常來的人（自動分群）：7 天內同一個人（看穿著、身形）來了 3 次以上，給他取名字就不再當陌生人
 interface VGroup { id: string; count: number; first: number; last: number; weekdays: number[]; hours: number[]; thumbs: string[] }
 function VisitorGroups() {
-  const [d, setD] = useState<{ groups: VGroup[]; named: { id: string; name: string; n: number }[] } | null>(null);
+  const [d, setD] = useState<{ groups: VGroup[] } | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
   const [big, setBig] = useState<string | null>(null);  // 點小圖看大圖
   useEffect(() => { api<typeof d>("GET", "/api/visitors").then(setD).catch(() => setD(null)); }, []);
-  if (!d || (!d.groups.length && !d.named.length)) return null;
+  if (!d || !d.groups.length) return null;
   const DAYS = "一二三四五六日";
   const save = async (gid: string) => {
-    const r = await call<typeof d>("PUT", `/api/visitors/${gid}`, { name: names[gid] }, `記住了：「${names[gid]}」之後再來不會當陌生人`);
+    const r = await call<typeof d>("PUT", `/api/visitors/${gid}`, { name: names[gid] }, `記住了：這幾天穿得像的，紀錄上會建議「是${names[gid]}」`);
     if (r) setD(r);
   };
   return (
@@ -758,14 +758,7 @@ function VisitorGroups() {
           </div>
         );
       })}
-      {d.named.map((n) => (
-        <div key={n.id} className="flex items-center gap-2 text-sm">
-          <span className="flex-1">{n.name}<span className="ml-2 text-xs text-muted-foreground">看穿著、身形認</span></span>
-          <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" aria-label={`忘記 ${n.name}`}
-            onClick={async () => { const r = await call<typeof d>("DELETE", `/api/visitors/named/${n.id}`, undefined, "已忘記"); if (r) setD(r); }}><Trash2 /></Button>
-        </div>
-      ))}
-      <p className="text-xs text-muted-foreground">臉沒拍清楚時用穿著、身形判斷，換了衣服可能認不出來。小圖和特徵只存在家裡、7 天後刪。</p>
+      <p className="text-xs text-muted-foreground">臉沒拍清楚時用穿著、身形分群，可能會分錯，所以只當建議，由你在紀錄上確認。小圖和特徵只存在家裡、7 天後刪。</p>
     </div>
   );
 }

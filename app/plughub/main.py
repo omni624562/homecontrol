@@ -747,10 +747,12 @@ async def lifespan(app_: FastAPI):
     fwtask = asyncio.create_task(_fw_loop())
     watchtask = asyncio.create_task(_fw_watch())
     inteltask = asyncio.create_task(_intel_loop())
+    migrate = asyncio.create_task(asyncio.to_thread(_visits_migrate))  # 留著參照，不然可能被收掉
     yield
     fwtask.cancel()
     watchtask.cancel()
     inteltask.cancel()
+    migrate.cancel()
     if renew:
         renew.cancel()
     if https:
@@ -3105,18 +3107,24 @@ async def visitors_get(request: Request) -> dict[str, Any]:
     _need_view(request)
     v = hub.visitors
     return {"groups": [{k: g[k] for k in ("id", "count", "first", "last", "weekdays", "hours", "thumbs")} for g in v.groups()],
-            "named": [{"id": n["id"], "name": n["name"], "n": n["n"]} for n in v.named]}
+            "named": []}  # 以前取的名字（平均特徵）不準，不再拿來認人；人改在 /api/faces 的 guests
 
 
 @app.put("/api/visitors/{gid}")
 async def visitors_name(gid: str, request: Request, body: dict = Body(...)) -> dict[str, Any]:
-    """幫一群取名字：{"name": "清潔阿姨"} → 之後再來就是常來的人。"""
+    """幫一群取名字：{"name": "清潔阿姨"} → 記成認得的人；之後在門口紀錄上可以選他。"""
     _need_view(request)
     name = str(body.get("name") or "").strip()
     if not name:
         raise HTTPException(400, "要給名字")
-    if hub.visitors.name_group(gid, name) is None:
+    if not any(g["id"] == gid for g in hub.visitors.groups()):
         raise HTTPException(404, "找不到這一群（可能已經過 7 天）")
+    name = name[:20]
+    pid = next((p["id"] for p in store.data["people"] if p["name"] == name), None) or next((k for k, g in hub.gallery.people.items() if g.get("name") == name), None)
+    if not pid:
+        pid = f"g-{uuid.uuid4().hex[:6]}"
+        hub.gallery.set(pid, name, "guest", [], notify=False)
+    hub.visitors.name_group(gid, pid)
     return await visitors_get(request)
 
 
@@ -3386,12 +3394,36 @@ async def cameras_delete(cam_id: str, request: Request) -> dict[str, Any]:
 
 def _face_guess(x: dict[str, Any]) -> dict[str, Any]:
     """不認得的人：跟登記的比，夠像就附上建議（家人按了才算）。"""
-    if x["kind"] == "stranger" and x.get("thumb"):
-        feat = (hub.face_log.get(x["id"]) or {}).get("_feat")
-        g = hub.gallery.guess(feat) if feat else None
-        if g:
-            return {**x, "guess": {"id": g[0], "name": hub.gallery.people[g[0]].get("name")}}
+    raw = hub.face_log.get(x["id"]) or {}
+    pid = None
+    if x["kind"] == "stranger" and x.get("thumb") and raw.get("_feat"):
+        g = hub.gallery.guess(raw["_feat"])
+        pid = g[0] if g else None
+    elif x["kind"] == "visit" and raw.get("_emb"):  # 門口：臉拍不清楚，看穿著、身形
+        pid = hub.visitors.guess(raw["_emb"])
+    if pid:
+        name = next((p["name"] for p in store.data["people"] if p["id"] == pid), None) or (hub.gallery.people.get(pid) or {}).get("name")
+        if name:
+            return {**x, "guess": {"id": pid, "name": name}}
     return x
+
+
+def _visits_migrate() -> None:
+    """以前門口用外觀自動寫的名字不準（不同的人都寫成同一個人）：改回「有人來」，從錄影補一張畫面，讓家人自己選。在執行緒裡跑。"""
+    cams = {c.get("name") or c["id"]: c["id"] for c in hub.cameras.list}
+    todo = [x for x in list(hub.face_log.items) if x.get("by") == "外觀"]
+    for x in todo:
+        x.pop("by", None)
+        x.update(kind="visit", name=None)
+        cid = cams.get(x.get("camera"))
+        if cid and hub.recorder.url and not x.get("thumb"):
+            try:
+                hub.face_log.set_thumb(x, hub.recorder.frame(cid, x["t"] + 3, 640))
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.info("從錄影補門口的畫面失敗：%s", err)
+    if todo:
+        hub.face_log.prune()  # 存檔
+        _LOGGER.info("門口紀錄：%d 筆用外觀寫的名字改回「有人來」", len(todo))
 
 
 def _faces_backfill() -> None:
@@ -3563,7 +3595,7 @@ async def faces_who(item_id: str, request: Request, body: dict = Body(...)) -> d
     照片看得清楚的話順便學起來，下次認得；選錯可以再改，會把學錯的那張拿掉。"""
     _need_view(request)
     x = hub.face_log.get(item_id)
-    if not x or not (x["kind"] == "stranger" or x.get("picked")):
+    if not x or not (x["kind"] in ("stranger", "visit") or x.get("picked")):
         raise HTTPException(404, "找不到這筆紀錄（可能超過 7 天已經刪掉）")
     pid, name, extra = str(body.get("person") or ""), str(body.get("name") or "").strip()[:20], {}
     fam = next((p for p in store.data["people"] if p["id"] == pid), None)
@@ -3579,23 +3611,40 @@ async def faces_who(item_id: str, request: Request, body: dict = Body(...)) -> d
             raise HTTPException(400, f"已經有「{name}」了，直接選他")
         pid, kind, extra = f"g-{uuid.uuid4().hex[:6]}", "guest", {"notify": False}  # 多半是住在家裡或常來的人：先不要每次來都通知
     else:
-        kind = "stranger"
+        kind = x.get("_kind") or "stranger"
     await asyncio.to_thread(_faces_backfill)
-    feat = x.get("_feat") or []
-    if kind == "guest" and extra and not feat:
+    feat, emb = x.get("_feat") or [], x.get("_emb")
+    door = bool(emb) or (x.get("_kind") or x["kind"]) == "visit"
+    if kind == "guest" and extra and not feat and not door:
         raise HTTPException(400, "這張照片看不清楚臉，沒辦法用它新增一個人。換一張清楚的，或到「認出家人」用相片登記")
-    if x.get("picked") and x["picked"] != pid and feat:
-        hub.gallery.unlearn(x["picked"], feat)
-    if kind == "stranger":
-        x.update(kind="stranger", name=x.pop("_was", None))
+    before = x.get("picked")
+    if before and before != pid and feat:
+        hub.gallery.unlearn(before, feat)
+    learned = False
+    if not pid:
+        x.update(kind=kind, name=x.pop("_was", None))
         x.pop("picked", None)
-        hub.face_log.prune()
-        return {**_faces_report(), "learned": False}
-    learned = bool(feat) and hub.gallery.learn(pid, name, kind, feat, **extra)
-    if not x.get("picked"):
-        x["_was"] = x.get("name")
-    x.update(kind=kind, name=name, picked=pid)
+        x.pop("_kind", None)
+    else:
+        if feat:
+            learned = hub.gallery.learn(pid, name, kind, feat, **extra)
+        elif extra:  # 門口選的新的人：先只有名字，臉之後再學
+            hub.gallery.set(pid, name, kind, [], **extra)
+        if not before:
+            x["_was"], x["_kind"] = x.get("name"), x["kind"]
+        x.update(kind=kind, name=name, picked=pid)
+    if emb:
+        hub.visitors.pick(x["id"], pid or None, emb, x["t"])
+        learned = bool(pid)
+        if pid and time.strftime("%Y%m%d", time.localtime(x["t"])) == time.strftime("%Y%m%d"):
+            hub.repeats.add_family(emb, time.time())  # 今天穿這樣的就是他：今天再來不當成「同一個不認得的人」
+    if before and before != pid:  # 改掉以後，那個新增的人已經沒有臉、也沒有別筆紀錄是他：移除
+        g = hub.gallery.people.get(before)
+        if g and g.get("kind") == "guest" and not g.get("feats") and not any(i.get("picked") == before for i in hub.face_log.items):
+            hub.gallery.remove(before)
     hub.face_log.prune()  # 存檔
+    if not pid:
+        return {**_faces_report(), "learned": False}
     return {**_faces_report(), "learned": learned}
 
 

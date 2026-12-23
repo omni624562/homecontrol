@@ -784,32 +784,83 @@ def test_visitors_group_and_name(tmp_path):
     vs.add("g", t0 + 3600, b, None)
     gs = vs.groups()
     assert len(gs) == 1 and gs[0]["count"] == 3 and len(gs[0]["thumbs"]) == 3  # b 只來一次：不列
-    n = vs.name_group(gs[0]["id"], "清潔阿姨")
-    assert n["name"] == "清潔阿姨" and not vs.groups() and len(vs.visits) == 1
+    assert vs.name_group(gs[0]["id"], "g-1") == 3 and vs.name_group("nope", "g-1") == 0
+    assert not vs.groups() and len(vs.visits) == 1
     assert not list(tmp_path.glob("faces_thumbs/visitor_*.jpg"))  # 分好的小圖刪掉
-    assert vs.match_named(near(a))["name"] == "清潔阿姨" and vs.match_named(b) is None
-    vs.prune(t0 + 9 * 86400)
-    assert not vs.visits  # 7 天後刪
-    assert Visitors(tmp_path).named[0]["name"] == "清潔阿姨"
+    assert vs.guess(near(a)) == "g-1" and vs.guess(b) is None
+    vs.pick("x", "g-2", near(a), t0)
+    assert vs.guess(near(a)) is None  # 兩個人都很像：不亂猜
+    vs.pick("x", None, near(a), t0)  # 改回不認得
+    assert Visitors(tmp_path).guess(near(a)) == "g-1"
+    vs.prune(t0 + 10 * 86400)
+    assert not vs.visits and not vs.picks  # 7 天後刪（衣服會換）
 
 
-def test_visit_end_uses_named_regular(app_module, monkeypatch):
+def test_door_visit_logged_and_pickable(app_module, monkeypatch):
+    """門口每次有人來都記一筆（不自己寫名字），可以選是誰；選了之後穿得像的給建議，今天不再當成同一個陌生人。"""
+    import time as _t
+
     import numpy as np
 
     hub = app_module.hub
     sent = []
     monkeypatch.setattr(hub.notifier, "send", lambda *a, **k: sent.append(a))
+    monkeypatch.setattr(hub, "_person_thumb", lambda *a: b"jpg")
     hub.cameras.list = [{"id": "g", "name": "大門口", "host": "x", "enabled": True, "role": "entry"}]
     hub._presence = {}
-    hub.visitors.visits, hub.visitors.named = [], [{"id": "n1", "name": "清潔阿姨", "emb": [1.0] * 768, "n": 3}]
+    hub.repeats = __import__("sys").modules["plughub.reid"].Repeats()
+    hub.visitors.visits, hub.visitors.picks = [], []
+    hub.visitors.named = [{"id": "n1", "name": "May", "emb": [1.0] * 768, "n": 3}]  # 以前的平均特徵：不再拿來寫名字
+    hub.face_log.items.clear()
+    hub.gallery.people.clear()
+    app_module.store.data["people"] = [{"id": "dad", "name": "爸爸", "macs": []}]
     e = np.ones(768, np.float32)
-    t0 = float(int(__import__("time").time()) // 86400 * 86400)  # 今天（紀錄只留最近幾天，不能寫死日期）
-    hub._visit_end("g", {"start": t0, "known": set(), "maybe": set(), "app": [e, e]}, t0 + 30)
-    g = [x for x in hub.face_log.items if x["kind"] == "guest" and x.get("name") == "清潔阿姨"]
-    assert g and g[-1]["t"] == t0 and not hub.visitors.visits
+    t0 = float(int(_t.time()) // 86400 * 86400)
+
+    def visit(i):
+        hub._visit_end("g", {"start": t0 + i * 600, "known": set(), "maybe": set(), "app": [e, e]}, t0 + i * 600 + 30)
+    visit(0)
+    x = hub.face_log.items[-1]
+    assert x["kind"] == "visit" and not x.get("name") and x["thumb"]
+    c, dev = _client(app_module)
+    hub.cameras.viewers = [dev["id"]]
+    r = c.put(f"/api/faces/log/{x['id']}/who", json={"name": "清潔阿姨"}).json()  # 門口沒有臉也能新增
+    g = r["guests"][0]
+    assert g["name"] == "清潔阿姨" and g["samples"] == 0 and r["learned"] and "_emb" not in str(r)
+    visit(1), visit(2), visit(3)
+    log = {i["id"]: i for i in c.get("/api/faces").json()["log"]}
+    assert all(i.get("guess", {}).get("name") == "清潔阿姨" for i in log.values() if i["kind"] == "visit")
+    if _t.strftime("%Y%m%d", _t.localtime(t0)) == _t.strftime("%Y%m%d"):
+        assert not sent  # 今天選過是誰了
+    r = c.put(f"/api/faces/log/{x['id']}/who", json={"person": "dad"}).json()  # 選錯改掉：沒人用的新名字移除
+    assert not r["guests"] and "dad" not in hub.gallery.people
+    r = c.put(f"/api/faces/log/{x['id']}/who", json={"person": None}).json()
+    assert hub.face_log.get(x["id"])["kind"] == "visit" and not hub.visitors.picks
+    # 沒選過：第 3 次照樣通知，而且不多記一筆
+    hub.repeats = __import__("sys").modules["plughub.reid"].Repeats()
+    n = len(hub.face_log.items)
+    visit(4), visit(5), visit(6)
+    assert len(sent) == 1 and len(hub.face_log.items) == n + 3 and hub.face_log.items[-1]["kind"] == "stranger"
+    # 一直沒靠近家門：記下來，但不吵
+    hub.repeats = __import__("sys").modules["plughub.reid"].Repeats()
+    monkeypatch.setattr(hub, "_door_far", lambda *a: True)
+    visit(7), visit(8), visit(9)
+    assert len(sent) == 1 and "沒靠近家門" in hub.face_log.items[-1]["desc"]
     hub.visitors.named = []
-    hub._visit_end("g", {"start": 1795488100.0, "known": set(), "maybe": set(), "app": [e, e]}, 1795488130.0)
-    assert len(hub.visitors.visits) == 1  # 沒取名字：記下來等分群
+
+
+def test_migrate_appearance_names(app_module, monkeypatch):
+    hub = app_module.hub
+    hub.cameras.list = [{"id": "g", "name": "大門口", "host": "x", "enabled": True, "role": "entry"}]
+    hub.face_log.items.clear()
+    x = hub.face_log.add({"camera": "大門口", "kind": "guest", "name": "May", "sim": None, "by": "外觀"})
+    y = hub.face_log.add({"camera": "大門口", "kind": "guest", "name": "阿姨", "sim": 0.6})
+    monkeypatch.setattr(type(hub.recorder), "url", property(lambda self: "http://x"), raising=False)
+    monkeypatch.setattr(hub.recorder, "frame", lambda cid, t, w: b"jpg")
+    app_module._visits_migrate()
+    assert x["kind"] == "visit" and x["name"] is None and x["thumb"] and hub.face_log.thumb_path(x["id"])
+    assert y["kind"] == "guest" and y["name"] == "阿姨"  # 認臉認出來的不動
+    hub.face_log.items.clear()
 
 
 def test_ask_offers_enable_button_when_off(app_module, monkeypatch):

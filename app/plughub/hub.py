@@ -2057,6 +2057,12 @@ class Hub(PresenceMixin, OwedMixin):
             if big >= v.get("app_big", 0):  # 留人最大的那一張（全身小圖用）
                 v.update(app_jpeg=jpeg, app_box=got["box"], app_big=big)
 
+    def _door_far(self, cam: dict[str, Any], start: float, now: float) -> bool:
+        """這次來的人是不是從頭到尾都沒靠近家門（門口有在即時追蹤才知道；不知道就當成有靠近）。"""
+        st = self.cameras.state.get(cam["id"], {})
+        return self._home_door(cam) is not None and st.get("engine") == "stream" and now - self._door_live < DOOR_LIVE \
+            and self._door_near.get(cam["id"], 0) < start - 5
+
     def _visit_end(self, cid: str, v: dict[str, Any], now: float) -> None:
         if len(v.get("app") or []) < 2:
             return
@@ -2072,19 +2078,22 @@ class Hub(PresenceMixin, OwedMixin):
             self.repeats.add_family(emb, now)
             return
         name = cam.get("name") or cid
-        regular = self.visitors.match_named(emb)
-        if regular is not None:  # 取了名字的常來的人：記名字，不當陌生人
-            self.face_log.add({"t": round(v["start"]), "camera": name, "kind": "guest", "name": regular["name"], "sim": None, "by": "外觀"})
+        thumb = self._person_thumb(v.get("app_jpeg"), v.get("app_box"))
+        self.visitors.add(cid, v["start"], emb, thumb)
+        # 每次都記一筆（含全身小圖），家人可以在紀錄上選「這是誰」；外觀只當建議，不自己寫名字
+        far = self._door_far(cam, v["start"], now)
+        item = self.face_log.add({"t": round(v["start"]), "camera": name, "kind": "visit", "sim": None, "_feat": [], "_emb": [round(float(x), 4) for x in emb],
+                           **({"desc": "沒靠近家門（可能是鄰居或他們的訪客）"} if far else {})}, thumb)
+        if far:  # 一直在別戶、樓梯那頭：同一個人來幾次都不吵
             return
-        self.visitors.add(cid, v["start"], emb, self._person_thumb(v.get("app_jpeg"), v.get("app_box")))
         hit = self.repeats.add_visit(emb, v["start"])
         if not hit:
             return
         times = "、".join(datetime.fromtimestamp(t).strftime("%H:%M") for t in hit["times"])
         n = len(hit["times"])
-        thumb = self._zone_frame(v["app_jpeg"], {}) if v.get("app_jpeg") else None
         # 人走了才知道是不是同一個人：紀錄時間寫他「來的時候」，影片才看得到人（不是人走了以後的空畫面）
-        self.face_log.add({"t": round(v["start"]), "camera": name, "kind": "stranger", "name": f"今天第 {n} 次出現（{times}）", "sim": None}, thumb or None)
+        item.update(kind="stranger", name=f"今天第 {n} 次出現（{times}）")
+        self.face_log.prune()  # 存檔
         self.notifier.mark("door", self.clip_link(cid, v["start"]))
         self.notifier.send(f"{name}：同一個不認得的人今天第 {n} 次出現", f"{times}；臉沒拍清楚，是用穿著、身形判斷的，可能是家人換了衣服")
 

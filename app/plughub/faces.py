@@ -165,7 +165,7 @@ class Gallery:
         return True
 
     def unlearn(self, pid: str, feat: list[float]) -> None:
-        """選錯了改掉：從那個人的特徵拿掉這張臉。訪客一張都不剩就整個移除。"""
+        """選錯了改掉：從那個人的特徵拿掉這張臉。"""
         import numpy as np
 
         p = self.people.get(pid)
@@ -173,9 +173,9 @@ class Gallery:
             return
         f = np.asarray(feat, dtype=np.float32)
         left = [o for o in p.get("feats") or [] if float(np.asarray(o, dtype=np.float32) @ f) < 0.9999]
-        if not left:
+        if not left and p.get("kind") != "guest":
             self.remove(pid)
-        elif len(left) < len(p["feats"]):
+        elif len(left) < len(p.get("feats") or []):
             p["feats"] = left
             self.save()
 
@@ -295,6 +295,11 @@ class FaceLog:
     def public(self, limit: int = 300) -> list[dict[str, Any]]:
         """給畫面的（新的在前）：底線開頭的是內部用的（臉的特徵），不送出去。"""
         return [{k: v for k, v in x.items() if not k.startswith("_")} for x in reversed(self.items[-limit:])]
+
+    def set_thumb(self, item: dict[str, Any], jpeg: bytes) -> None:
+        if item in self.items and jpeg:
+            self._write(f"{item['id']}.jpg", jpeg)
+            item["thumb"] = True
 
     def _write(self, name: str, data: bytes) -> None:
         self.dir.mkdir(exist_ok=True)
