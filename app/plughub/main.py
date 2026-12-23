@@ -1687,6 +1687,31 @@ async def bridge_unblocked(request: Request, body: dict = Body(...)) -> dict[str
     return {"ok": True}
 
 
+@app.post("/api/bridge/evidence")
+async def bridge_evidence(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """資安中心收證據：入口的每一筆（visit 之後的，一次最多 2000）和安全巡查的紀錄（finding 之後的）。"""
+    _bridge_only(request)
+    after, since = int(body.get("visit") or 0), float(body.get("finding") or 0)
+
+    def read() -> dict[str, Any]:
+        with evidence._lock:
+            rows = evidence.db.execute(f"SELECT id, {', '.join(evidencemod.COLS)} FROM visits WHERE id > ? ORDER BY id LIMIT 2000", (after,)).fetchall()
+        found = [f for f in hub.secwatch.s["findings"] if f["t"] > since]
+        return {"visits": [{k: v for k, v in zip(evidencemod.COLS, r[1:]) if v is not None} for r in rows], "visit": rows[-1][0] if rows else after,
+                "findings": [{k: f.get(k) for k in ("t", "kind", "title", "detail", "src", "where") if f.get(k)} for f in found], "finding": max([since, *(f["t"] for f in found)])}
+    return await asyncio.to_thread(read)
+
+
+@app.post("/api/bridge/vault")
+async def bridge_vault(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """資安中心的證據寫到 NAS：{"do": "append", "name", "at", "data"}（檔案剛好是 at 這麼長才往後加）、{"do": "hash", "name"}。不能改、不能刪。"""
+    _bridge_only(request)
+    try:
+        return await asyncio.to_thread(secbridgemod.nas_vault, body)
+    except (OSError, ValueError, RuntimeError) as err:
+        raise HTTPException(503, f"NAS：{err}") from err
+
+
 @app.get("/api/bridge/cert")
 async def bridge_cert(request: Request) -> dict[str, str]:
     """資安中心用同一張憑證（只走本機；根憑證的私鑰不給）。"""

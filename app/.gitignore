@@ -3,3 +3,4 @@ backup/
 .env
 secdata/
 secbridge/
+luredata/

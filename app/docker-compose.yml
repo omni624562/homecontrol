@@ -50,10 +50,33 @@ services:
       - ./secdata:/data
       - ./secbridge:/bridge:ro
       - ./data/decoy:/decoy:ro
+      - ./luredata:/lure:ro
       - ./data/geo:/shared/geo:ro
       - ${HOME}/.ssh/homehub_router:/keys/router:ro
     logging:
       options: {max-size: "2m", max-file: "2"}
+    restart: unless-stopped
+
+  # 家裡的誘餌：假的 NAS（NAS-BACKUP），在家裡網路上自己一個 IP（路由器的 DHCP 有保留給它）。有東西碰它就通知。
+  # 啟動時用 NET_ADMIN 設「只能回應、不能主動連線」，然後丟掉所有權限才跑程式（lure/entry.sh）
+  lure:
+    build: ./lure
+    container_name: lure
+    hostname: NAS-BACKUP
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.3
+    pids_limit: 32
+    volumes:
+      - ./luredata:/out
+    networks:
+      lan:
+        ipv4_address: 10.0.2.43
+        mac_address: "00:11:32:4b:7e:19"
+    logging:
+      options: {max-size: "1m", max-file: "2"}
     restart: unless-stopped
 
   # 誘餌：假的 SSH／Telnet／網頁，收集攻擊者的行為（只聽、只記錄）。外面的 22／23／8080 由路由器轉到這裡。
@@ -120,6 +143,15 @@ services:
       - matterbridge
 
 networks:
+  # 直接接在家裡網路上（只有 lure 用）
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: eth0
+    ipam:
+      config:
+        - subnet: 10.0.2.0/24
+          gateway: 10.0.2.1
   # 誘餌專用的網路，網卡名字固定（樹莓派防火牆照名字擋）
   decoy:
     driver_opts:

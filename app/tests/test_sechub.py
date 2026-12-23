@@ -242,7 +242,7 @@ def test_weekly_report_small_enough(sec):
 
 def test_overview_says_what_is_wrong(sec):
     o = client(sec).get("/api/overview").json()
-    assert {p["key"]: p["ok"] for p in o["parts"]} == {"decoy": False, "knock": False, "fw": False, "app": True} and o["who"]["agent"] == 0
+    assert {p["key"]: p["ok"] for p in o["parts"]} == {"decoy": False, "inside": False, "knock": False, "fw": False, "vault": False, "app": True} and o["who"]["agent"] == 0
 
 
 def test_tick_one_failure_does_not_stop_others(sec, monkeypatch):

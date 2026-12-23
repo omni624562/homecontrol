@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, LayoutDashboard, Radar, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, Archive, HardDrive, LayoutDashboard, Radar, ShieldCheck, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IntelView } from "@/components/intel-view";
 import { RouterFw } from "@/components/router-fw";
+import { InsideView } from "@/sec/inside";
+import { VaultView } from "@/sec/vault";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { hhmm } from "@/sec/time";
 
 // 資安中心（後端 sechub/）：獨立的網站，只在家裡和 VPN 用；登入跟家庭中控同一張通行證
 
-type Tab = "home" | "intel" | "fw";
-const TABS: [Tab, string, typeof Radar][] = [["home", "總覽", LayoutDashboard], ["intel", "攻擊情報", Radar], ["fw", "自動防禦", ShieldCheck]];
+type Tab = "home" | "inside" | "intel" | "fw" | "vault";
+const TABS: [Tab, string, typeof Radar][] = [["home", "總覽", LayoutDashboard], ["inside", "家裡的誘餌", HardDrive], ["intel", "攻擊情報", Radar], ["fw", "自動防禦", ShieldCheck], ["vault", "證據保險箱", Archive]];
 const readTab = (): Tab => { const h = location.hash.slice(1); return TABS.some(([t]) => t === h) ? (h as Tab) : "home"; };
 
 interface Auth { paired: boolean; device: { name: string } | null; app_port: number }
@@ -19,7 +22,6 @@ interface Overview {
   commands: [string, number][]; who: Record<"batch" | "person" | "agent" | "hybrid" | "unknown", number>; last: { t: number; summary: string } | null;
 }
 
-const hhmm = (t?: number | null) => { if (!t) return ""; const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const appUrl = (port: number, hash = "") => `https://${location.hostname}:${port}/${hash}`;
 
 export function SecApp() {
@@ -70,6 +72,8 @@ export function SecApp() {
         {tab === "home" && <Home />}
         {tab === "intel" && <IntelView />}
         {tab === "fw" && <RouterFw />}
+        {tab === "inside" && <InsideView />}
+        {tab === "vault" && <VaultView />}
       </main>
     </div>
   );
