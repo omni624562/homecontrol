@@ -607,10 +607,10 @@ class Core:
             alerts.insert(0, {"tab": "vault", "text": f"NAS 上的證據被動過：{va['alarm']['name']}"})
         try:
             todo = [m for m in self.stories(now) if m["open"]]
+            alerts = [a for a in alerts if a["tab"] != "inside" or "漏洞" in a["text"]]  # 裝置的事都在事件裡：在那裡結案了，這裡就不再提
         except (BridgeError, ValueError):
             todo = []
         if todo:
-            alerts = [a for a in alerts if a["tab"] != "inside" or "漏洞" in a["text"]]  # 裝置的事已經在事件裡
             alerts[:0] = [{"tab": "story", "text": f"{m['who']}：{m['title']}"} for m in todo[:4]]
         if who.get("agent") or who.get("hybrid"):
             alerts.append({"tab": "intel", "text": f"有 {who.get('agent', 0) + who.get('hybrid', 0)} 個來源像 AI agent"})

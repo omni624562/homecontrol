@@ -171,3 +171,13 @@ def test_own_mounts_are_not_tampering():
     d = json.dumps(secwatch.host_diff(base, {"container": ["A /bridge", "A /secdata"]}, set()), ensure_ascii=False)
     assert "容器" not in d
     assert "容器" in json.dumps(secwatch.host_diff(base, {"container": ["A /bridge/evil.sh"]}, set()), ensure_ascii=False)
+
+
+def test_overview_is_quiet_after_closing(live):
+    now = time.time()
+    live.habits.s["events"] = [{"id": "a", "t": round(now - 100), "what": "site", "names": ["NAS"], "macs": ["x"], "site": "ntp.org"}]
+    c = client(live)
+    for m in c.get("/api/stories").json()["stories"]:
+        if m["open"]:
+            c.post("/api/stories/close", json={"key": m["key"], "on": True})
+    assert not [a for a in c.get("/api/overview").json()["alerts"] if a["tab"] in ("inside", "story")]
