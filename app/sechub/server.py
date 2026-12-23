@@ -230,6 +230,33 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             _LOGGER.info("家庭中控還不知道解除了 %s：%s", ip, err)
         return core.fw_status()
 
+    # ---- 家裡的誘餌、證據保險箱 ----
+    @app.get("/api/inside")
+    def inside_get() -> dict[str, Any]:
+        return core.inside.status()
+
+    @app.post("/api/inside/quiet")
+    def inside_quiet(body: dict = Body(...)) -> dict[str, Any]:
+        """「這是正常的」：這台只碰一下不再通知（想登入還是會）。{"who", "on"}"""
+        if not core.inside.set_quiet(str(body.get("who") or ""), bool(body.get("on", True))):
+            raise HTTPException(404, "找不到這台")
+        core.note("家裡的誘餌：這台是正常的" if body.get("on", True) else "家裡的誘餌：恢復通知", who=str(body.get("who"))[:40])
+        return core.inside.status()
+
+    @app.get("/api/vault")
+    def vault_get() -> dict[str, Any]:
+        return core.vault.status()
+
+    @app.post("/api/vault/check")
+    async def vault_check() -> dict[str, Any]:
+        """現在複製一次、驗一次。"""
+        try:
+            await asyncio.to_thread(core.vault_run)
+            await asyncio.to_thread(core.vault_check)
+        except Exception as err:  # noqa: BLE001
+            raise HTTPException(409, f"沒有驗成：{err}") from err
+        return core.vault.status()
+
     # ---- 只給家庭中控（帶金鑰）----
     def _only_app(request: Request) -> None:
         if not request.state.bridged:
@@ -341,7 +368,7 @@ async def serve() -> None:
     await asyncio.to_thread(import_old, data, shared)
     bridge = Bridge(env("SEC_APP", "http://127.0.0.1:8100"), shared / "key", data)
     await asyncio.to_thread(bridge.refresh, None, True)
-    core = Core(data, bridge, Path(env("SEC_GEO", "/shared")), Path(env("SEC_DECOY", "/decoy/events.jsonl")))
+    core = Core(data, bridge, Path(env("SEC_GEO", "/shared")), Path(env("SEC_DECOY", "/decoy/events.jsonl")), lure_dir=Path(env("SEC_LURE", "/lure")))
     app = create_app(core, Path(env("SEC_WEB", "/app/web")))
     local = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=int(env("SEC_LOCAL_PORT", "8101")), proxy_headers=False, server_header=False, log_level="warning", timeout_graceful_shutdown=3))
     certs = Certs(bridge, data)

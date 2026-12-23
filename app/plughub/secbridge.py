@@ -5,12 +5,15 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import sqlite3
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -103,3 +106,54 @@ class SecLink:
         _own(out / "done", 0o600)
         _LOGGER.info("攻擊情報和封鎖清單交給資安中心了")
         return True
+
+
+# ---------- 證據寫到 NAS ----------
+
+_NAME = re.compile(r"\d{4}-\d{2}/evidence-\d{4}-\d{2}-\d{2}(-r\d{1,3})?\.jsonl")
+_nas_lock = threading.Lock()
+
+
+def nas_vault(body: dict[str, Any]) -> dict[str, Any]:
+    """只會往後加、只會讀：沒有改和刪。放在備份資料夾旁邊的 homecontrol-evidence。"""
+    from . import backup  # noqa: PLC0415
+
+    base = backup.target_dir()
+    name = str(body.get("name") or "")
+    if not _NAME.fullmatch(name):
+        raise ValueError("檔名不對")
+    if base is None or not base.is_dir():
+        raise RuntimeError("沒有掛上，或現在連不到")
+    if not _nas_lock.acquire(timeout=5):  # NAS 沒回應時檔案操作會一直卡著：不要一直排隊進去
+        raise RuntimeError("上一次還沒寫完，NAS 可能沒有回應")
+    try:
+        p = base.parent / "homecontrol-evidence" / name
+        size = p.stat().st_size if p.exists() else None
+        if body.get("do") == "hash":
+            if size is None:
+                return {"size": None, "sha": None}
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                while b := f.read(1 << 20):
+                    h.update(b)
+            return {"size": size, "sha": h.hexdigest()}
+        if body.get("do") != "append":
+            raise ValueError("不知道要做什麼")
+        at, data = int(body.get("at") or 0), str(body.get("data") or "").encode()
+        if size and size > at:  # 上次寫到一半斷掉（或寫完了但資安中心沒收到回覆）：後面那段一樣就接著寫
+            with open(p, "rb") as f:
+                f.seek(at)
+                tail = f.read(len(data) + 1)
+            if not data.startswith(tail):
+                return {"ok": False, "size": size}
+            data = data[len(tail):]
+        elif (size or 0) != at:
+            return {"ok": False, "size": size}
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "ab") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        return {"ok": True, "size": p.stat().st_size}
+    finally:
+        _nas_lock.release()

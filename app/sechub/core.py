@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -18,6 +19,8 @@ from plughub import routerfw as routerfwmod
 from plughub.geoip import Asn, Geo
 
 from .bridge import Bridge, BridgeError
+from .inside import Inside
+from .vault import Vault
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,12 +50,15 @@ def import_old(data_dir: Path, shared: Path, wait: float = 120) -> bool:
 
 
 class Core:
-    def __init__(self, data_dir: Path, bridge: Bridge, geo_dir: Path, decoy_file: Path, router_key: str = "/keys/router") -> None:
+    def __init__(self, data_dir: Path, bridge: Bridge, geo_dir: Path, decoy_file: Path, router_key: str = "/keys/router", lure_dir: Path = Path("/lure")) -> None:
         self.dir = data_dir
         self.bridge = bridge
         self.fw = routerfwmod.RouterFw(data_dir)
         self.intel = intelmod.Intel(data_dir)
         self.intel.decoy_file = decoy_file
+        self.inside = Inside(data_dir, lure_dir)
+        self.vault = Vault(data_dir)
+        self._vlock = threading.Lock()  # 複製和驗證一次只做一個（同時寫同一個檔案會看起來像被動過）
         self.geo_dir = geo_dir
         self.geo, self.asn = Geo(geo_dir), Asn(geo_dir)
         self._geo_at = time.time()
@@ -128,16 +134,19 @@ class Core:
     async def block(self, net: str, why: str) -> None:
         net = routerfwmod.check_net(net, self.family(), self.ours())
         self.fw.manual_add(net, why or "自己加的", time.time())
+        self.note("封鎖", net=net, why=why)
         await self._quick(routerfwmod.quick_net_cmd(net, True))
 
     async def unblock_net(self, net: str) -> bool:
         if not self.fw.manual_del(net):
             return False
+        self.note("解除封鎖", net=net)
         await self._quick(routerfwmod.quick_net_cmd(net, False))
         return True
 
     async def allow(self, ip: str) -> None:
         self.fw.ai_del(ip, time.time())
+        self.note("不要封", net=ip)
         await self._quick(routerfwmod.quick_cmd(ip, False))
 
     async def ai_block(self, ip: str, why: str) -> dict[str, Any] | None:
@@ -146,6 +155,7 @@ class Core:
         await asyncio.to_thread(self.bridge.refresh, now, True)
         if not self.router or not routerfwmod.can_block(ip, self.family(), self.ours()) or not self.fw.ai_add(ip, why, now):
             return None
+        self.note("Claude 判定後自動封鎖", net=ip, why=why)
         await self._quick(routerfwmod.quick_cmd(ip, True))
         _LOGGER.info("Claude 判定是真的攻擊，路由器封鎖 %s（%s）", ip, why)
         return {"ip": ip, "t": round(now), "days": routerfwmod.AI_DAYS}
@@ -175,6 +185,110 @@ class Core:
                 text = f"{name} 想連 {dst}{port}，路由器已經擋下（{g['n']} 次）。Jetson 只准連 80/443/22，之前被裝過挖礦程式，請檢查是什麼程式在連。"
             await asyncio.to_thread(self.bridge.notify, title, text, "high")
         return groups
+
+    # ---- 家裡的誘餌 ----
+    async def inside_once(self, now: float) -> None:
+        new, notes = await asyncio.to_thread(self.inside.poll, now, self._hit_name_of)
+        if new:  # 先收進保險箱再通知
+            await asyncio.to_thread(self.vault.add, [{"src": "家裡的誘餌", **e} for e in new])
+        for title, text, level in notes:
+            _LOGGER.warning("家裡的誘餌：%s", title)
+            await asyncio.to_thread(self.bridge.notify, title, text, level)
+
+    def _hit_name_of(self, e: dict[str, Any]) -> str:
+        return self._hit_name({"mac": e.get("mac"), "src": e["ip"]})
+
+    async def inside_loop(self) -> None:
+        """每 5 秒看一次：有東西碰誘餌要馬上知道。"""
+        while True:
+            try:
+                await self.inside_once(time.time())
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("讀家裡的誘餌失敗：%s", err)
+            await asyncio.sleep(5)
+
+    # ---- 證據保險箱 ----
+    def note(self, what: str, **kw: Any) -> None:
+        """資安中心自己做的事（封鎖、解除、設定）也收進保險箱。"""
+        self.vault.add([{"src": "資安中心", "t": round(time.time()), "what": what, **kw}])
+
+    def vault_collect(self) -> int:
+        """新的紀錄收進保險箱：家庭中控的入口紀錄和安全巡查、誘餌裡有動作的。"""
+        n = 0
+        seen = self.vault.get("app_seen", {"visit": 0, "finding": 0})
+        for _ in range(20):
+            got = self.bridge.call("POST", "evidence", seen, 30)
+            rows = [{"src": "入口", **r} for r in got["visits"]] + [{"src": "安全巡查", **f} for f in got["findings"]]
+            seen = {"visit": got["visit"], "finding": got["finding"]}
+            if not rows:
+                break
+            n += self.vault.add(rows, {"app_seen": seen})
+        last = self.vault.get("decoy_seen", 0)
+        with self.intel._lock:
+            rows = self.intel.db.execute("SELECT rowid, t, ip, svc, kind, usr, pw, path, method, ua, ver, body FROM decoy WHERE rowid > ? ORDER BY rowid LIMIT 20000", (last,)).fetchall()
+        keys = ("t", "ip", "svc", "kind", "user", "pass", "path", "method", "ua", "ver", "body")
+        keep = [{"src": "誘餌", **{k: v for k, v in zip(keys, r[1:]) if v is not None}} for r in rows if r[4] not in ("connect", "client")]
+        if rows:
+            n += self.vault.add(keep, {"decoy_seen": rows[-1][0]})
+        return n
+
+    def vault_copy(self) -> None:
+        """還沒在 NAS 上的寫過去。NAS 上的檔案跟上次留的不一樣長：有人動過，通知並另外寫一份完整的。"""
+        for day in self.vault.pending_days():
+            fixed = False
+            while part := self.vault.next_part(day):
+                got = self.bridge.call("POST", "vault", {"do": "append", "name": part["name"], "at": part["at"], "data": part["data"]}, 60)
+                if got.get("ok"):
+                    self.vault.written(day, part)
+                    self.vault.put("nas_at", round(time.time()))
+                    continue
+                if fixed:
+                    raise RuntimeError(f"NAS 上的檔案一直對不起來：{part['name']}")
+                fixed = True
+                self._vault_alarm(day, part["name"], f"應該有 {part['at']} 位元組，現在是 {got.get('size')}")
+        self.vault.put("nas_error", None)
+
+    def _vault_alarm(self, day: str, name: str, why: str) -> None:
+        ver = self.vault.restart(day)
+        self.vault.put("alarm", {"t": round(time.time()), "name": name, "why": why})
+        self.note("NAS 上的證據被動過", file=name, why=why)
+        self.bridge.notify("NAS 上的證據被動過", f"{name}：{why}。已經另外寫一份完整的（第 {ver} 份），原本的留著。如果不是你自己刪或改的，要查是誰能碰 NAS。", "urgent")
+
+    def vault_check(self, days: int = 7) -> dict[str, Any]:
+        """驗封條，再把 NAS 上最近幾天的檔案跟手上的比一次。"""
+        with self._vlock:
+            return self._vault_check(days)
+
+    def _vault_check(self, days: int) -> dict[str, Any]:
+        v = self.vault.verify()
+        if not v["ok"]:
+            self.bridge.notify("證據的封條對不起來", f"樹莓派上第 {v['bad']} 筆紀錄被改過或少了。NAS 上的那份可以拿來比。", "urgent")
+        bad = 0
+        for day in self.vault.days(days):
+            want = self.vault.expect(day)
+            if not want:
+                continue
+            got = self.bridge.call("POST", "vault", {"do": "hash", "name": want["name"]}, 120)
+            if got.get("sha") != want["sha"]:
+                bad += 1
+                self._vault_alarm(day, want["name"], "檔案不見了" if got.get("size") is None else "內容跟當初寫的不一樣")
+        if bad:
+            self.vault_copy()
+        res = {"t": round(time.time()), "ok": v["ok"] and not bad, "days": len(self.vault.days(days)), "bad": bad, "seal": v["ok"]}
+        self.vault.put("checked", res)
+        return res
+
+    def vault_run(self) -> None:
+        with self._vlock:
+            self._vault_run()
+
+    def _vault_run(self) -> None:
+        self.vault_collect()
+        try:
+            self.vault_copy()
+        except (BridgeError, RuntimeError) as err:
+            self.vault.put("nas_error", {"t": (self.vault.get("nas_error") or {}).get("t") or round(time.time()), "why": str(err)[:200]})
+            raise
 
     # ---- 攻擊情報 ----
     def _tags(self) -> Callable[[str], list[str]]:
@@ -282,10 +396,20 @@ class Core:
             {"key": "app", "label": "跟家庭中控的連線", "ok": now - self.bridge.ctx_at < 900,
              "text": f"有 {len(self.bridge.pending)} 則通知還沒送出去" if self.bridge.pending else "正常" if now - self.bridge.ctx_at < 900 else "連不上：照樣收集和擋，通知先記著", "at": self.bridge.ctx_at or None},
         ]
+        ins, va = self.inside.status(now), self.vault.status()
+        late = va["nas_error"] and now - va["nas_error"]["t"] > 3 * 3600
+        parts[1:1] = [{"key": "inside", "label": "家裡的誘餌", "ok": ins["alive"], "text": ("第一天先認識家裡的裝置，只有很可疑的才通知" if ins["learning"] else "有人碰就通知") if ins["alive"] else "沒有回應：可能停了", "at": None}]
+        parts.insert(-1, {"key": "vault", "label": "證據複製到 NAS", "ok": bool(va["nas_at"]) and not late and (va["checked"] or {"ok": True})["ok"],
+                          "text": f"寫不進 NAS：{va['nas_error']['why']}（先存在樹莓派，恢復再補）" if va["nas_error"] else f"{va['total']} 筆", "at": va["nas_at"]})
         day = [h for h in fw["hits"] if now - h["t"] < 86400]
         alerts = []
         if day:
             alerts.append({"tab": "fw", "text": f"24 小時內家裡有 {len({h['src'] for h in day})} 台裝置想連壞位址，已經擋下"})
+        touched = [d for d in ins["devices"] if now - d["last"] < 86400 and not d["quiet"]]
+        if touched:
+            alerts.insert(0, {"tab": "inside", "text": f"{'、'.join(d['name'] for d in touched[:3])}{' 等' if len(touched) > 3 else ''} 碰了家裡的誘餌"})
+        if va["alarm"] and now - va["alarm"]["t"] < 7 * 86400:
+            alerts.insert(0, {"tab": "vault", "text": f"NAS 上的證據被動過：{va['alarm']['name']}"})
         if who.get("agent") or who.get("hybrid"):
             alerts.append({"tab": "intel", "text": f"有 {who.get('agent', 0) + who.get('hybrid', 0)} 個來源像 AI agent"})
         if who.get("person"):
@@ -337,6 +461,10 @@ class Core:
             await step("敲門紀錄", intelmod.KNOCK_EVERY, knocks)
             if now - (self.fw.s.get("pushed_at") or 0) >= FW_EVERY:
                 await step("封鎖清單", 1800, self.fw_push)
+        await step("證據", 600, lambda: asyncio.to_thread(self.vault_run))
+        if time.localtime(now).tm_hour == 5:  # 每天清晨 5 點多驗一次
+            await step("驗證據", 7200, lambda: asyncio.to_thread(self.vault_check))
+        await step("清舊證據", 86400, lambda: asyncio.to_thread(self.vault.prune, now))
         await step("AbuseIPDB", 3600, abuse)
         await step("清舊資料", 86400, lambda: asyncio.to_thread(self.intel.prune, now))
         await step("即時分析", 600, ai)
@@ -344,6 +472,13 @@ class Core:
 
     async def loop(self) -> None:
         at: dict[str, float] = {}
+        inside = asyncio.create_task(self.inside_loop())
+        try:
+            await self._ticks(at)
+        finally:
+            inside.cancel()
+
+    async def _ticks(self, at: dict[str, float]) -> None:
         await asyncio.sleep(5)
         while True:
             await self.tick(time.time(), at)
