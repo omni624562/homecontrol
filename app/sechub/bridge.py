@@ -37,6 +37,7 @@ class Bridge:
         self.path = data_dir / "bridge.json"
         self.ctx: dict[str, Any] = {}
         self.ctx_at = 0.0
+        self.fresh = False  # 這次啟動後問到過了嗎：存著的那份可能是更新前的格式
         self.pending: list[dict[str, Any]] = []  # 還沒送出去的通知
         try:
             d = json.loads(self.path.read_text("utf-8"))
@@ -83,9 +84,9 @@ class Bridge:
     def refresh(self, now: float | None = None, force: bool = False) -> dict[str, Any]:
         """家裡的狀況：家人用過的 IP、掉進陷阱的攻擊者、裝置名稱、路由器怎麼連。問不到就用上次的。"""
         now = now or time.time()
-        if force or now - self.ctx_at >= CTX_EVERY:
+        if force or not self.fresh or now - self.ctx_at >= CTX_EVERY:
             try:
-                self.ctx, self.ctx_at = self.call("GET", "context"), now
+                self.ctx, self.ctx_at, self.fresh = self.call("GET", "context"), now, True
                 self.save()
             except BridgeError as err:
                 _LOGGER.info("%s", err)
