@@ -145,6 +145,15 @@ def test_context_survives_app_down(sec, tmp_path):
     assert Bridge("http://x", tmp_path / "key", tmp_path / "data").ctx["wan_ip"] == "122.116.1.1"
 
 
+def test_refresh_right_after_restart(sec, tmp_path, monkeypatch):
+    b = Bridge("http://x", tmp_path / "key", tmp_path / "data")  # 重開：手上有剛存的
+    monkeypatch.setattr(b, "call", sec.app.call)
+    n = len(sec.app.calls)
+    b.refresh()
+    b.refresh()
+    assert [c[1] for c in sec.app.calls[n:]] == ["context"]
+
+
 # ---- 封鎖清單 ----
 
 def test_block_rules_and_unblock(sec):
