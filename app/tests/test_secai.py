@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -191,3 +192,32 @@ def test_context_for_host_changes(watch):
     ctx = watch._context(watch.s["findings"][-1])
     assert [x["title"] for x in ctx["own_changes_nearby"]] == ["自己的改動：樹莓派的系統服務被改了", "樹莓派多了排程"]
     assert ctx["own_changes_nearby"][1]["drill"] and "app_restarted" in ctx and "outside_sources" not in ctx
+
+
+def test_own_actions_do_not_lower_score(watch):
+    now = int(time.time())
+    watch.s["findings"] = [{"t": now - 60, "kind": "router", "sev": "mid", "title": "有人登入路由器的管理頁", "detail": "x"}]
+    assert watch.score()["n"] < 100
+    watch.mark(now - 60, "有人登入路由器的管理頁", "mine")
+    assert watch.score()["n"] == 100 and watch.s["findings"][0]["mark"]["v"] == "mine"
+    watch.mark(now - 60, "有人登入路由器的管理頁", "real")
+    assert watch.score()["n"] == 95
+    with pytest.raises(ValueError):
+        watch.mark(now - 60, "有人登入路由器的管理頁", "whatever")
+
+
+def test_score_uses_known_nas_versions(watch):
+    watch.s["cve"] = {"items": [{"id": "CVE-1", "score": 9.8, "model": "DiskStation Manager", "desc": "in DSM before 7.1.1-42962-10 and 7.4.1-90080-2 allows x"}]}
+    text = lambda: "｜".join(i["text"] for i in watch.score()["items"])  # noqa: E731
+    assert "不知道 NAS 的版本" in text()
+    new = {"mac": "a", "ip": "10.0.2.42", "name": "Synology NAS", "v": [7, 4, 1, 90080, 2]}
+    watch.nas_known([new])
+    assert watch.score()["n"] == 100 and watch.s["cve"]["items"][0]["mine"] == "fixed"
+    watch.nas_known([new, {"mac": "b", "ip": "10.0.2.158", "name": "舊 NAS", "v": None}])
+    assert "不知道舊 NAS的版本" in text()
+    watch.nas_known([new, {"mac": "b", "ip": "10.0.2.158", "name": "舊 NAS", "v": [6, 2, 4, 25556, 9]}])
+    assert "停止支援" in text() and "不知道" not in text() and watch.score()["n"] == 96
+    watch.nas_known([{**new, "v": [7, 4, 1, 90080, 1]}])
+    assert "1 個還沒補的漏洞" in text()
+    watch.s["nas"] = [{"url": "https://10.0.2.42:5001", "ver": [7, 4, 1, 90080, 2], "model": "DS720+", "version": "7.4.1-90080-2"}]
+    assert len(watch._all_nas()) == 1  # 同一台只算一次

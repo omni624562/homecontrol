@@ -410,6 +410,8 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             core.versions.type_in(mac, str(body.get("text") or "")[:80], time.time())
         except ValueError as err:
             raise HTTPException(400, str(err)) from err
+        with contextlib.suppress(BridgeError):  # 分數晚一點再更新
+            core.tell_nas()
         return core.kev_status()
 
     @app.post("/api/kev/done")

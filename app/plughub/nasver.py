@@ -52,6 +52,8 @@ def affected(desc: str, ver: Ver) -> bool | None:
     fixes = [f for f in fixes if f]
     if not fixes:
         return None
+    if ver[0] < min(f[0] for f in fixes):
+        return None  # 整個大版本都沒提到（例如 DSM 6）：不知道有沒有影響
     same = [f for f in fixes if f[:3] == ver[:3]]
     if same:  # 同一個分支有修補版：比組建和更新
         return ver[3:] < max(same)[3:]

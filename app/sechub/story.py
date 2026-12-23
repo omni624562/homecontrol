@@ -82,8 +82,8 @@ def _step(t: float, by: str, text: str, level: str = "low", done: bool = False, 
 def _finding(f: dict[str, Any], src: dict[str, Any]) -> dict[str, Any]:
     m = (f.get("mark") or {}).get("v")
     hit = aimed_at_decoy(f, src)
-    level = "low" if hit or m in ("false", "drill") or f.get("bg") else f.get("sev") or SEV.get(f["kind"], "low")
-    note = {"real": "（你標成真的）", "false": "（你標成誤報）", "drill": "（演習或自己的改動）"}.get(m or "", "") or ("（打的是誘餌）" if hit else "")
+    level = "low" if hit or m in ("false", "drill", "mine") or f.get("bg") else f.get("sev") or SEV.get(f["kind"], "low")
+    note = {"real": "（你標成真的）", "false": "（你標成誤報）", "drill": "（演習或自己的改動）", "mine": "（你說是你做的）"}.get(m or "", "") or ("（打的是誘餌）" if hit else "")
     return _step(f["t"], "安全巡查", f["title"] + note, level, done=bool(m or hit or f.get("bg")), detail=(f.get("detail") or "")[:600], ref={"t": f["t"], "title": f["title"]})
 
 

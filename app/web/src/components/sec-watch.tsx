@@ -23,6 +23,7 @@ interface SecData {
   versions: { at?: number; busy: boolean; items?: { what: string; ver: string; newer: string | null }[] };
   cve: { id: string; score: number | null; desc: string; published: string; model: string; mine?: "hit" | "fixed" | "unknown" }[];
   nas?: { url: string; user: string; model?: string; version?: string; at?: number; error?: string | null; hits?: number }[];
+  nas_seen?: { model: string; version: string | null; hits?: number }[];
   blocked: { name: string; n: number; where?: string | null }[];
   deps?: { at?: number; n?: number; error?: string; items?: { eco: string; name: string; ver: string; id: string; sev: string | null; summary: string; fixed: string | null }[] };
   host?: { at: number | null; watching: boolean };
@@ -32,15 +33,15 @@ const when = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth
 const day = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
 const Note = ({ children }: { children: React.ReactNode }) => <WhatIs><p>{children}</p></WhatIs>;
 
-function NasLogin({ nas, busy, post }: { nas: NonNullable<SecData["nas"]>; busy: boolean; post: (body: object, ok: string) => Promise<void> }) {
+function NasLogin({ nas, seen, busy, post }: { seen: { model: string; version: string | null; hits?: number }[]; nas: NonNullable<SecData["nas"]>; busy: boolean; post: (body: object, ok: string) => Promise<void> }) {
   const [url, setUrl] = useState("");
   const [user, setUser] = useState("");
   const [pw, setPw] = useState("");
   return (
     <details className="border-t">
       <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">
-        NAS 的 DSM 版本{nas.length ? `・${nas.length} 台` : "・還沒設定"}
-        {nas.some((n) => n.hits) && <span className="ml-1 text-xs font-semibold text-red-700 dark:text-red-400">有還沒補的漏洞</span>}
+        NAS 的 DSM 版本{nas.length ? `・${nas.length} 台` : seen.length ? `・${seen.map((n) => `${n.model} ${n.version || "要填"}`).join("、")}` : "・還沒設定"}
+        {[...nas, ...seen].some((n) => n.hits) && <span className="ml-1 text-xs font-semibold text-red-700 dark:text-red-400">有還沒補的漏洞</span>}
       </summary>
       {nas.length > 0 && (
         <ul className="divide-y border-t">
@@ -144,7 +145,7 @@ export function SecWatchView() {
               ))}
             </ul>
           )}
-          <NasLogin nas={d.nas || []} busy={busy === "nas"} post={(body, ok) => post("nas", "/api/secwatch/nas", body, ok)} />
+          <NasLogin nas={d.nas || []} seen={d.nas_seen || []} busy={busy === "nas"} post={(body, ok) => post("nas", "/api/secwatch/nas", body, ok)} />
           {d.cve.length > 0 && (
             <details className="border-t">
               <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">最近公布的漏洞 {d.cve.length} 個{high.length ? `・7 分以上 ${high.length} 個` : ""}</summary>
