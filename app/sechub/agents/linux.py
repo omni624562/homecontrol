@@ -28,7 +28,7 @@ MINER = re.compile(r"^(xmrig|xmr-stak|minerd|cpuminer|ccminer|t-rex|lolminer|nbm
 
 def run(*cmd):
     try:
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, env={**os.environ, "LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, env={"XDG_RUNTIME_DIR": "/run/user/%d" % os.getuid(), **os.environ, "LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
         return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
     except Exception:
         return None
@@ -92,6 +92,7 @@ def auto():
         return None
     out = [ln.split()[0] for ln in units.splitlines() if ln.split() and not ln.split()[0].startswith("snap-")]
     out += ["cron:" + os.path.basename(p) for d in ("cron.d", "cron.hourly", "cron.daily", "cron.weekly") for p in glob.glob("/etc/%s/*" % d)]
+    # 排程裡沒有 XDG_RUNTIME_DIR，run() 會補上：不然看不到自己帳號底下的服務
     mine = run("systemctl", "--user", "list-unit-files", "--state=enabled", "--no-legend", "--no-pager")
     out += ["user:" + ln.split()[0] for ln in (mine or "").splitlines() if ln.split()]
     for ln in (run("crontab", "-l") or "").splitlines():

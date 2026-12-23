@@ -266,3 +266,13 @@ def test_drill_knock_is_not_in_attack_numbers(sec):  # noqa: F811
     f = sec.intel.decoy_file
     f.write_text("".join(json.dumps({"t": time.time(), "ip": ip, "svc": "http", "kind": "request", "path": "/drill-1"}) + "\n" for ip in ("172.18.0.1", "9.9.1.1")))
     assert [e["ip"] for e in sec.intel.ingest_decoy()] == ["9.9.1.1"]  # 外面的人學這個網址也藏不掉
+
+
+def test_linux_agent_works_from_cron(monkeypatch):
+    """排程的環境沒有 XDG_RUNTIME_DIR：要自己補，不然 systemctl --user 讀不到。"""
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("homesec_c", Path(dr.__file__).parent / "agents" / "linux.py")
+    a = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(a)
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    assert a.run("sh", "-c", "echo $XDG_RUNTIME_DIR").strip().startswith("/run/user/")
