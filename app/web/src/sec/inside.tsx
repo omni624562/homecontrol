@@ -32,12 +32,12 @@ export function InsideView() {
     }
   };
   return (
-    <div className="space-y-5">
+    <div className="space-y-px overflow-hidden rounded-xl border bg-border [&>*]:rounded-none [&>*]:border-0">
       <section className="overflow-hidden rounded-xl border bg-card">
         <div className="flex items-start gap-3 px-5 py-4">
           <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", d.alive ? "bg-emerald-600" : "bg-amber-500")} aria-hidden />
           <div>
-            <h1 className="text-lg font-semibold">{d.alive ? "假的 NAS 在等" : "假的 NAS 沒有回應"}</h1>
+            <h2 className="font-semibold">家裡的誘餌：{d.alive ? "假的 NAS 在等" : "假的 NAS 沒有回應"}</h2>
             <p className="text-sm text-muted-foreground">
               {!d.alive ? "可能停了。資安中心會繼續看，恢復就會接著記。" : d.learning ? `第一天先認識家裡的裝置（到 ${hhmm(d.learn_until)}）：只碰一下的只記錄，想登入或到處碰的馬上通知。` : "在家裡網路上叫 NAS-BACKUP（10.0.2.43）。平常沒有人該碰它，有人碰就馬上通知是哪一台。"}
             </p>
@@ -45,8 +45,7 @@ export function InsideView() {
         </div>
       </section>
       <section className="overflow-hidden rounded-xl border bg-card">
-        <h2 className="border-b px-5 py-3 font-semibold">誰碰過它</h2>
-        {d.devices.length ? (
+                {d.devices.length ? (
           <ul className="divide-y">
             {d.devices.map((x) => (
               <li key={x.who} className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3", x.logins > 0 && "bg-red-50 dark:bg-red-500/10")}>
