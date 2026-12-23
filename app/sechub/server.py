@@ -27,6 +27,7 @@ from plughub import intel as intelmod
 
 from .bridge import HEADER, Bridge, BridgeError
 from .core import Core, import_old
+from .machines import MAX_BODY
 
 _LOGGER = logging.getLogger(__name__)
 COOKIE = "plughub_token"  # 跟家庭中控同一張（plughub/auth.py）
@@ -102,7 +103,12 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         bridged = bool(key) and ip in ("127.0.0.1", "::1") and hmac.compare_digest(request.headers.get(HEADER, "").encode(), key.encode())
         request.state.bridged = bridged
         request.state.device = None
-        if not bridged and path != "/api/health":
+        agent = request.method == "POST" and path in ("/api/agent/hello", "/api/agent/report")  # 家裡的電腦回報：沒有通行證，看簽名（machines.py）
+        if agent and not inside(ip):
+            return JSONResponse({"detail": "只在家裡或連 VPN 時能用"}, status_code=403)
+        if agent and int(request.headers.get("content-length") if (request.headers.get("content-length") or "").isdigit() else 1 << 30) > 2 * MAX_BODY:
+            return JSONResponse({"detail": "太大了"}, status_code=413)
+        if not bridged and not agent and path != "/api/health":
             if not inside(ip):
                 return JSONResponse({"detail": "只在家裡或連 VPN 時能用"}, status_code=403)
             if not host_ok(request.headers.get("host", ""), names):
@@ -283,8 +289,81 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         if not m:
             raise HTTPException(404, "找不到這一件，重新整理再試")
         core.story.close(m, bool(body.get("on", True)), time.time())
+        if m["side"] == "in" and body.get("on", True):
+            core.machines.ack_range(m["who"], m["t"], m["last"])
         core.note("事件處理好了" if body.get("on", True) else "事件重新打開", key=key)
         return await stories()
+
+    # ---- 電腦和 Jetson ----
+    @app.post("/api/agent/hello")
+    def agent_hello(body: dict = Body(...)) -> dict[str, str]:
+        got = core.machines.hello(str(body.get("id") or ""), str(body.get("nonce") or ""), time.time())
+        if not got:
+            raise HTTPException(401, "不認得這台")
+        return got
+
+    @app.post("/api/agent/report")
+    def agent_report(body: dict = Body(...)) -> dict[str, bool]:
+        got = core.machines.report(*(str(body.get(k) or "") for k in ("id", "once", "sig", "body")), time.time())
+        if not got:
+            raise HTTPException(401, "簽名不對，或這份已經送過了")
+        core.machine_events(*got)
+        return {"ok": True}
+
+    @app.get("/api/machines")
+    def machines_get() -> dict[str, Any]:
+        return {"machines": core.machines.status(time.time())}
+
+    @app.post("/api/machines/add")
+    def machines_add(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+        """加一台：{"name", "os"} → 要在那台執行的程式（裡面有它自己的密碼，只給這一次）。"""
+        host = urlsplit(f"//{request.headers.get('host', '')}").netloc
+        try:
+            got = core.machines.add(str(body.get("name") or ""), str(body.get("os") or ""), [f"https://{host}"], time.time())
+        except ValueError as err:
+            raise HTTPException(400, str(err)) from err
+        core.note("加了電腦", name=str(body.get("name"))[:30])
+        return {**got, **machines_get()}
+
+    @app.post("/api/machines/remove")
+    def machines_remove(body: dict = Body(...)) -> dict[str, Any]:
+        name = core.machines.remove(str(body.get("id") or ""))
+        if not name:
+            raise HTTPException(404, "找不到這台")
+        core.note("拿掉電腦", name=name)
+        return machines_get()
+
+    @app.post("/api/machines/ok")
+    def machines_ok(body: dict = Body(...)) -> dict[str, Any]:
+        if not core.machines.ack(str(body.get("id") or ""), str(body.get("event") or ""), bool(body.get("on", True))):
+            raise HTTPException(404, "找不到這一筆")
+        return machines_get()
+
+    # ---- 練習：每月演習、小課 ----
+    @app.get("/api/drill")
+    def drill_get() -> dict[str, Any]:
+        st = core.stats(7)
+        return {**core.drill.status(time.time()), "facts": {"logins": st["logins"], "ips": st["ips"], "passwords": [p for p, _n in st["passwords"][:5]], "users": [u for u, _n in st["users"][:3]]}}
+
+    @app.post("/api/drill/run")
+    async def drill_run() -> dict[str, Any]:
+        try:
+            await core.run_drill(time.time())
+        except ValueError as err:
+            raise HTTPException(409, str(err)) from err
+        return await asyncio.to_thread(drill_get)
+
+    @app.post("/api/drill/seen")
+    def drill_seen(body: dict = Body(...)) -> dict[str, Any]:
+        """那則測試通知有沒有到手機：{"t", "ok"}。"""
+        if not isinstance(body.get("t"), int) or not core.drill.seen(body["t"], bool(body.get("ok"))):
+            raise HTTPException(404, "找不到這次演習")
+        return drill_get()
+
+    @app.post("/api/drill/lesson")
+    def drill_lesson(body: dict = Body(...)) -> dict[str, Any]:
+        core.drill.lesson(str(body.get("id") or ""), bool(body.get("on", True)), time.time())
+        return drill_get()
 
     @app.get("/api/kev")
     def kev_get() -> dict[str, Any]:

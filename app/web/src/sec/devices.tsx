@@ -7,7 +7,9 @@ import { SecFootprint } from "@/components/sec-footprint";
 import { SecWatchView } from "@/components/sec-watch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Card } from "@/sec/card";
 import { InsideView } from "@/sec/inside";
+import { MachinesCard } from "@/sec/machines";
 import { hhmm } from "@/sec/time";
 
 // 資安中心 →「家裡的裝置」：不尋常的連線（習慣）、跟設備有關的警告、家裡的誘餌、開的埠和韌體、連到哪裡
@@ -25,15 +27,6 @@ const say = (e: Ev) => {
   if (e.what === "port") return `往外連 ${e.ip}${place}的 ${e.port} 埠：${e.why}`;
   return `一天往外傳了 ${e.mb} MB，平常最多 ${e.usual} MB`;
 };
-
-export function Card({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="overflow-hidden rounded-xl border bg-card">
-      <h2 className="border-b px-5 py-3 font-semibold">{title}{note && <span className="ml-2 text-sm font-normal text-muted-foreground">{note}</span>}</h2>
-      {children}
-    </section>
-  );
-}
 
 function HabitsCard() {
   const [d, setD] = useState<Habits | null>(null);
@@ -156,6 +149,7 @@ export function Fold({ label, hint, children }: { label: string; hint: string; c
 export function DevicesView() {
   return (
     <div className="space-y-5">
+      <MachinesCard />
       <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0"><HabitsCard /><KevCard /></div>
       <InsideView />
       <Fold label="開的埠和韌體" hint="每台開了哪些埠、韌體版本、被擋上網的"><SecWatchView /></Fold>

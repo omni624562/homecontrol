@@ -7,7 +7,8 @@ import { SecEvents } from "@/components/sec-events";
 import { SecWatchSettings } from "@/components/sec-watch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { Card, Fold } from "@/sec/devices";
+import { Card } from "@/sec/card";
+import { Fold } from "@/sec/devices";
 import { hhmm } from "@/sec/time";
 
 // 資安中心 →「事件」：把誘餌、入口、路由器、安全巡查、機器習慣的紀錄串成一件一件的事（後端 sechub/story.py）

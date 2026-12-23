@@ -25,7 +25,9 @@ from . import habits as habitsmod
 from . import kev as kevmod
 from .bridge import Bridge, BridgeError
 from . import story as storymod
+from . import drill as drillmod
 from .inside import MANY_PORTS, PORTS, Inside
+from .machines import Machines
 from .vault import Vault
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,6 +70,8 @@ class Core:
         self.habits = habitsmod.Habits(data_dir)
         self.kev = kevmod.Kev(data_dir)
         self.story = storymod.Story(data_dir)
+        self.machines = Machines(data_dir)
+        self.drill = drillmod.Drill(data_dir)
         self._story: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self.static: set[str] = set()  # 路由器固定發的 IP：才能確定過去 7 天都是同一台
         self.geo_dir = geo_dir
@@ -257,6 +261,32 @@ class Core:
             await asyncio.to_thread(self.bridge.notify, f"{x['name']} 連到攻擊過你家的 IP", f"{x['name']} 主動連到 {x['ip']}（{x['port']} 埠）。這個 IP {x['did']}。"
                                     "可能中毒了：先把它斷網，再到資安中心「事件」看經過。如果那是你自己的主機或雲端服務，就沒關係。", "urgent" if x["mac"] in kinds or storymod._who(x["name"]) == "樹莓派" else "high")
 
+    # ---- 電腦和 Jetson ----
+    def machine_events(self, name: str, events: list[dict[str, Any]]) -> None:
+        """記進保險箱；重要的馬上通知，不重要的只記著。"""
+        if not events:
+            return
+        self.vault.add([{"src": "電腦", "name": name, **{k: e[k] for k in ("t", "what", "level", "text")}} for e in events])
+        tell = [e for e in events if e["level"] != "low"]
+        if tell:
+            _LOGGER.warning("%s：%s", name, "｜".join(e["text"] for e in tell))
+            high = any(e["level"] == "high" for e in tell)
+            self.bridge.notify(f"{name}：{tell[0]['text'][:60]}" + (f" 等 {len(tell)} 件" if len(tell) > 1 else ""),
+                               "\n".join(e["text"] for e in tell[:5]) + "\n是你自己做的就到資安中心「事件」按「處理好了」；不是的話，先把這台斷網。", "urgent" if high else "high")
+
+    def machine_silent(self, now: float) -> None:
+        for name, e in self.machines.silent(now):
+            self.machine_events(name, [e])
+
+    # ---- 每月演習 ----
+    async def run_drill(self, now: float) -> dict[str, Any]:
+        r = await self.drill.run(self, now)
+        bad = [x["label"] for x in r["rows"] if x["ok"] is False]
+        self.note("演習", ok=not bad, bad=bad)
+        if bad:
+            await asyncio.to_thread(self.bridge.notify, "演習有沒過的", f"{'、'.join(bad)}。到資安中心「練習」看是哪裡。", "high")
+        return r
+
     # ---- 事件（串起來看）----
     def attackers(self, now: float, days: int = storymod.DAYS) -> dict[str, str]:
         """真的動手過的外面 IP → 做了什麼（只是敲門、看一眼的不算：雲端主機的 IP 常換人用）。"""
@@ -315,6 +345,8 @@ class Core:
         for (n, what), hs in hits.items():
             dst = "、".join(dict.fromkeys(h["dst"] for h in hs))[:60]
             inside.append((n, st(min(h["t"] for h in hs), "路由器", f"想連{'封鎖清單裡的' if what == 'out' else '不准的埠：'} {dst}，擋下 {len(hs)} 次", "mid", done=all(h["dst"] in allow for h in hs), end=max(h["t"] for h in hs))))
+        for n, e in self.machines.events(since):
+            inside.append((n, st(e["t"], "電腦回報", e["text"] + ("（已經好了）" if e.get("gone") else ""), e["level"], done=bool(e.get("ok") or e.get("gone")))))
         code, raw = self.bridge.raw("GET", "/api/secwatch", None, 30)
         sw = json.loads(raw) if code == 200 else {}
         return {"findings": [*(sw.get("findings") or []), *(sw.get("background") or [])], "decoy": {ip: d for ip, d in self._decoy_by_ip(since).items() if ip not in skip}, "door": door,
@@ -539,6 +571,11 @@ class Core:
         parts[1:1] = [{"key": "inside", "label": "家裡的誘餌", "ok": ins["alive"], "text": ("第一天先認識家裡的裝置，只有很可疑的才通知" if ins["learning"] else "有人碰就通知") if ins["alive"] else "沒有回應：可能停了", "at": None}]
         parts.insert(-1, {"key": "vault", "label": "證據複製到 NAS", "ok": bool(va["nas_at"]) and not late and (va["checked"] or {"ok": True})["ok"],
                           "text": f"寫不進 NAS：{va['nas_error']['why']}（先存在樹莓派，恢復再補）" if va["nas_error"] else f"{va['total']} 筆", "at": va["nas_at"]})
+        ms = self.machines.status(now)
+        if ms:
+            quiet = [m["name"] for m in ms if m["late"]]
+            parts.insert(2, {"key": "machines", "label": "電腦和 Jetson", "ok": not quiet, "text": f"{'、'.join(quiet)} 超過一小時沒回報" if quiet else f"{sum(bool(m['at']) for m in ms)} 台在回報",
+                             "at": max((m["at"] or 0 for m in ms), default=0) or None})
         day = [h for h in fw["hits"] if now - h["t"] < 86400]
         alerts = []
         if day:
@@ -620,6 +657,10 @@ class Core:
         if now - self.kev.s["at"] >= kevmod.EVERY:
             await step("正在被攻擊的漏洞", 3600, lambda: self.kev_update(now))
         await step("對誘餌", 600, lambda: asyncio.to_thread(self.explain_decoy, now))
+        await step("電腦回報", 300, lambda: asyncio.to_thread(self.machine_silent, now))
+        last = self.drill.s["runs"][-1]["t"] if self.drill.s["runs"] else None
+        if drillmod.due(last, now):
+            await step("演習", 6 * 3600, lambda: self.run_drill(now))
         await step("清舊證據", 86400, lambda: asyncio.to_thread(self.vault.prune, now))
         await step("AbuseIPDB", 3600, abuse)
         await step("清舊資料", 86400, lambda: asyncio.to_thread(self.intel.prune, now))
