@@ -62,6 +62,7 @@ class Habits:
         self._last: dict[tuple[Any, ...], int] = {}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
+            self.s["events"] = [e for e in self.s["events"] if e.get("site") != ""]
         except (OSError, ValueError):
             pass
 
@@ -101,7 +102,7 @@ class Habits:
             mac = macs.get(ip)
             if mac in ms:
                 for site, n, blocked, addr in f.get("top") or []:
-                    if n > 0:
+                    if n > 0 and site:  # 空的是查「.」（根網域），不是網站
                         t = seen.setdefault(mac, {}).setdefault(site, [0, 0, None])
                         t[0] += n
                         t[1] += blocked

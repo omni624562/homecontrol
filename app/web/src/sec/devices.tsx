@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,7 @@ import { SecFootprint } from "@/components/sec-footprint";
 import { SecWatchView } from "@/components/sec-watch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { Card } from "@/sec/card";
+import { Card, Fold } from "@/sec/card";
 import { InsideView } from "@/sec/inside";
 import { MachinesCard } from "@/sec/machines";
 import { hhmm } from "@/sec/time";
@@ -130,19 +130,6 @@ function KevCard() {
         <p>說明是英文原文。列出來不代表你家一定有問題：可能已經更新過了。</p>
       </WhatIs>
     </Card>
-  );
-}
-
-export function Fold({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
-  const [seen, setSeen] = useState(false);
-  return (
-    <details className="group overflow-hidden rounded-xl border bg-card" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) setSeen(true); }}>
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
-        <span className="shrink-0 font-semibold">{label}</span><span className="min-w-0 truncate text-sm text-muted-foreground">{hint}</span>
-      </summary>
-      {seen && <div className="border-t bg-muted/40 p-3 sm:p-4">{children}</div>}
-    </details>
   );
 }
 

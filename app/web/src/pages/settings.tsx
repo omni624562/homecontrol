@@ -35,6 +35,7 @@ import { BAR_MAX, setBarTabs, setNavStyle, useBarTabs, useNavStyle } from "@/lib
 import { previewStandby, setStandbyMin, useStandbyMin } from "@/components/standby";
 import { Segmented } from "@/components/schedule-bits";
 import type { HubState } from "@/lib/types";
+import { secUrl } from "@/lib/sec-url";
 import { cn } from "@/lib/utils";
 import { NotifyOverview } from "@/components/notify-overview";
 
@@ -1081,7 +1082,7 @@ function RemoteCard() {
           <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("try", async () => { const x = await verifyPasskey(); await load(); toast.success(`「${x.key}」可以用`); })}>試按</Button>
         </SRow>
       )}
-      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在主選單「安全」" href="#security" />
+      <LinkRow label="外面的連線" hint="誰從外面連進來、誰被擋、在找什麼：在資安中心" href={secUrl("intel")} />
       <div className="px-4 py-3.5 sm:px-5">
         <button type="button" aria-expanded={linkOpen} onClick={() => setShowLink(!linkOpen)} className="flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <span className="flex-1 font-medium">連線狀態、VPN</span>

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/app-shell";
-import { NetTabs } from "@/components/net-tabs";
+import { secUrl } from "@/lib/sec-url";
 import { NetDevSheet, PersonSheet } from "@/components/net-sheets";
 import { ChoiceChip } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
@@ -241,7 +241,7 @@ export function NetPage() {
     <>
       {head(chips)}
       <div className="mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
-        <NetTabs cur="devices" />
+        <p className="text-sm text-muted-foreground">外網品質、AdGuard、斷線紀錄在<a href={secUrl("net")} className="text-primary underline underline-offset-2">資安中心的「網路監測」</a>。</p>
         {!net.ok && (
           <div className="flex gap-2 rounded-xl border border-orange-300 bg-orange-50 px-4 py-3 text-sm leading-relaxed text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300">
             <AlertCircle className="mt-0.5 size-4 shrink-0" />連不上路由器{net.error ? `：${net.error}` : ""}。下面是最後讀到的資料。

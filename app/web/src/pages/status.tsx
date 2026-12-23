@@ -1,37 +1,31 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { Activity, AlertCircle, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, MonitorSmartphone, Plug, Server, ShieldCheck, Wifi } from "lucide-react";
+import { Activity, AlertCircle, ArrowUpRight, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, MonitorSmartphone, Plug, Server, ShieldCheck, Wifi } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
 import { JetsonCard } from "@/components/jetson-card";
-import { NetLog, type NetEvent } from "@/components/net-log";
-import { NetTabs } from "@/components/net-tabs";
-import { NetWatch, type Check, type WatchData } from "@/components/net-watch";
+import type { NetEvent } from "@/components/net-log";
+import type { Check, WatchData } from "@/components/net-watch";
 import { PlugHealth } from "@/components/plug-health";
 import { SCard } from "@/components/settings-rows";
 import { UsageList } from "@/components/setup-bits";
 import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
+import { secUrl } from "@/lib/sec-url";
 import { cn } from "@/lib/utils";
+import { Moved } from "@/pages/security";
 
-// 家裡狀況（安全那一列通到主選單「安全」，細節不在這裡了）：總覽放在「管理」最上面（StatusSummary：一句結論＋安全、插座、網路、主機四列，每列三個重點）；
-// 點進去的細節頁還在這裡：#status/guard、#status/plugs、#status/net、#status/host（舊的 #status/s-guard 之類也認得）。
-// 只打 #status 的舊連結帶到「管理」。
+// 管理的清單（StatusSummary：一句結論，加每一列的重點）和點進去的細節頁：#status/devices、#status/system。
+// 安全、網路狀況搬到資安中心了：舊的 #status/guard、#status/net 顯示「搬走了」。只打 #status 的舊連結帶到「管理」。
 
-// 總覽的四列（安全、插座、網路、主機）和點進去的頁面：安全在主選單「安全」；插座、主機都在「系統」
-type Area = "guard" | "plugs" | "net" | "host";
+type Area = "net" | "plugs" | "host";
 type Page = "net" | "devices" | "system";
 type Tone = "ok" | "warn" | "bad" | "wait";
 type Row = [string, ReactNode, Tone?];
 const AREAS: Record<Area, { title: string; icon: React.ElementType; href: string }> = {
-  guard: { title: "安全", icon: ShieldCheck, href: "#security" },
-  plugs: { title: "插座", icon: Plug, href: "#status/system" },
-  net: { title: "網路", icon: Wifi, href: "#status/net" },
-  host: { title: "主機", icon: Server, href: "#status/system" },
+  net: { title: "網路", icon: Wifi, href: "#net" },
+  plugs: { title: "插座", icon: Plug, href: "#status/system/plugs" },
+  host: { title: "系統", icon: Server, href: "#status/system" },
 };
-const PAGES: Record<Page, { title: string; icon: React.ElementType }> = {
-  net: { title: "網路", icon: Wifi },
-  devices: { title: "裝置與權限", icon: MonitorSmartphone },
-  system: { title: "系統", icon: Server },
-};
+const PAGES: Record<Exclude<Page, "net">, { title: string }> = { devices: { title: "裝置與權限" }, system: { title: "系統" } };
 // 舊的網址：#status/plugs、#status/host、#status/s-xxx
 const OLD: Record<string, Page> = { plugs: "system", host: "system", "s-plughealth": "system", "s-net": "net", "s-netlog": "net", "s-jetson": "system", "s-usage": "system" };
 // 設定頁很大：管理用的那幾張卡片用到才載入
@@ -53,7 +47,7 @@ const EVENT: Record<string, string> = { wan: "外網斷了", wifi: "Wi-Fi 斷了
 
 function readArea(): Page | "guard" | null {
   const p = location.hash.slice(1).split("/")[1] || "";
-  return p === "guard" || p === "s-guard" ? "guard" : p in PAGES ? (p as Page) : OLD[p] || null;
+  return p === "guard" || p === "s-guard" ? "guard" : p === "net" || p in PAGES ? (p as Page) : OLD[p] || null;
 }
 function useArea(): Page | "guard" | null {
   const [a, setA] = useState(readArea);
@@ -89,13 +83,9 @@ function useStatusCards() {
   const cs = (group: string) => (w?.checks || []).filter((c) => c.group === group);
   const chk = (group: string, label: string) => cs(group).find((c) => c.label === label);
 
-  // 安全：這 7 天誰來敲門、封鎖中、有沒有人拿通行證在試
+  // 有人拿通行證在試、可能是自己人被擋：細節在資安中心，這裡只講有沒有事
   const gTone: Tone = !g ? "wait" : g.strong ? "bad" : g.alerts.length ? "warn" : "ok";
-  const guardRows: Row[] = [
-    ["這 7 天", !g ? "…" : g.blocked ? `擋下 ${g.blocked} 次・${g.orgs} 個來源` : "沒人來敲門"],
-    ["封鎖中", !g ? "…" : g.active.length ? `${g.active.length} 個來源` : "沒有"],
-    ["有人闖進來嗎", !g ? "…" : g.strong ? `有裝置驗證失敗 ${g.strong} 次` : "沒有", g?.strong ? "bad" : undefined],
-  ];
+  const secText = !g ? "…" : g.strong ? `有裝置驗證失敗 ${g.strong} 次，去看是誰` : g.alerts.length ? `${g.alerts.length} 件要你決定` : "攻擊、事件、網路監測、證據：獨立的網站，同一個登入";
 
   // 插座：在線、常斷線、30 天斷幾次
   const plugs = state?.plugs || [];
@@ -113,7 +103,9 @@ function useStatusCards() {
   const lat = w?.lat[w.lat.length - 1];
   const big = (ev || []).filter((e) => e.kind !== "plug").sort((a, b) => b.start - a.start)[0];
   const nTone: Tone = !w ? "wait" : worst(checkTone(wan), checkTone(cs("quality")));
+  const people = state?.people || [];
   const netRows: Row[] = [
+    ...(people.length ? [["在家", `${people.filter((p) => p.home).length}／${people.length} 人`] as Row] : []),
     ["外網", !w ? "…" : `${chk("wan", "外網")?.detail || "—"}${lat?.wan != null ? `・延遲 ${Math.round(lat.wan)} ms` : ""}`],
     ["路由器檢查", !w ? "…" : notOk(wan).length ? `${notOk(wan).length} 項要看：${notOk(wan)[0].label}` : `${wan.length} 項都正常`, notOk(wan).length ? "warn" : undefined],
     ["最近斷線", !ev ? "…" : big ? `${md(big.start)} ${EVENT[big.kind] || "斷線"}${big.end ? ` ${mins(big.end - big.start)}` : "（還沒好）"}` : "30 天都沒斷"],
@@ -134,15 +126,30 @@ function useStatusCards() {
     ["備份", !b?.configured ? "沒有設定" : b.ok === false ? "上次失敗" : b.latest ? `每天・最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "").slice(0, 10)}` : "還沒有", b?.ok === false || !b?.configured ? "warn" : undefined],
   ];
 
-  const cards: [Area, Tone, Row[]][] = [["guard", gTone, guardRows], ["plugs", pTone, plugRows], ["net", nTone, netRows], ["host", hTone, hostRows]];
-  const ready = cards.every(([, t]) => t !== "wait");
-  const issues = cards.flatMap(([a, , rows]) => rows.filter(([, , t]) => t === "warn" || t === "bad").map(([k, v, t]) => ({ text: `${AREAS[a].title}・${k}：${typeof v === "string" ? v : ""}`, t })));
-  return { cards, ready, issues };
+  const cards: [Area, Tone, Row[]][] = [["net", nTone, netRows], ["plugs", pTone, plugRows], ["host", hTone, hostRows]];
+  const ready = gTone !== "wait" && cards.every(([, t]) => t !== "wait");
+  const issues: { text: string; t?: Tone }[] = [...(gTone === "bad" || gTone === "warn" ? [{ text: `資安中心：${secText}`, t: gTone }] : []),
+    ...cards.flatMap(([a, , rows]) => rows.filter(([, , t]) => t === "warn" || t === "bad").map(([k, v, t]) => ({ text: `${AREAS[a].title}・${k}：${typeof v === "string" ? v : ""}`, t })))];
+  return { cards, sec: { text: secText, tone: gTone }, ready, issues };
 }
 
-// 管理最上面的「家裡狀況」：一句結論，加四列（每列三個重點，點進去看細節）
+const ROW = "flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5";
+const tint = (t?: Tone) => cn(t === "warn" && "text-amber-700 dark:text-amber-300", t === "bad" && "text-red-700 dark:text-red-300");
+
+function Plain({ href, icon: I, label, out, children }: { href: string; icon: React.ElementType; label: string; out?: boolean; children: ReactNode }) {
+  const Go = out ? ArrowUpRight : ChevronRight;
+  return (
+    <a href={href} className={ROW}>
+      <I className="size-5 shrink-0 text-primary" aria-hidden />
+      <span className="min-w-0 flex-1"><span className="block font-medium leading-snug">{label}</span><span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{children}</span></span>
+      <Go className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+    </a>
+  );
+}
+
+// 管理的清單：一句結論，加每一列的重點（點進去看細節）
 export function StatusSummary() {
-  const { cards, ready, issues } = useStatusCards();
+  const { cards, sec, ready, issues } = useStatusCards();
   return (
     <SCard id="s-status" icon={Activity} title="家裡狀況">
       {ready && <Verdict issues={issues} />}
@@ -150,14 +157,12 @@ export function StatusSummary() {
         const { title, icon: I } = AREAS[area];
         const [word, cls] = PILL[tone];
         return (
-          <a key={area} href={AREAS[area].href} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5">
+          <a key={area} href={AREAS[area].href} className={ROW}>
             <I className="size-5 shrink-0 text-primary" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block font-medium leading-snug">{title}</span>
               <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">
-                {rows.map(([k, v, t], i) => (
-                  <span key={k}>{i > 0 && "・"}{k} <span className={cn(t === "warn" && "text-amber-700 dark:text-amber-300", t === "bad" && "text-red-700 dark:text-red-300")}>{v}</span></span>
-                ))}
+                {rows.map(([k, v, t], i) => <span key={k}>{i > 0 && "・"}{k} <span className={tint(t)}>{v}</span></span>)}
               </span>
             </span>
             <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-sm font-medium", cls)}>{word}</span>
@@ -165,6 +170,8 @@ export function StatusSummary() {
           </a>
         );
       })}
+      <Plain href="#status/devices" icon={MonitorSmartphone} label="裝置與權限">誰可以進來：加一台、在外面用、看攝影機、HTTPS</Plain>
+      <Plain href={secUrl()} icon={ShieldCheck} label="資安中心" out><span className={tint(sec.tone)}>{sec.text}</span></Plain>
     </SCard>
   );
 }
@@ -178,7 +185,7 @@ function Verdict({ issues }: { issues: { text: string; t?: Tone }[] }) {
       bad ? "bg-red-50 text-red-950 dark:bg-red-500/15 dark:text-red-100" : n ? "bg-amber-50 text-amber-950 dark:bg-amber-500/15 dark:text-amber-100" : "bg-emerald-50 text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100")}>
       {n ? <AlertCircle className="mt-0.5 size-5 shrink-0" aria-hidden /> : <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden />}
       <p className="min-w-0 flex-1 leading-relaxed">
-        {n ? <><b>有 {n} 件要注意：</b>{issues.slice(0, 2).map((x) => x.text).join("；")}{n > 2 ? " 等" : ""}</> : <><b>都正常。</b>沒有人闖進來，網路、插座、主機都沒事</>}
+        {n ? <><b>有 {n} 件要注意：</b>{issues.slice(0, 2).map((x) => x.text).join("；")}{n > 2 ? " 等" : ""}</> : <><b>都正常。</b>網路、插座、系統都沒事</>}
       </p>
     </div>
   );
@@ -186,8 +193,13 @@ function Verdict({ issues }: { issues: { text: string; t?: Tone }[] }) {
 
 const Wait = <div className="h-40 animate-pulse rounded-xl bg-muted" />;
 
-function Detail({ area }: { area: Page }) {
-  if (area === "net") return <><NetTabs cur="health" /><NetWatch side={<SCard icon={Activity} title="斷線紀錄"><NetLog /></SCard>} /></>;
+function Detail({ area }: { area: Exclude<Page, "net"> }) {
+  // 從「插座」那一列進來：捲到插座連線（卡片是慢慢載入的，等一下再捲）
+  useEffect(() => {
+    if (!location.hash.endsWith("/plugs")) return;
+    const t = setTimeout(() => document.getElementById("s-plughealth")?.scrollIntoView({ behavior: "smooth", block: "start" }), 600);
+    return () => clearTimeout(t);
+  }, []);
   if (area === "devices") return <Suspense fallback={Wait}><div className="space-y-6"><AdminDevices /></div></Suspense>;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -212,9 +224,9 @@ function Detail({ area }: { area: Page }) {
 
 export function StatusPage() {
   const area = useArea();
-  // 安全搬到主選單「安全」了：舊的 #status/guard 帶過去
-  useEffect(() => { if (!area) location.replace("#admin"); else if (area === "guard") location.replace("#security"); }, [area]);
-  if (!area || area === "guard") return <></>;
+  useEffect(() => { if (!area) location.replace("#admin"); }, [area]);
+  if (!area) return <></>;
+  if (area === "guard" || area === "net") return <Moved title={area === "net" ? "網路狀況" : "安全"} tab={area === "net" ? "net" : "story"} />;
   const a = PAGES[area];
   return (
     <>

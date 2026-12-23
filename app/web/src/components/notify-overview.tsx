@@ -1,3 +1,4 @@
+import { secUrl } from "@/lib/sec-url";
 import { useEffect, useState, type ReactNode } from "react";
 import { BellRing, ChevronRight } from "lucide-react";
 import { SCard } from "@/components/settings-rows";
@@ -80,8 +81,8 @@ export function NotifyOverview({ state }: { state: HubState }) {
       <Row label="停電後恢復插座" hint="停電回來、開關跟停電前不一樣，恢復了哪些" pill={onOff(s.power_restore !== false)} href="#schedule" />
       <Row label="排程沒做完" hint="插座連不上、排程沒執行到，連回來補做" pill="always" href="#schedule" />
       <Group title="網路" />
-      <Row label="外網、Wi-Fi、基地台斷線" hint="斷了、恢復了各講一次" pill="always" href="#status/net" />
-      <Row label="路由器設定被改、網路監測" hint="跟記下來的基準不一樣、憑證快到期之類" pill="always" href="#status/net" />
+      <Row label="外網、Wi-Fi、基地台斷線" hint="斷了、恢復了各講一次" pill="always" href={secUrl("net")} />
+      <Row label="路由器設定被改、網路監測" hint="跟記下來的基準不一樣、憑證快到期之類" pill="always" href={secUrl("net")} />
       <Group title="生活" />
       <Row label="垃圾車快到了" hint="剩 3 站時" pill={onOff(!!L?.garbage_notify)} href="#life" />
       <Row label="停水停電" hint="新公告會影響你家時" pill={onOff(!!L?.outage_notify)} href="#life" />

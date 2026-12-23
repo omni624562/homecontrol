@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, Archive, GraduationCap, LayoutDashboard, ListTree, Plug, Radar, ShieldCheck, TriangleAlert, Wifi } from "lucide-react";
+import { ArrowUpRight, Archive, GraduationCap, LayoutDashboard, ListTree, Plug, Radar, ShieldCheck, TriangleAlert, Unplug, Wifi } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AttackNotes } from "@/components/attack-notes";
+import { EvidenceView } from "@/components/evidence-view";
+import { GuardScore, OutsideLog, OutsideView } from "@/components/guard-stats";
+import { NetLog } from "@/components/net-log";
+import { ReconView } from "@/components/recon-view";
+import { SCard } from "@/components/settings-rows";
+import { TrapView } from "@/components/trap-view";
+import { Fold } from "@/sec/card";
 import { IntelView } from "@/components/intel-view";
 import { RouterFw } from "@/components/router-fw";
 import { NetWatch } from "@/components/net-watch";
@@ -80,13 +87,30 @@ export function SecApp() {
       <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
         {tab === "home" && <Home />}
         {tab === "story" && <StoryView />}
-        {tab === "intel" && <div className="space-y-5"><IntelView /><AttackNotes /></div>}
+        {tab === "intel" && (
+          <div className="space-y-5">
+            <IntelView /><AttackNotes />
+            <Fold label="敲家裡 App 的人" hint="誘餌以外，直接來找家庭中控的：從哪裡來、在找什麼、是誰"><OutsideView /></Fold>
+            <Fold label="App 的陷阱、慢慢偵察" hint="掉進假網站的、好幾個星期一點一點試的"><div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0"><TrapView /><ReconView /></div></Fold>
+          </div>
+        )}
         {tab === "fw" && <RouterFw />}
         {tab === "inside" && <DevicesView />}
-        {tab === "net" && <NetWatch />}
+        {tab === "net" && <NetWatch side={<SCard icon={Unplug} title="斷線紀錄"><NetLog /></SCard>} />}
         {tab === "drill" && <DrillView />}
-        {tab === "vault" && <VaultView />}
+        {tab === "vault" && <Vault />}
       </main>
+    </div>
+  );
+}
+
+function Vault() {
+  const [picked] = useState(() => { try { return !!sessionStorage.getItem("evidence-ip"); } catch { return false; } });  // 從地圖點某個 IP 過來：直接打開
+  return (
+    <div className="space-y-5">
+      <VaultView />
+      <Fold label="外面連進來的每一筆" hint="誰進來過、誰被擋、封鎖中的來源（可以解除）"><OutsideLog /></Fold>
+      <Fold label="搜尋和下載證據" hint="依 IP、日期查，下載 CSV 報案用" start={picked}><EvidenceView /></Fold>
     </div>
   );
 }
@@ -126,6 +150,8 @@ function Home() {
           </ul>
         )}
       </section>
+
+      <GuardScore />
 
       <section aria-label="24 小時" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Num v={d.ips} label="24 小時敲門的 IP" tab="intel" />

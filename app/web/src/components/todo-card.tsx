@@ -3,6 +3,7 @@ import { AlertTriangle, Bell, BellOff, CheckCircle2, ChevronRight } from "lucide
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/responsive-sheet";
+import { secUrl } from "@/lib/sec-url";
 import type { WatchData } from "@/components/net-watch";
 import type { GuardStats } from "@/components/guard-stats";
 import { api } from "@/lib/api";
@@ -113,12 +114,12 @@ export function useTodos() {
       const own = (c.kind === "drift" && c.status === "drift") || (c.kind === "failed" && c.status === "bad");
       const act = own
         ? <Button size="sm" variant="outline" className="shrink-0 bg-background" disabled={busy === c.id} onClick={() => accept(c.id)}>{c.kind === "failed" ? "知道了" : "這是我改的"}</Button>
-        : <Go href="#status/net">看細節</Go>;
+        : <Go href={secUrl("net")}>看細節</Go>;
       const tone: Tone = c.status === "bad" || c.status === "drift" ? "bad" : c.status === "info" ? "info" : "warn";
       all.push({ key: `nw-${c.id}`, tone, title: c.label, why: c.detail, act, snoozable: !own && tone !== "bad" });
     }
     for (const a of guard)
-      all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href="#security">看分析</Go> });
+      all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href={secUrl("story")}>看分析</Go> });
     for (const p of plugs.filter((x) => x.level === "bad"))
       all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/system">看建議</Go> });
     for (const c of cams)

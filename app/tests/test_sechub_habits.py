@@ -53,6 +53,11 @@ def test_new_place_is_reported_once(hb):
     assert hb.feed(T + 7200, d={"10.0.2.119": {"other.example": (1, 0)}}) == ([], [])  # 同一份整理不重複看
 
 
+def test_root_lookup_is_not_a_site(hb):
+    hb.feed(T, d=BASE)
+    assert hb.feed(T + 3600, d={**BASE, "10.0.2.119": {**BASE["10.0.2.119"], "": (1, 0)}}) == ([], [])
+
+
 def test_same_company_and_personal_are_quiet(hb, tmp_path):
     hb.feed(T, d=BASE)
     ev, _ = hb.feed(T + 3600, d={**BASE, "10.0.2.128": {"tplinkra.com": (5, 0)}, "10.0.2.111": {"new-private-site.com": (99, 0)}})
@@ -197,6 +202,30 @@ def test_monitor_forwards_only_listed(sec, monkeypatch):  # noqa: F811
         assert c.request(m, p, json={} if m == "POST" else None).status_code in (404, 405), p
     assert seen == [("GET", "/api/netwatch"), ("POST", "/api/secwatch/run")]
     assert client(sec, token=None).get("/api/netwatch").status_code == 401 and len(seen) == 2
+
+
+def test_guard_pages_forward_safely(sec, monkeypatch):  # noqa: F811
+    seen = []
+    monkeypatch.setattr(sec.bridge, "raw", lambda m, p, b=None, timeout=60: seen.append((m, p)) or (200, b"a,b"))
+    c = client(sec)
+    r = c.get("/api/evidence.csv?ip=1.2.3.*&from=2026-12-01&x=1")
+    assert r.headers["content-type"].startswith("text/csv") and "attachment" in r.headers["content-disposition"]
+    c.get("/api/guard/stats?days=30&evil=%26a")
+    c.delete("/api/guard/bans/9.9.1.1")
+    c.put("/api/guard", json={"ai": True})
+    c.get("/api/trap/report/9.9.1.1")
+    assert seen == [("GET", "/api/evidence.csv?ip=1.2.3.%2A&from=2026-12-01"), ("GET", "/api/guard/stats?days=30"), ("DELETE", "/api/guard/bans/9.9.1.1"), ("PUT", "/api/guard"), ("GET", "/api/trap/report/9.9.1.1")]
+    for m, p in (("DELETE", "/api/guard/bans/..%2f..%2fplugs"), ("DELETE", "/api/guard/bans/x"), ("GET", "/api/trap/report/a%3Fb"), ("DELETE", "/api/guard"), ("PUT", "/api/secwatch"), ("POST", "/api/guard/other")):
+        assert c.request(m, p, json={} if m in ("PUT", "POST") else None).status_code in (400, 404, 405), p
+    assert len(seen) == 5
+    assert client(sec, token=None).delete("/api/guard/bans/9.9.1.1").status_code == 401
+    assert client(sec, origin=False).delete("/api/guard/bans/9.9.1.1").status_code == 403
+
+
+def test_notes_do_not_wait_for_family():
+    from plughub.secwatch import only_note
+    assert only_note({"kind": "rule"}) and only_note({"kind": "daily", "sev": "mid"}) and only_note({"kind": "router", "sev": "low"})
+    assert not only_note({"kind": "router"}) and not only_note({"kind": "host", "sev": "high"}) and not only_note({"kind": "ports", "sev": "mid"})
 
 
 def test_app_gives_no_personal_flows(mod, monkeypatch):  # noqa: F811

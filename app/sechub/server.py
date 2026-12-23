@@ -16,7 +16,7 @@ import ssl
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -396,27 +396,37 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         return core.kev.status()
 
     # ---- 監測：資料是家庭中控收的（跟插座、樹莓派、路由器綁在一起），這裡原樣拿來看 ----
-    SHOW = {"GET": {"/api/netwatch", "/api/secwatch", "/api/dnsflow", "/api/evidence", "/api/secwatch/notes"},
-            "POST": {"/api/netwatch/check", "/api/netwatch/accept", "/api/netwatch/speedtest", "/api/secwatch/run", "/api/secwatch/nas",
-                     "/api/secwatch/mark", "/api/secwatch/ai", "/api/secwatch/notify", "/api/secwatch/notes/run", "/api/secwatch/notes/state"}}
+    # 路徑（{ip} 要是一個 IP）→ 可以帶的參數
+    SHOW: dict[str, dict[str, tuple[str, ...]]] = {
+        "GET": {"/api/netwatch": (), "/api/secwatch": (), "/api/dnsflow": (), "/api/secwatch/notes": (), "/api/net/events": ("days",), "/api/evidence": ("ip", "from", "to"), "/api/evidence.csv": ("ip", "from", "to"),
+                "/api/guard": (), "/api/guard/stats": ("days",), "/api/guard/map": ("days",), "/api/trap": (), "/api/trap/report/{ip}": (), "/api/recon": ()},
+        "POST": {p: () for p in ("/api/netwatch/check", "/api/netwatch/accept", "/api/netwatch/speedtest", "/api/secwatch/run", "/api/secwatch/nas", "/api/secwatch/mark", "/api/secwatch/ai", "/api/secwatch/notify",
+                                 "/api/secwatch/notes/run", "/api/secwatch/notes/state", "/api/guard/mine", "/api/guard/lookup/{ip}")},
+        "PUT": {"/api/guard": ()},
+        "DELETE": {"/api/guard/bans/{ip}": ()},
+    }
 
-    @app.api_route("/api/netwatch", methods=["GET"])
-    @app.api_route("/api/netwatch/{rest}", methods=["POST"])
-    @app.api_route("/api/secwatch", methods=["GET"])
-    @app.api_route("/api/secwatch/{rest:path}", methods=["GET", "POST"])
-    @app.api_route("/api/evidence", methods=["GET"])
-    @app.api_route("/api/dnsflow", methods=["GET"])
-    async def monitor(request: Request, rest: str = "") -> Response:
+    async def monitor(request: Request) -> Response:
         """只轉列出來的這幾個：家庭中控把本機來的當成自己人，不能什麼都轉。"""
-        path = request.url.path
-        if path not in SHOW.get(request.method, set()):
-            raise HTTPException(404, "沒有這個")
-        query = f"?ip={quote(request.query_params['ip'])}" if path == "/api/evidence" and request.query_params.get("ip") else ""
+        path = request.scope["route"].path
+        ip = request.path_params.get("ip")
+        if ip is not None:
+            try:
+                path = path.replace("{ip}", quote(str(ipaddress.ip_address(ip)), safe=""))
+            except ValueError as err:
+                raise HTTPException(400, "要給一個 IP") from err
+        q = {k: request.query_params[k][:64] for k in SHOW[request.method][request.scope["route"].path] if request.query_params.get(k)}
         try:
-            code, raw = await asyncio.to_thread(core.bridge.raw, request.method, path + query, (await request.body()) or None, 180)
+            code, raw = await asyncio.to_thread(core.bridge.raw, request.method, path + (f"?{urlencode(q)}" if q else ""), (await request.body()) or None, 180)
         except BridgeError as err:
             raise HTTPException(503, str(err)) from err
+        if path == "/api/evidence.csv" and code == 200:
+            return Response(raw, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="evidence.csv"'})
         return Response(raw, status_code=code, media_type="application/json")
+
+    for method, paths in SHOW.items():
+        for p in paths:
+            app.add_api_route(p, monitor, methods=[method])
 
     @app.get("/api/vault")
     def vault_get() -> dict[str, Any]:
