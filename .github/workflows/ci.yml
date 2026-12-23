@@ -40,6 +40,7 @@ jobs:
       - run: npx tsc -b
       - run: npx eslint src
       - run: npm run build
+      - run: npx vite build --config vite.sec.config.ts
 
   docker:
     name: Docker 映像（樹莓派 arm64）
@@ -57,3 +58,11 @@ jobs:
           build-args: VERSION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: 資安中心
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          file: app/Dockerfile.sec
+          push: false
+          cache-from: type=gha,scope=sec
+          cache-to: type=gha,mode=max,scope=sec

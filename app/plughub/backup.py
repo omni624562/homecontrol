@@ -7,7 +7,7 @@
 - 每份備份做完都試著還原一次（解開、檢查資料庫完整），確定救得回來
 - 失敗會通知（LINE），設定頁顯示上次備份的時間
 
-還原：停掉容器，把備份檔解開到 app/data/，再啟動。
+還原：停掉容器，把備份檔解開到 app/data/，再啟動。資安中心的在 secdata/，要放回 app/secdata/（擁有者 1000）。
 """
 
 from __future__ import annotations
@@ -83,6 +83,15 @@ def make_backup(data_dir: Path, dest: Path, today: date | None = None, keep: int
                     tar.add(path, arcname=str(rel), recursive=False)
                 except FileNotFoundError:  # 打包時剛好被換掉
                     continue
+        extra = Path(os.environ.get("PLUGHUB_SECDATA") or "/nonexistent")  # 資安中心的資料（只讀掛進來）：放在備份的 secdata/ 底下
+        for path in sorted(extra.glob("*")) if extra.is_dir() else []:
+            if path.suffix == ".db":
+                blob = _sqlite_copy(path)
+                info = tarfile.TarInfo(f"secdata/{path.name}")
+                info.size, info.mtime = len(blob), int(path.stat().st_mtime)
+                tar.addfile(info, io.BytesIO(blob))
+            elif path.suffix == ".json":
+                tar.add(path, arcname=f"secdata/{path.name}", recursive=False)
     # 確認打包得出來的檔案讀得回來
     with tarfile.open(tmp, "r:gz") as tar:
         names = tar.getnames()

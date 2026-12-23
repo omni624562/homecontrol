@@ -1,3 +1,4 @@
+import { ArrowUpRight } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
 import { AttackNotes } from "@/components/attack-notes";
 import { EvidenceView } from "@/components/evidence-view";
@@ -18,6 +19,10 @@ export function SecurityPage() {
     <>
       <PageHeader title="安全" sub="要你處理的在最上面，其他平常收著；只在家裡或連 VPN 時打得開" />
       <div className="no-grid mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
+        <a href={`https://${location.hostname}:8444/`} className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 hover:bg-muted/60 sm:px-5">
+          <span className="min-w-0 flex-1"><span className="block font-semibold">資安中心</span><span className="block text-sm text-muted-foreground">新的獨立網站（試用中）：攻擊情報、自動防禦。用同一個登入。</span></span>
+          <ArrowUpRight className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+        </a>
         <GuardStatsView top={<SecEvents />} folds={[
           { key: "fw", label: "自動防禦", hint: "路由器自己擋的：只讓台灣連、封鎖名單、Claude 封鎖的來源", node: <RouterFw /> },
           { key: "out", label: "外面的人", hint: "", node: null },

@@ -1202,7 +1202,8 @@ class SecWatch:
 SEV_TEXT = {"CRITICAL": "非常嚴重", "HIGH": "嚴重", "MODERATE": "中等", "MEDIUM": "中等", "LOW": "輕微"}
 
 
-DECOY_PORTS = {"tcp 12222", "tcp 12323", "tcp 18080"}  # 誘餌容器（docker-compose 的 decoy）：路由器把外面的 22／23／8080 轉過來，是故意開的
+# 自己故意開的埠。8444、8101：資安中心（sechub/）
+DECOY_PORTS = {"tcp 12222", "tcp 12323", "tcp 18080", "tcp 8444", "tcp 8101 本機"}  # 誘餌容器（docker-compose 的 decoy）：路由器把外面的 22／23／8080 轉過來，是故意開的
 HOST_SERIOUS = "。沒有人預告過這個改動：如果不是你剛做的，要當成有人闖進來，先拔掉樹莓派的網路線，再找 Claude 一起查"
 HOST_CHECK = "。沒有人預告過：不是你裝的話，要查是誰加的"
 

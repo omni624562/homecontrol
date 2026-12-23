@@ -1,0 +1,350 @@
+"""資安中心的工作：收集誘餌和敲門紀錄、更新路由器的封鎖清單、請 Claude 分析（透過家庭中控）。
+
+2026-12-23 從 plughub/main.py 搬過來；判斷的程式（plughub/intel.py、routerfw.py、attacker.py、geoip.py）兩邊共用。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shutil
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from plughub import intel as intelmod
+from plughub import routerfw as routerfwmod
+from plughub.geoip import Asn, Geo
+
+from .bridge import Bridge, BridgeError
+
+_LOGGER = logging.getLogger(__name__)
+
+FW_EVERY = 6 * 3600
+INTEL_WEEKDAY, INTEL_HOUR = 0, 9  # 每週一早上 9 點多寫週報
+JET_QUIET = {("UDP", 123)}  # Jetson 對時被擋是正常的（DNS 已經導到樹莓派），不通知
+MOVE = ("intel.db", "intel.json", "routerfw.json", "router_known_hosts", "secrets.json")
+
+
+def import_old(data_dir: Path, shared: Path, wait: float = 120) -> bool:
+    """第一次啟動：把家庭中控以前的資料接過來（它會先放在 shared/import，放好才有 done）。已經有自己的資料就不動。"""
+    if (data_dir / "routerfw.json").exists() or (data_dir / "intel.db").exists():
+        return False
+    src, end = shared / "import", time.time() + wait
+    while not (src / "done").exists():
+        if time.time() >= end:
+            _LOGGER.warning("等不到家庭中控以前的資料，從空的開始")
+            return False
+        time.sleep(1)
+    for name in MOVE:
+        if (src / name).exists():
+            shutil.copyfile(src / name, data_dir / f"{name}.part")
+            os.chmod(data_dir / f"{name}.part", 0o600)
+            (data_dir / f"{name}.part").replace(data_dir / name)
+    _LOGGER.info("接過家庭中控以前的攻擊情報和封鎖清單")
+    return True
+
+
+class Core:
+    def __init__(self, data_dir: Path, bridge: Bridge, geo_dir: Path, decoy_file: Path, router_key: str = "/keys/router") -> None:
+        self.dir = data_dir
+        self.bridge = bridge
+        self.fw = routerfwmod.RouterFw(data_dir)
+        self.intel = intelmod.Intel(data_dir)
+        self.intel.decoy_file = decoy_file
+        self.geo_dir = geo_dir
+        self.geo, self.asn = Geo(geo_dir), Asn(geo_dir)
+        self._geo_at = time.time()
+        self.router_key = router_key
+        self.started = time.time()
+
+    # ---- 家裡的狀況（家庭中控給的）----
+    @property
+    def ctx(self) -> dict[str, Any]:
+        return self.bridge.ctx
+
+    def family(self) -> list[str]:
+        return list(self.ctx.get("family") or [])
+
+    def ours(self) -> set[str]:
+        """不能封、不算攻擊的：按過「是家人」的、家裡自己的對外 IP。"""
+        return set(self.ctx.get("mine") or []) | set(self.ctx.get("home") or []) | ({self.ctx["wan_ip"]} if self.ctx.get("wan_ip") else set())
+
+    @property
+    def router(self) -> bool:
+        r = self.ctx.get("router") or {}
+        return bool(r.get("host") and r.get("user") and os.path.exists(self.router_key))
+
+    async def run_cmd(self, cmd: str, timeout: float = 30, data: bytes | None = None) -> str:
+        """用路由器的金鑰跑一段指令（跟 plughub/router.py 的 run_cmd 一樣）。"""
+        r = self.ctx.get("router") or {}
+        proc = await asyncio.create_subprocess_exec(
+            "ssh", "-T", "-i", self.router_key, "-p", str(int(r.get("port") or 22)), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.dir / 'router_known_hosts'}", f"{r['user']}@{r['host']}", cmd,
+            stdin=asyncio.subprocess.DEVNULL if data is None else asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(data), timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise RuntimeError("路由器沒有回應") from None
+        if proc.returncode == 255:
+            raise RuntimeError((err.decode(errors="replace").strip().splitlines() or ["連不上路由器"])[-1])
+        return out.decode(errors="replace")
+
+    async def _quick(self, cmd: str) -> None:
+        """馬上改路由器上的清單；失敗也沒關係：已經記下來，下次更新清單會帶上。"""
+        if self.router:
+            try:
+                await self.run_cmd(cmd)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.info("路由器的封鎖清單等下次更新：%s", err)
+
+    # ---- 路由器防火牆 ----
+    def fw_status(self) -> dict[str, Any]:
+        return {**self.fw.status(), "n_tw": self.fw.s.get("n_tw"), "n_block": self.fw.s.get("n_block"), "n_attack": self.fw.s.get("n_attack")}
+
+    async def fw_push(self) -> None:
+        if not self.router or self.fw.busy:
+            return
+        self.fw.busy = True
+        try:
+            now = time.time()
+            await asyncio.to_thread(self.bridge.refresh, now, True)
+            if not self.bridge.ctx_at:
+                raise RuntimeError("還不知道家人用過哪些 IP，先不更新（怕把家人擋在外面）")
+            await asyncio.to_thread(self.fw.fetch, now)
+            attack = [ip for ip in self.ctx.get("attack") or [] if ip not in self.ours()]
+            tw, block = await asyncio.to_thread(self.fw.lists, self.family(), attack)
+            out = await self.run_cmd(routerfwmod.PUSH_CMD + routerfwmod.COUNT_CMD, timeout=90, data=self.fw.push_input(tw, block))
+            self.fw.s.update(pushed_at=round(now), error=None, counts=routerfwmod.parse_counts(out), n_tw=len(tw), n_block=len(block), n_attack=len(attack))
+        except Exception as err:  # noqa: BLE001
+            self.fw.s["error"] = str(err)[:200]
+            _LOGGER.warning("更新路由器防禦清單失敗：%s", err)
+        finally:
+            self.fw.busy = False
+            self.fw.save()
+
+    async def block(self, net: str, why: str) -> None:
+        net = routerfwmod.check_net(net, self.family(), self.ours())
+        self.fw.manual_add(net, why or "自己加的", time.time())
+        await self._quick(routerfwmod.quick_net_cmd(net, True))
+
+    async def unblock_net(self, net: str) -> bool:
+        if not self.fw.manual_del(net):
+            return False
+        await self._quick(routerfwmod.quick_net_cmd(net, False))
+        return True
+
+    async def allow(self, ip: str) -> None:
+        self.fw.ai_del(ip, time.time())
+        await self._quick(routerfwmod.quick_cmd(ip, False))
+
+    async def ai_block(self, ip: str, why: str) -> dict[str, Any] | None:
+        """家庭中控的 Claude 判定是真的攻擊：封 30 天。家人用過的、家裡自己的、公共 DNS 不封。"""
+        now = time.time()
+        await asyncio.to_thread(self.bridge.refresh, now, True)
+        if not self.router or not routerfwmod.can_block(ip, self.family(), self.ours()) or not self.fw.ai_add(ip, why, now):
+            return None
+        await self._quick(routerfwmod.quick_cmd(ip, True))
+        _LOGGER.info("Claude 判定是真的攻擊，路由器封鎖 %s（%s）", ip, why)
+        return {"ip": ip, "t": round(now), "days": routerfwmod.AI_DAYS}
+
+    def _hit_name(self, h: dict[str, Any]) -> str:
+        return (self.ctx.get("macs") or {}).get((h.get("mac") or "").upper()) or (self.ctx.get("ips") or {}).get(h["src"]) or h["src"]
+
+    async def fw_watch_once(self, now: float) -> list[dict[str, Any]]:
+        """家裡的裝置想連到封鎖清單（或 Jetson 想連不准的埠）→ 馬上通知是哪一台。"""
+        hits = routerfwmod.parse_hits(await self.run_cmd(routerfwmod.HIT_CMD), now)
+        hits = [h for h in hits if not (h["what"] == "jet" and ((h["proto"], h["port"]) in JET_QUIET or h["proto"] == "ICMP"))]
+        first = not self.fw.s.get("hit_seen")
+        groups = self.fw.add_hits(hits, now, notify=not first)  # 第一次讀：以前的紀錄只記下來，不通知
+        if first:
+            self.fw.s["hit_seen"] = max(self.fw.s.get("hit_seen") or 0, int(now))
+            self.fw.save()
+        for g in groups:
+            name = self._hit_name(g)
+            dst = "、".join(g["dsts"][:3]) + (f" 等 {len(g['dsts'])} 個" if len(g["dsts"]) > 3 else "")
+            port = f"（{g['proto']} {g['port']}）" if g.get("port") else ""
+            if g["what"] == "out":
+                title = f"家裡有裝置想連壞位址：{name}"
+                text = (f"{name}（{g['src']}）想連 {dst}{port}，路由器已經擋下（{g['n']} 次）。這個位址在「{self.fw.which(g['dsts'][0])}」裡。"
+                        "可能是中毒或裝了有問題的程式；如果是正常的網站被誤封，到資安中心「自動防禦」按「不要封」。")
+            else:
+                title = f"Jetson 想往外連不准的埠：{name}"
+                text = f"{name} 想連 {dst}{port}，路由器已經擋下（{g['n']} 次）。Jetson 只准連 80/443/22，之前被裝過挖礦程式，請檢查是什麼程式在連。"
+            await asyncio.to_thread(self.bridge.notify, title, text, "high")
+        return groups
+
+    # ---- 攻擊情報 ----
+    def _tags(self) -> Callable[[str], list[str]]:
+        feeds = {k: set((self.fw.s.get("feeds") or {}).get(k, {}).get("ips", [])) for k in routerfwmod.FEEDS}
+        ai = set(self.fw.s.get("ai_block") or {})
+        return lambda ip: [k for k, v in feeds.items() if ip in v] + (["claude"] if ip in ai else [])
+
+    def skip(self) -> set[str]:
+        return set(self.family()) | self.ours()
+
+    def _fresh_geo(self) -> None:
+        """位置資料庫由家庭中控每月下載：每天重開一次檔案，才讀得到新的。"""
+        if time.time() - self._geo_at > 86400:
+            self.geo, self.asn, self._geo_at = Geo(self.geo_dir), Asn(self.geo_dir), time.time()
+
+    def stats(self, days: float, now: float | None = None) -> dict[str, Any]:
+        now = now or time.time()
+        self._fresh_geo()
+        return self.intel.stats(now - days * 86400, now, self.geo.lookup, self.asn.lookup, self._tags(), self.skip())
+
+    def map(self, days: int) -> dict[str, Any]:
+        now = time.time()
+        self._fresh_geo()
+        ready = self.geo.ready
+        pts, hidden = self.intel.map_points(now - days * 86400, now, self.geo.lookup, self.asn.lookup, self.skip()) if ready else ([], 0)
+        return {"ready": ready, "busy": False, "error": None, "points": pts, "hidden": hidden}
+
+    def _secrets(self) -> dict[str, Any]:
+        try:
+            return json.loads((self.dir / "secrets.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def abuse_key(self) -> str | None:
+        return self._secrets().get("abuseipdb_key") or None
+
+    def set_abuse_key(self, key: str) -> None:
+        tmp = self.dir / "secrets.tmp"
+        tmp.write_text(json.dumps({"abuseipdb_key": key} if key else {}), "utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(self.dir / "secrets.json")
+
+    async def report(self, now: float) -> dict[str, Any]:
+        """這週的攻擊情報週報（Claude 寫，不推播）。"""
+        week = await asyncio.to_thread(self.stats, 7, now)
+        last = await asyncio.to_thread(self.stats, 7, now - 7 * 86400)
+        key = self.abuse_key()
+        if key:
+            checks = await asyncio.to_thread(self.intel.abuse_check, key, [t["ip"] for t in week["top"][:10]], now)
+            for t in week["top"]:
+                if t["ip"] in checks:
+                    t["abuse"] = checks[t["ip"]]
+        keep = ("ips", "ports", "services", "logins", "users", "passwords", "paths", "tools", "countries", "exploit_ips", "who")
+        reports = self.intel.s.get("reports") or []
+        notes = [{"t": a["t"], "summary": a["summary"], "watch": [f"{i['what']}：{i.get('path') or i.get('ver') or i.get('user') or ''} → {i['meaning']}"
+                                                                   for i in a["items"] if i.get("severity") in ("watch", "home")][:8]}
+                 for a in self.intel.s.get("analyses") or [] if a["t"] >= now - 7 * 86400]
+        for st in (week, last):  # 只送每種幾個 IP，和少見的（人、agent）是哪些
+            st["who"] = {"ips": {w["label"]: w["ips"] for w in st["who"]}, "notable": [{"type": w["label"], **t} for w in st["who"] if w["type"] in ("person", "agent", "hybrid") for t in w["top"][:5]]}
+        data = {**week, "last_week": {k: last[k] for k in keep}, "last_report": reports[-1] if reports else None, "analyses": notes[-20:]}
+        got = await asyncio.to_thread(self.bridge.call, "POST", "claude", {"what": "weekly", "data": json.dumps(data, ensure_ascii=False, default=list)}, 120)
+        rep = {**got, "t": round(now), "ips": week["ips"], "logins": week["logins"]}
+        self.intel.s["reports"] = (reports + [rep])[-12:]
+        self.intel.save()
+        return rep
+
+    async def analyze(self, now: float) -> dict[str, Any] | None:
+        """把最近第一次看到的東西給 Claude 看（沒有新東西就不問）；衝著家裡有的設備才推播。"""
+        since = self.intel.s.get("ai_at") or now - intelmod.AI_EVERY
+        items = await asyncio.to_thread(self.intel.novel, since)
+        if items:
+            got = await asyncio.to_thread(self.bridge.call, "POST", "claude", {"what": "analyze", "data": json.dumps(items, ensure_ascii=False)}, 120)
+        self.intel.s["ai_at"] = now
+        if not items:
+            self.intel.save()
+            return None
+        by = {i["key"]: i for i in got["items"]}
+        rec = {"t": round(now), "summary": got["summary"], "notify": got["notify"], "notify_text": got["notify_text"],
+               "items": [{**i, "meaning": (by.get(i["key"]) or {}).get("meaning", ""), "severity": (by.get(i["key"]) or {}).get("severity", "info")} for i in items]}
+        self.intel.add_analysis(rec)
+        self.intel.mark_seen(i["key"] for i in items)
+        if got["notify"] and got["notify_text"]:
+            await asyncio.to_thread(self.bridge.notify, "攻擊情報：有衝著家裡設備的手法", got["notify_text"] + "（細節在資安中心「攻擊情報」）", "high")
+        return rec
+
+    def report_due(self, now: float) -> bool:
+        lt = time.localtime(now)
+        if lt.tm_wday != INTEL_WEEKDAY or lt.tm_hour != INTEL_HOUR:
+            return False
+        last = (self.intel.s.get("reports") or [{}])[-1].get("t") or 0
+        return now - last > 3 * 86400 and now - (self.intel.s.get("report_try") or 0) > 3600
+
+    def overview(self) -> dict[str, Any]:
+        """總覽：一眼看得到有沒有事、每個部分有沒有在跑。"""
+        now = time.time()
+        st = self.stats(1, now)
+        s, fw = self.intel.status(), self.fw_status()
+        who = {w["type"]: w["ips"] for w in st["who"]}
+        last = s["analyses"][0] if s["analyses"] else None
+        parts = [
+            {"key": "decoy", "label": "誘餌", "ok": s["decoy_live"], "text": f"24 小時內 {st['decoy_ips']} 個 IP 碰過" if s["decoy_live"] else "24 小時沒有紀錄：可能停了"},
+            {"key": "knock", "label": "敲門紀錄", "ok": bool(s["knock_at"]) and now - s["knock_at"] < 2 * 3600, "text": f"{st['knock_ips']} 個 IP 敲過路由器", "at": s["knock_at"]},
+            {"key": "fw", "label": "路由器封鎖清單", "ok": not fw["error"] and bool(fw["pushed_at"]) and now - fw["pushed_at"] < 2 * FW_EVERY,
+             "text": fw["error"] or f"{fw['n_block'] or 0} 筆", "at": fw["pushed_at"]},
+            {"key": "app", "label": "跟家庭中控的連線", "ok": now - self.bridge.ctx_at < 900,
+             "text": f"有 {len(self.bridge.pending)} 則通知還沒送出去" if self.bridge.pending else "正常" if now - self.bridge.ctx_at < 900 else "連不上：照樣收集和擋，通知先記著", "at": self.bridge.ctx_at or None},
+        ]
+        day = [h for h in fw["hits"] if now - h["t"] < 86400]
+        alerts = []
+        if day:
+            alerts.append({"tab": "fw", "text": f"24 小時內家裡有 {len({h['src'] for h in day})} 台裝置想連壞位址，已經擋下"})
+        if who.get("agent") or who.get("hybrid"):
+            alerts.append({"tab": "intel", "text": f"有 {who.get('agent', 0) + who.get('hybrid', 0)} 個來源像 AI agent"})
+        if who.get("person"):
+            alerts.append({"tab": "intel", "text": f"有 {who['person']} 個來源像真人在操作"})
+        if last and last.get("notify") and now - last["t"] < 86400:
+            alerts.append({"tab": "intel", "text": last["notify_text"]})
+        return {"now": round(now), "parts": parts, "alerts": alerts, "ips": st["ips"], "decoy_ips": st["decoy_ips"], "logins": st["logins"], "shells": st["shells"], "commands": st["commands"][:5],
+                "who": who, "blocked": (fw["counts"] or {}).get("block_in", 0) + (fw["counts"] or {}).get("block_out", 0), "last": {"t": last["t"], "summary": last["summary"]} if last else None}
+
+    # ---- 排程 ----
+    async def tick(self, now: float, at: dict[str, float]) -> None:
+        """每分鐘一次；每一項各自到時間才做，一項失敗不影響其他的。"""
+        async def step(name: str, every: float, fn: Callable[[], Any]) -> None:
+            if now - at.get(name, 0) < every:
+                return
+            at[name] = now
+            try:
+                got = fn()
+                if asyncio.iscoroutine(got):
+                    await got
+            except BridgeError as err:
+                _LOGGER.info("%s：%s", name, err)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("%s 失敗：%s", name, err)
+
+        async def knocks() -> None:
+            rows = intelmod.parse_knocks(await self.run_cmd(intelmod.KNOCK_CMD, timeout=60))
+            await asyncio.to_thread(self.intel.add_knocks, rows, now)
+
+        async def abuse() -> None:
+            key = self.abuse_key()
+            if key:
+                fam, ours = self.family(), self.ours()
+                await asyncio.to_thread(self.intel.abuse_report, key, now, None, lambda ip: routerfwmod.can_block(ip, fam, ours))
+
+        async def weekly() -> None:
+            if self.ctx.get("ai") and self.report_due(now):
+                self.intel.s["report_try"] = now
+                await self.report(now)
+
+        async def ai() -> None:
+            if self.ctx.get("ai") and now - (self.intel.s.get("ai_at") or 0) >= intelmod.AI_EVERY:
+                await self.analyze(now)
+        await step("家裡的狀況", 60, lambda: asyncio.to_thread(self.bridge.refresh, now))
+        await step("補送通知", 60, lambda: asyncio.to_thread(self.bridge.flush))
+        await step("誘餌", 300, lambda: asyncio.to_thread(self.intel.ingest_decoy))
+        if self.router:
+            await step("擋下的連線", 60, lambda: self.fw_watch_once(now))
+            await step("敲門紀錄", intelmod.KNOCK_EVERY, knocks)
+            if now - (self.fw.s.get("pushed_at") or 0) >= FW_EVERY:
+                await step("封鎖清單", 1800, self.fw_push)
+        await step("AbuseIPDB", 3600, abuse)
+        await step("清舊資料", 86400, lambda: asyncio.to_thread(self.intel.prune, now))
+        await step("即時分析", 600, ai)
+        await step("週報", 600, weekly)
+
+    async def loop(self) -> None:
+        at: dict[str, float] = {}
+        await asyncio.sleep(5)
+        while True:
+            await self.tick(time.time(), at)
+            await asyncio.sleep(60)
