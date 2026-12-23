@@ -81,9 +81,9 @@ export function StoryView() {
   };
   // 安全巡查的那幾筆標成真的／誤報（家庭中控那邊的「待處理」也一起清掉）；沒有的就整件結案
   const refs = (m: Incident) => m.steps.filter((s) => s.ref && !s.done && s.level !== "low").map((s) => s.ref!);
-  const mark = (m: Incident, v: "real" | "false") => run(async () => {
+  const mark = (m: Incident, v: "real" | "false" | "mine") => run(async () => {
     for (const r of refs(m)) await api("POST", "/api/secwatch/mark", { ...r, v });
-  }, v === "real" ? "好，記成真的" : "好，記成誤報");
+  }, v === "mine" ? "好，記成你自己做的" : v === "real" ? "好，記成真的" : "好，記成誤報");
   const open = d.stories.filter((m) => m.open), rest = d.stories.filter((m) => !m.open);
   const list = (side: Incident["side"], none: string) => {
     const l = rest.filter((m) => m.side === side);
@@ -105,7 +105,7 @@ export function StoryView() {
                 <Timeline m={m} />
                 <div className="flex flex-wrap gap-2">
                   {refs(m).length > 0 ? (
-                    <><Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "real")}>真的有這件事</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "false")}>誤報</Button></>
+                    <>{m.side === "in" && <Button size="sm" disabled={busy} onClick={() => mark(m, "mine")}>是我做的</Button>}<Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "real")}>{m.side === "in" ? "不是我，真的有事" : "真的有這件事"}</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "false")}>誤報</Button></>
                   ) : <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => api("POST", "/api/stories/close", { key: m.key, on: true }), "好，結案了")}>處理好了</Button>}
                 </div>
               </li>

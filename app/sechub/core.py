@@ -438,8 +438,17 @@ class Core:
         s["at"] = round(now)
         notes = self.versions.notes()
         self.versions.save()
+        try:
+            await asyncio.to_thread(self.tell_nas)
+        except BridgeError as err:
+            _LOGGER.info("NAS 的版本等下次再給家庭中控：%s", err)
         for title, text, level in notes:
             await asyncio.to_thread(self.bridge.notify, title, text, level)
+
+    def tell_nas(self) -> None:
+        """NAS 的版本告訴家庭中控（安全分數用）。"""
+        v = {n["mac"]: n for n in self.versions.hosts(self.nas_devs(), set())["nas"]}
+        self.bridge.call("POST", "nas", {"nas": [{"mac": d["mac"], "ip": d["ip"], "name": d["name"], "model": v[d["mac"]]["model"], "v": v[d["mac"]]["v"]} for d in self.nas_devs()]})
 
     def gear_hosts(self) -> dict[str, list[dict[str, Any]]]:
         """每一台現在哪一版。Linux：樹莓派（容器裡看到的就是它的核心）和自己回報的。"""

@@ -10,7 +10,7 @@ import { EVIDENCE_KIND, outsideIp, whenFull, whenShort } from "@/lib/sec-kinds";
 // 資料是安全巡查的紀錄（後端 plughub/secwatch.py）；發生經過從證據資料庫查同一個 IP
 
 interface Finding { t: number; kind: string; title: string; detail: string; link?: string; where?: string; bg?: boolean; sev?: Sev; ai?: { v: "real" | "false" | "unsure"; text: string }; mark?: { v: Mark; by?: string }; block?: { ip: string; t: number; days: number; off?: number } }
-type Mark = "real" | "false" | "drill";
+type Mark = "real" | "false" | "drill" | "mine";
 interface Data { kinds: { id: string; label: string }[]; findings: Finding[]; background?: Finding[] }
 interface Row { t: number; ip: string; kind: string; path?: string; method?: string; device?: string }
 
@@ -32,13 +32,13 @@ const ADVICE: Record<string, string> = {
   nights: "同一個人好幾個晚上出現：看錄影，需要的話留著當證據。",
   cve: "把這台裝置更新到最新版就會補好。",
   callout: "被擋上網的裝置突然一直往外連：看是哪一台，需要的話先拔掉。",
-  router: "路由器擋下的（AiProtection）對方沒連上，同一台一直出現、或寫著挖礦的，要檢查那台裝置裝了什麼。有人登入路由器的：是你就不用理，不是你就馬上改路由器密碼。",
+  router: "路由器擋下的（AiProtection）對方沒連上，同一台一直出現、或寫著挖礦的，要檢查那台裝置裝了什麼。有人登入路由器的：是你就標「我做的」，不是你就馬上改路由器密碼。",
   campaign: "這是 Claude 從整週的紀錄整理出來的：有一夥人在打家裡有的型號。照建議更新那台裝置；詳細在 外面的人 → 看詳細 → 攻擊者筆記。",
   ports: "用不到的話，在那台裝置上關掉，或只讓特定電腦連。",
 };
 const AI_UI = { real: "要注意", false: "應該是誤報", unsure: "不確定" } as const;
 type Filter = "todo" | "real" | "done" | "all";
-const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的", "real"] : f.mark?.v === "false" ? ["誤報", "done"] : f.mark?.v === "drill" ? ["演習", "done"] : f.bg ? ["原本就這樣", "done"] : f.kind === "daily" || (f.sev || SEV[f.kind] || "low") === "low" ? ["記錄", "done"] : ["待處理", "todo"]);
+const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的", "real"] : f.mark?.v === "false" ? ["誤報", "done"] : f.mark?.v === "mine" ? ["是我做的", "done"] : f.mark?.v === "drill" ? ["演習", "done"] : f.bg ? ["原本就這樣", "done"] : f.kind === "daily" || (f.sev || SEV[f.kind] || "low") === "low" ? ["記錄", "done"] : ["待處理", "todo"]);
 const keyOf = (f: Finding) => `${f.t}|${f.title}`;
 
 export function SecEvents() {
@@ -63,7 +63,7 @@ export function SecEvents() {
     setBusy(true);
     try {
       setD(await api<Data>("POST", "/api/secwatch/mark", { t: f.t, title: f.title, v: f.mark?.v === v ? null : v }));
-      toast.success(f.mark?.v === v ? "好，取消標記" : v === "real" ? "好，記成真的" : v === "drill" ? "好，記成演習" : "好，記成誤報");
+      toast.success(f.mark?.v === v ? "好，取消標記" : v === "real" ? "好，記成真的" : v === "mine" ? "好，記成你自己做的" : v === "drill" ? "好，記成演習" : "好，記成誤報");
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
     } finally {
@@ -171,14 +171,14 @@ function Detail({ f, kind, busy, onMark }: { f: Finding; kind: string; busy: boo
       )}
       <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
         <H>建議怎麼處理</H>
-        <p className="text-sm leading-relaxed">{f.mark?.v === "false" ? "已經標成誤報，不用處理。" : f.mark?.v === "drill" ? "這是故意測試偵測器的演習，不用處理。" : ADVICE[f.kind] || "看過之後，標成「真的」或「誤報」。"}</p>
+        <p className="text-sm leading-relaxed">{f.mark?.v === "false" ? "已經標成誤報，不用處理。" : f.mark?.v === "mine" ? "你說這是你自己做的，不用處理。" : f.mark?.v === "drill" ? "這是故意測試偵測器的演習，不用處理。" : ADVICE[f.kind] || "看過之後，標成「真的」或「誤報」。"}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-muted-foreground">{f.mark?.by === "auto" ? "系統確認：" : "這一筆是"}</span>
-        {([...(["real", "false"] as const), ...(f.mark?.v === "drill" ? (["drill"] as const) : [])] as Mark[]).map((v) => (
+        {([...(["mine", "real", "false"] as const), ...(f.mark?.v === "drill" ? (["drill"] as const) : [])] as Mark[]).map((v) => (
           <button key={v} type="button" aria-pressed={f.mark?.v === v} disabled={busy} onClick={() => onMark(v)}
             className={cn("min-h-10 rounded-full border px-5 text-sm font-semibold", f.mark?.v === v ? (v === "real" ? "border-red-600 bg-red-600 text-white" : "border-foreground bg-foreground text-background") : "hover:bg-muted")}>
-            {v === "real" ? "真的" : v === "drill" ? "演習" : "誤報"}
+            {v === "mine" ? "我做的" : v === "real" ? "真的" : v === "drill" ? "演習" : "誤報"}
           </button>
         ))}
         {f.mark && <span className="text-xs text-muted-foreground">再按一次取消</span>}

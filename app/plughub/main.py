@@ -1714,6 +1714,14 @@ async def bridge_explained(request: Request, body: dict = Body(...)) -> dict[str
     return {"ok": True}
 
 
+@app.post("/api/bridge/nas")
+async def bridge_nas(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """資安中心知道的 NAS 版本：安全分數、DSM 漏洞用它比對。"""
+    _bridge_only(request)
+    hub.secwatch.nas_known([r for r in body.get("nas") or [] if isinstance(r, dict)])
+    return {"ok": True}
+
+
 @app.post("/api/bridge/unblocked")
 async def bridge_unblocked(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     """在資安中心解除了 Claude 自動封鎖的來源：安全巡查那幾筆標「已解除」。"""
@@ -4078,7 +4086,7 @@ async def secwatch_nas(body: dict = Body(...)) -> dict[str, Any]:
 
 @app.post("/api/secwatch/mark")
 async def secwatch_mark(body: dict = Body(...)) -> dict[str, Any]:
-    """標一筆紀錄是真的還是誤報：{"t", "title", "v": "real"/"false"/null}。"""
+    """標一筆紀錄是真的還是誤報：{"t", "title", "v": "real"/"false"/"mine"/null}。"""
     try:
         hub.secwatch.mark(int(body.get("t") or 0), str(body.get("title") or ""), body.get("v"))
     except ValueError as err:

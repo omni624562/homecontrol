@@ -70,3 +70,7 @@ def test_nas_flow_in_secwatch(app_module, monkeypatch, tmp_path):
     assert w._nas_pw() == {"https://10.0.2.42:5001": "ok"} and oct((tmp_path / "secrets.json").stat().st_mode)[-3:] == "600"
     w.nas_del("https://10.0.2.42:5001")
     assert w.s["nas"] == [] and w._nas_pw() == {} and "mine" not in w.s["cve"]["items"][0]
+
+
+def test_unmentioned_major_is_unknown():
+    assert nv.affected("in DSM before 7.1.1-42962-10 and 7.4.1-90080-2 allows x", (6, 2, 4, 25556, 9)) is None

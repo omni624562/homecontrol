@@ -62,6 +62,7 @@ CVE_MIN = 7.0
 AI_BACK = 7 * 86400  # 打開「請 Claude 看」時，最近幾天還沒看過的也補看
 NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 DSM = "DiskStation Manager"
+DSM_OLD = 7  # DSM 6 在 2024-10-01 停止支援
 EXTRA_MODELS = ["Jetson Linux", "GS1200", DSM]  # 型號從設定讀不到的：Jetson、Zyxel 交換器、Synology NAS
 PC_CMD = "iptables -L PControls -v -x -n"
 PC_EVERY = 3600
@@ -189,9 +190,12 @@ def expected(expects: list[dict[str, Any]], title: str, new_ports: list[str], at
     return None
 
 
+NOT_NEWS = ("false", "drill", "mine")  # 看過了、不是壞事：誤報、演習、是我做的（自己登入路由器、改設定）
+
+
 def folded(f: dict[str, Any]) -> bool:
-    """收在「原本就這樣、或確認是誤報的」：原本就這樣的，或標成誤報、演習的。"""
-    return bool(f.get("bg")) or (f.get("mark") or {}).get("v") in ("false", "drill")
+    """收在「原本就這樣、或確認是誤報的」：原本就這樣的，或標成誤報、演習、是我做的。"""
+    return bool(f.get("bg")) or (f.get("mark") or {}).get("v") in NOT_NEWS
 
 
 def only_note(f: dict[str, Any]) -> bool:
@@ -199,7 +203,7 @@ def only_note(f: dict[str, Any]) -> bool:
     return f["kind"] == "daily" or (f.get("sev") or ("low" if f["kind"] in ("rule", "callout", "ports") else "mid")) == "low"
 
 
-MARK_TEXT = {"real": "真的", "false": "誤報", "drill": "演習"}
+MARK_TEXT = {"real": "真的", "false": "誤報", "drill": "演習", "mine": "是家人自己做的"}
 _OUT_IP = re.compile(r"\b(?!10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)(?:\d{1,3}\.){3}\d{1,3}\b")
 MARK_MIN = 5  # 一類要標滿幾筆才給「準不準」的建議
 
@@ -520,6 +524,24 @@ class SecWatch:
         self._nas_judge()
         self.save()
 
+    def nas_known(self, rows: list[dict[str, Any]]) -> None:
+        """資安中心知道的 NAS 版本（不用登入問到的、家人填的）：[{"mac", "ip", "name", "model", "v"}]。"""
+        from . import nasver  # noqa: PLC0415
+
+        out = []
+        for r in rows[:10]:
+            v = r.get("v")
+            ok = isinstance(v, list) and len(v) == 5 and all(isinstance(x, int) for x in v)
+            out.append({"url": f"seen:{str(r.get('mac'))[:20]}", "ip": str(r.get("ip") or "")[:40], "model": str(r.get("name") or r.get("model") or "NAS")[:40],
+                        "ver": v if ok else None, "version": nasver.ver_text(tuple(v)) if ok else None, "at": time.time()})
+        self.s["nas_seen"] = out
+        self._nas_judge()
+        self.save()
+
+    def _all_nas(self) -> list[dict[str, Any]]:
+        """登入讀的，加上資安中心知道的（同一台只算一次）。"""
+        return [*self.s["nas"], *(n for n in self.s.get("nas_seen") or [] if not any(f"//{n['ip']}:" in x["url"] + ":" for x in self.s["nas"]))]
+
     async def _nas_read(self) -> None:
         from . import nasver  # noqa: PLC0415
 
@@ -535,7 +557,7 @@ class SecWatch:
         """有 NAS 的版本了：DSM 的每個漏洞標上哪幾台會中（mine）；還沒補的記一筆（一台、一個版本一筆）。"""
         from . import nasver  # noqa: PLC0415
 
-        nas = [n for n in self.s["nas"] if n.get("ver")]
+        nas = [n for n in self._all_nas() if n.get("ver")]
         for c in (self.s["cve"] or {}).get("items") or []:
             if c.get("model") != DSM:
                 continue
@@ -571,9 +593,9 @@ class SecWatch:
         return e
 
     def mark(self, t: int, title: str, v: str | None) -> None:
-        """家人標一筆是「真的」、「誤報」還是「演習」（故意測試偵測器的；None＝取消）。標成誤報的收到下面，紀錄留著。"""
-        if v not in ("real", "false", "drill", None):
-            raise ValueError("只能標真的、誤報或演習")
+        """家人標一筆是「真的」、「誤報」「演習」（故意測試偵測器的）還是「是我做的」（mine：事情是真的，但是自己人，不扣分）；None＝取消。標成誤報的收到下面，紀錄留著。"""
+        if v is not None and v not in MARK_TEXT:
+            raise ValueError("只能標真的、誤報、演習或是我做的")
         f = next((f for f in self.s["findings"] if f["t"] == t and f["title"] == title), None)
         if f is None:
             raise ValueError("找不到這一筆")
@@ -658,7 +680,7 @@ class SecWatch:
                                          self._examples(f["kind"], home, names, f), ctx if ctx != "{}" else None)
             f["ai"] = {**got, "t": round(time.time()), "usd": round(usd, 4)}
             f.pop("ai_try", None)
-            if got["v"] == "real" and f.get("src") and self.on_real and not (f.get("mark") or {}).get("v") in ("false", "drill"):
+            if got["v"] == "real" and f.get("src") and self.on_real and not (f.get("mark") or {}).get("v") in NOT_NEWS:
                 try:
                     blk = await self.on_real(f)
                     if blk:
@@ -680,7 +702,7 @@ class SecWatch:
         out = []
         for f in self.s["findings"]:
             mark = (f.get("mark") or {}).get("v")
-            if f["t"] < now - 86400 or f.get("bg") or f["kind"] == "daily" or mark in ("false", "drill"):
+            if f["t"] < now - 86400 or f.get("bg") or f["kind"] == "daily" or mark in NOT_NEWS:
                 continue
             out.append({"when": time.strftime("%m/%d %H:%M", time.localtime(f["t"])), "kind": KINDS.get(f["kind"], f["kind"]), "title": f["title"][:80], "detail": f["detail"][:200],
                         **({"claude_said": f["ai"]["v"]} if f.get("ai") else {}), **({"family_says": mark} if mark else {})})
@@ -1175,6 +1197,7 @@ class SecWatch:
             "versions": {**(self.s["versions"] or {}), "busy": self.cve_busy},
             "cve": (self.s["cve"] or {}).get("items") or [],
             "deps": self.s.get("deps") or {},
+            "nas_seen": [{k: n.get(k) for k in ("model", "version", "hits")} for n in self.s.get("nas_seen") or []],
             "nas": [{k: n.get(k) for k in ("url", "user", "model", "version", "at", "error", "hits")} for n in self.s["nas"]],
             "host": {"at": self.s["host_at"] or None, "watching": bool(self.s["host_base"])},
             "blocked": [{"name": self._dev_name(k), "n": n, "where": self.where(k)} for k, n in blocked[:15]],
@@ -1207,14 +1230,18 @@ class SecWatch:
         todo = [f for f in fresh if not f.get("mark") and not only_note(f)]
         cut(min(15, 5 * len(real)), f"7 天內有 {len(real)} 筆確認是真的事", "events", "看事件")
         cut(min(12, 3 * len(todo)), f"{len(todo)} 筆新紀錄還沒標「真的」或「誤報」", "events", "去標")
-        for n in self.s["nas"]:
+        nas = self._all_nas()
+        for n in nas:
+            if n.get("ver") and n["ver"][0] < DSM_OLD:
+                cut(4, f"{n['model']} 的 DSM {n['version']} 已經停止支援，新的漏洞不一定會修", "home", "查看")
             if n.get("hits"):
                 cut(10, f"NAS {n.get('model') or ''} 有 {n['hits']} 個還沒補的漏洞（DSM {n.get('version')}）", "home", "更新 DSM")
             elif n.get("error"):
                 cut(2, f"NAS {n.get('model') or n['url']} 的版本讀不到", "home", "查看")
         dsm = sum(1 for c in (self.s["cve"] or {}).get("items") or [] if c.get("model") == DSM and (c.get("score") or 0) >= CVE_MIN)
-        if dsm and not self.s["nas"]:
-            cut(4, f"不知道 NAS 的版本，{dsm} 個 DSM 漏洞沒辦法確認會不會中", "home", "加 NAS")
+        blind = [n["model"] for n in nas if not n.get("ver") and not n.get("error")]
+        if dsm and (blind or not nas):
+            cut(4, f"不知道{'、'.join(blind) or ' NAS '}的版本，{dsm} 個 DSM 漏洞沒辦法確認會不會中", "home", "填版本")
         newer = [x["what"] for x in (self.s["versions"] or {}).get("items") or [] if x.get("newer")]
         cut(4 * len(newer), f"{'、'.join(newer)} 有新韌體還沒更新", "home", "更新")
         deps = [v for v in (self.s.get("deps") or {}).get("items") or [] if v.get("sev") in ("HIGH", "CRITICAL")]
