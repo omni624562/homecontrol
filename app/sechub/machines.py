@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import checkup
+
 HERE = Path(__file__).parent / "agents"
 FILES = {"linux": ("linux.py", "homesec.py"), "windows": ("windows.ps1", "homesec.ps1")}
 ONCE_S = 120
@@ -252,6 +254,59 @@ class Machines:
                         e["ok"] = True
             self.save()
 
+    # ---- 健檢（checkup.py）----
+    @staticmethod
+    def _reach(m: dict[str, Any]) -> dict[int, bool] | None:
+        r = (m.get("probe") or {}).get("open")
+        return None if r is None else {int(p): v for p, v in r.items()}
+
+    def probe_want(self, i: str, now: float) -> set[int] | None:
+        """要不要從樹莓派連連看：開的埠變了，或超過 6 小時。"""
+        with self.lock:
+            m = self.s["m"].get(i)
+            if not m:
+                return None
+            want, old = checkup.ports(m["facts"]), m.get("probe") or {}
+            return want if sorted(want) != old.get("want") or now - old.get("t", 0) > 6 * 3600 else None
+
+    def checked(self, i: str, want: set[int] | None, got: dict[int, bool] | None, now: float) -> tuple[str, list[dict[str, Any]]] | None:
+        """記下連的結果。第一次健檢只列出來；之後才冒出來的算事件。"""
+        with self.lock:
+            m = self.s["m"].get(i)
+            if not m:
+                return None
+            if want is not None and got is not None:
+                m["probe"] = {"t": round(now), "want": sorted(want), "open": {str(p): v for p, v in got.items()}}
+            items = checkup.look(m["os"], m["facts"], self._reach(m))
+            first, seen = "seen" not in m, m.setdefault("seen", [])
+            new = [x for x in items if x["id"] not in seen]
+            seen += [x["id"] for x in new]
+            ev = [] if first else [self._event(now, "checkup", "mid", f"{x['title']}。{x['why']}") for x in new if x["level"] != "low"]
+            m["events"] += ev
+            self.save()
+            return m["name"], ev
+
+    def ip(self, i: str) -> str | None:
+        return (self.s["m"].get(i) or {}).get("ip")
+
+    def came_from(self, i: str, ip: str) -> None:
+        with self.lock:
+            if i in self.s["m"]:
+                self.s["m"][i]["ip"] = ip
+
+    def keep(self, i: str, item: str, on: bool, now: float) -> bool:
+        with self.lock:
+            m = self.s["m"].get(i)
+            if not m or item not in {x["id"] for x in checkup.look(m["os"], m["facts"], self._reach(m))}:
+                return False
+            k = m.setdefault("keep", {})
+            if on:
+                k[item] = round(now)
+            else:
+                k.pop(item, None)
+            self.save()
+            return True
+
     # ---- 畫面 ----
     @staticmethod
     def is_open(e: dict[str, Any]) -> bool:
@@ -262,7 +317,8 @@ class Machines:
         with self.lock:
             for i, m in self.s["m"].items():
                 f = m["facts"]
-                out.append({"id": i, "name": m["name"], "os": m["os"], "at": m["at"], "added": m["added"], "late": bool(m["os"] == "linux" and m["at"] and now - m["at"] > SILENT),
+                out.append({"id": i, "name": m["name"], "os": m["os"], "at": m["at"], "added": m["added"], "checkup": [{**x, "keep": x["id"] in (m.get("keep") or {})} for x in checkup.look(m["os"], f, self._reach(m))] if m["at"] else [],
+                            "late": bool(m["os"] == "linux" and m["at"] and now - m["at"] > SILENT),
                             "events": sorted((e for e in m["events"] if self.is_open(e) or now - e["t"] < 14 * 86400), key=lambda e: (not self.is_open(e), -e["t"]))[:20],
                             "facts": {k: f.get(k) for k in ("ver", "av", "fw", "rdp", "updates", "ports", "admins", "users", "auto", "containers", "keys", "logins", "busy")}})
         return sorted(out, key=lambda m: m["name"])

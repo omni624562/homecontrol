@@ -24,6 +24,7 @@ from plughub.geoip import Asn, Geo
 from . import habits as habitsmod
 from . import kev as kevmod
 from .bridge import Bridge, BridgeError
+from . import checkup
 from . import story as storymod
 from . import drill as drillmod
 from .inside import MANY_PORTS, PORTS, Inside
@@ -273,6 +274,18 @@ class Core:
             high = any(e["level"] == "high" for e in tell)
             self.bridge.notify(f"{name}：{tell[0]['text'][:60]}" + (f" 等 {len(tell)} 件" if len(tell) > 1 else ""),
                                "\n".join(e["text"] for e in tell[:5]) + "\n是你自己做的就到資安中心「事件」按「處理好了」；不是的話，先把這台斷網。", "urgent" if high else "high")
+
+    def machine_check(self, i: str, now: float, force: bool = False) -> bool:
+        """健檢：從樹莓派連連看它開的埠。電腦沒回應就用上次的（False）。只連回報的那台自己。"""
+        ip = self.machines.ip(i)
+        want = self.machines.probe_want(i, 0 if force else now)
+        if force and want is None:
+            want = checkup.ports(self.machines.s["m"][i]["facts"]) if i in self.machines.s["m"] else None
+        got = checkup.probe(ip, want) if ip and want is not None and ipaddress.ip_address(ip).is_private else None
+        r = self.machines.checked(i, want, got, now)
+        if r:
+            self.machine_events(*r)
+        return got is not None
 
     def machine_silent(self, now: float) -> None:
         for name, e in self.machines.silent(now):
@@ -574,7 +587,8 @@ class Core:
         ms = self.machines.status(now)
         if ms:
             quiet = [m["name"] for m in ms if m["late"]]
-            parts.insert(2, {"key": "machines", "label": "電腦和 Jetson", "ok": not quiet, "text": f"{'、'.join(quiet)} 超過一小時沒回報" if quiet else f"{sum(bool(m['at']) for m in ms)} 台在回報",
+            tips = sum(not x["keep"] for m in ms for x in m["checkup"])
+            parts.insert(2, {"key": "machines", "label": "電腦和 Jetson", "ok": not quiet, "text": f"{'、'.join(quiet)} 超過一小時沒回報" if quiet else f"{sum(bool(m['at']) for m in ms)} 台在回報" + (f"，健檢有 {tips} 件可以改" if tips else ""),
                              "at": max((m["at"] or 0 for m in ms), default=0) or None})
         day = [h for h in fw["hits"] if now - h["t"] < 86400]
         alerts = []

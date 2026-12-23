@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ChevronRight, Download, Plus } from "lucide-react";
+import { ChevronRight, Copy, Download, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +18,8 @@ interface Facts {
   updates?: { last?: number | null; pending?: number; security?: number; reboot?: boolean } | null; ports?: string[] | null; admins?: string[] | null; users?: string[] | null; auto?: string[] | null;
   containers?: string[] | null; keys?: string[] | null; logins?: string[] | null; busy?: [string, string, number][] | null;
 }
-interface Machine { id: string; name: string; os: Os; at: number | null; late: boolean; events: Ev[]; facts: Facts }
+interface Tip { id: string; level: Ev["level"]; title: string; why: string; how: string; cmd: string | null; keep: boolean }
+interface Machine { checkup: Tip[]; id: string; name: string; os: Os; at: number | null; late: boolean; events: Ev[]; facts: Facts }
 interface Data { machines: Machine[] }
 interface Added extends Data { file: string; text: string }
 
@@ -26,19 +27,46 @@ const isOpen = (e: Ev) => e.level !== "low" && !e.ok && !e.gone;
 const cmd = (os: Os, what: string) => (os === "windows" ? `powershell -ExecutionPolicy Bypass -File "$HOME\\Downloads\\homesec.ps1" ${what}` : `python3 homesec.py ${what}`);
 
 /** 一眼看的幾件事：[說法, 好不好]。沒讀到的不列。 */
-function checks({ facts: f }: Machine): [string, boolean][] {
-  const out: [string, boolean][] = [];
+function checks(m: Machine): [string, boolean][] {
+  const f = m.facts, out: [string, boolean][] = [];
   if (f.av?.on != null) out.push([f.av.on ? "防毒開著" : "防毒沒有開", f.av.on]);
   if (f.fw) out.push(f.fw.off.length ? ["防火牆關著", false] : ["防火牆開著", true]);
   if (f.updates?.security != null) out.push(f.updates.security ? [`${f.updates.security} 個安全更新還沒裝`, false] : ["安全更新都裝了", true]);
   else if (f.updates?.last) out.push([`${hhmm(f.updates.last).split(" ")[0]} 裝過更新`, true]);
   if (f.updates?.reboot) out.push(["更新要重開機才生效", false]);
-  if (f.rdp) out.push(["遠端桌面開著", false]);
+  if (f.rdp) out.push(["遠端桌面開著", m.checkup.some((t) => t.id === "rdp" && t.keep)]);
   return out;
 }
 
+const PORTY = ["winrm", "vnc", "telnet", "ftp", "docker", "db", "smb", "other"];  // 從樹莓派就看得出來關了沒；其他的要等電腦回報
+
+function TipRow({ m, t, busy, post }: { m: Machine; t: Tip; busy: boolean; post: (path: string, body: object, ok: string) => void }) {
+  const copy = () => { navigator.clipboard.writeText(t.cmd!).then(() => toast.success("複製好了")).catch(() => toast.error("複製不了，用選取的")); };
+  return (
+    <li>
+      <details className="group/t">
+        <summary className="flex cursor-pointer list-none items-center gap-2 py-2.5 pr-5 pl-10 text-sm hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/t:rotate-90" aria-hidden />
+          <span className={cn("min-w-0 flex-1 break-words", t.level !== "low" && "font-medium")}>{t.title}</span>
+          {t.level === "low" && <span className="shrink-0 text-xs text-muted-foreground">不急</span>}
+        </summary>
+        <div className="space-y-2 pr-5 pb-4 pl-16 text-sm leading-relaxed">
+          <p className="text-muted-foreground">{t.why}</p>
+          <p>{t.how}</p>
+          {t.cmd && <div className="flex items-start gap-2"><code className="min-w-0 flex-1 rounded-md border bg-muted/40 px-3 py-2 text-[13px] break-all">{t.cmd}</code><Button size="icon" variant="outline" aria-label="複製指令" onClick={copy}><Copy /></Button></div>}
+          <div className="flex flex-wrap gap-2 pt-1">
+            {PORTY.includes(t.id) ? <Button size="sm" variant="outline" disabled={busy} onClick={() => post("/api/machines/recheck", { id: m.id }, "重新看過了")}>弄好了，再看一次</Button>
+              : <span className="basis-full text-xs text-muted-foreground">弄好之後，等這台下次回報（{m.os === "windows" ? "一小時內" : "10 分鐘內"}）就會消失。</span>}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => post("/api/machines/keep", { id: m.id, item: t.id, on: true }, "好，這項不再提")}>我要用，不要再提</Button>
+          </div>
+        </div>
+      </details>
+    </li>
+  );
+}
+
 function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string, body: object, ok: string) => void }) {
-  const f = m.facts, open = m.events.filter(isOpen), old = m.events.filter((e) => !isOpen(e));
+  const f = m.facts, tips = m.checkup.filter((t) => !t.keep), kept = m.checkup.filter((t) => t.keep), open = m.events.filter(isOpen), old = m.events.filter((e) => !isOpen(e));
   const bad = !m.at || m.late || open.length > 0;
   const lists: [string, string[] | null | undefined][] = [["開的埠", f.ports?.map((p) => p.replace("tcp ", ""))], ["管理員", f.admins], ["能登入的帳號", f.users], ["SSH 登入過的", f.logins], ["免密碼登入的金鑰", f.keys], ["容器", f.containers],
     ["很忙的程式", f.busy?.map(([u, c, p]) => `${c}（${u}，${Math.round(p)}%）`)], ["會自己啟動的", f.auto]];
@@ -62,6 +90,7 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
               {lists.filter(([, v]) => v?.length).map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words max-sm:mb-1.5">{v!.slice(0, 30).join("、")}{v!.length > 30 && ` 等 ${v!.length} 個`}</dd></div>)}
             </dl>
           )}
+          {kept.length > 0 && <ul className="space-y-1">{kept.map((t) => <li key={t.id} className="flex items-center gap-2 text-muted-foreground"><span className="min-w-0 flex-1">{t.title}（你說要用）</span><Button size="sm" variant="ghost" disabled={busy} onClick={() => post("/api/machines/keep", { id: m.id, item: t.id, on: false }, "好，再列出來")}>再列出來</Button></li>)}</ul>}
           <Button size="sm" variant="outline" disabled={busy} onClick={() => { if (confirm(`不看 ${m.name} 了？記錄也會刪掉。那台電腦上的回報程式要另外拿掉（執行 remove）。`)) post("/api/machines/remove", { id: m.id }, "好，拿掉了"); }}>不看這台了</Button>
         </div>
       </details>
@@ -74,6 +103,12 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
             </li>
           ))}
         </ul>
+      )}
+      {tips.length > 0 && (
+        <div className="border-t">
+          <h3 className="pt-3 pr-5 pb-1 pl-10 text-sm font-semibold">健檢：{tips.length} 件可以改</h3>
+          <ul>{tips.map((t) => <TipRow key={t.id} m={m} t={t} busy={busy} post={post} />)}</ul>
+        </div>
       )}
     </li>
   );
@@ -134,7 +169,8 @@ export function MachinesCard() {
       <WhatIs>
         <p>每台電腦自己把狀況送過來：Linux 每 10 分鐘，Windows 每小時。這裡沒有能登入那些電腦的鑰匙，也不能叫它們做事，所以資安中心就算被闖進來，也進不了家裡的電腦。</p>
         <p>會送：防毒、防火牆、更新、開的埠、帳號名稱、會自己啟動的程式名稱、防毒抓到的病毒名稱。不會送：檔案、瀏覽紀錄、螢幕、密碼；Windows 也不送正在用什麼程式。</p>
-        <p>第一次回報當成平常的樣子，之後多出來的才提醒。限制：如果電腦已經被人完全控制，它也可以說謊，所以路由器那邊的檢查照樣在做。</p>
+        <p>健檢：看本來就開著的危險東西。埠會從樹莓派真的連連看，別台連得到才列；弄好就自己消失。</p>
+        <p>其他的，第一次回報當成平常的樣子，之後多出來的才提醒。限制：如果電腦已經被人完全控制，它也可以說謊，所以路由器那邊的檢查照樣在做。</p>
       </WhatIs>
     </Card>
   );
