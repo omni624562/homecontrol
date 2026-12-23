@@ -26,6 +26,7 @@ class Inside:
     def __init__(self, data_dir: Path, folder: Path) -> None:
         self.path = data_dir / "inside.json"
         self.file, self.alive_file = folder / "events.jsonl", folder / "alive"
+        self.drill: dict[str, Any] = {}  # 演習中：這個 IP 碰的不算事件（drill.py）
         self.s: dict[str, Any] = {"events": [], "pos": {}, "quiet": {}, "told": {}, "since": None}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
@@ -78,6 +79,12 @@ class Inside:
             self.s["since"] = round(now)
             self.save()
         new = self._read()
+        if now < self.drill.get("until", 0):
+            mine = [e for e in new if e["ip"] == self.drill["ip"] and e["kind"] != "login"]
+            self.drill["hit"] += len(mine)
+            new = [e for e in new if e not in mine]
+            if mine and not new:
+                self.save()
         if not new:
             return [], []
         for e in new:

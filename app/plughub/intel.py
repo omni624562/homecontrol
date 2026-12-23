@@ -160,7 +160,8 @@ class Intel:
         return len(rows)
 
     def ingest_decoy(self) -> list[dict[str, Any]]:
-        evs = read_new(self.decoy_file, self.s.setdefault("decoy_pos", {}))
+        evs = [e for e in read_new(self.decoy_file, self.s.setdefault("decoy_pos", {}))
+               if not (str(e.get("path") or "").startswith("/drill-") and str(e["ip"]).startswith(("10.", "172.", "192.168.", "127.")))]  # 資安中心每月演習敲的
         if evs:
             with self._lock:
                 self.db.executemany("INSERT INTO decoy VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [
