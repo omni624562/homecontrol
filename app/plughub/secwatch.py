@@ -192,6 +192,11 @@ def folded(f: dict[str, Any]) -> bool:
     return bool(f.get("bg")) or (f.get("mark") or {}).get("v") in ("false", "drill")
 
 
+def only_note(f: dict[str, Any]) -> bool:
+    """記錄用、不用家人判斷的：輕微的、每天總結（它講的事本來就各有一筆）。"""
+    return f["kind"] == "daily" or (f.get("sev") or ("low" if f["kind"] in ("rule", "callout", "ports") else "mid")) == "low"
+
+
 MARK_TEXT = {"real": "真的", "false": "誤報", "drill": "演習"}
 _OUT_IP = re.compile(r"\b(?!10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)(?:\d{1,3}\.){3}\d{1,3}\b")
 MARK_MIN = 5  # 一類要標滿幾筆才給「準不準」的建議
@@ -1170,7 +1175,7 @@ class SecWatch:
         week = time.time() - 7 * 86400
         fresh = [f for f in self.s["findings"] if f["t"] >= week and not f.get("bg")]
         real = [f for f in fresh if (f.get("mark") or {}).get("v") == "real"]
-        todo = [f for f in fresh if not f.get("mark")]
+        todo = [f for f in fresh if not f.get("mark") and not only_note(f)]
         cut(min(15, 5 * len(real)), f"7 天內有 {len(real)} 筆確認是真的事", "events", "看事件")
         cut(min(12, 3 * len(todo)), f"{len(todo)} 筆新紀錄還沒標「真的」或「誤報」", "events", "去標")
         for n in self.s["nas"]:

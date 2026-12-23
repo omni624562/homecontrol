@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
+import { hubLink } from "@/lib/hub-base";
 import { cn } from "@/lib/utils";
 
 interface Who { name?: string; country?: string; org?: string; abuse?: string }
@@ -136,7 +137,7 @@ export function GuardAi() {
         <Switch checked={g.ai} disabled={busy || (!g.ai && !g.ai_ready)} aria-label="讓 Claude 判讀可疑連線"
           onCheckedChange={(ai) => run(() => api<GuardInfo>("PUT", "/api/guard", { ai }), ai ? "打開了：下次有可疑連線會請 Claude 看" : "關了：紀錄不會再送出去")} />
       </div>
-      {!g.ai_ready && <p className="text-sm text-muted-foreground">要先設定 Claude 金鑰：<a className="underline underline-offset-2" href="#settings/s-ask">外部服務與隱私</a></p>}
+      {!g.ai_ready && <p className="text-sm text-muted-foreground">要先設定 Claude 金鑰：<a className="underline underline-offset-2" href={hubLink("#settings/s-ask")}>外部服務與隱私</a></p>}
       {g.ai && g.ai_last && (
         <p className={cn("rounded-lg p-2.5 text-sm leading-relaxed", g.ai_last.error ? WARN : "bg-orange-500/10")}>
           {when(g.ai_last.t)} · {g.ai_last.text || `上次沒問到：${g.ai_last.error}`}

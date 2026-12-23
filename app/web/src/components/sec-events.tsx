@@ -15,7 +15,7 @@ interface Data { kinds: { id: string; label: string }[]; findings: Finding[]; ba
 interface Row { t: number; ip: string; kind: string; path?: string; method?: string; device?: string }
 
 type Sev = "high" | "mid" | "low";
-const SEV: Record<string, Sev> = { trap: "high", tripwire: "high", host: "high", campaign: "high", router: "mid", night_in: "high", recon: "mid", loiter: "mid", nights: "mid", cve: "mid", callout: "low", ports: "low" };
+const SEV: Record<string, Sev> = { trap: "high", tripwire: "high", host: "high", campaign: "high", router: "mid", night_in: "high", recon: "mid", loiter: "mid", nights: "mid", cve: "mid", callout: "low", ports: "low", rule: "low" };
 const SEV_UI: Record<Sev, [string, string]> = {
   high: ["高", "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"],
   mid: ["中", "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"],
@@ -38,7 +38,7 @@ const ADVICE: Record<string, string> = {
 };
 const AI_UI = { real: "要注意", false: "應該是誤報", unsure: "不確定" } as const;
 type Filter = "todo" | "real" | "done" | "all";
-const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的", "real"] : f.mark?.v === "false" ? ["誤報", "done"] : f.mark?.v === "drill" ? ["演習", "done"] : f.bg ? ["原本就這樣", "done"] : ["待處理", "todo"]);
+const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的", "real"] : f.mark?.v === "false" ? ["誤報", "done"] : f.mark?.v === "drill" ? ["演習", "done"] : f.bg ? ["原本就這樣", "done"] : f.kind === "daily" || (f.sev || SEV[f.kind] || "low") === "low" ? ["記錄", "done"] : ["待處理", "todo"]);
 const keyOf = (f: Finding) => `${f.t}|${f.title}`;
 
 export function SecEvents() {
@@ -75,7 +75,7 @@ export function SecEvents() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="要看哪些事件">
-        {([["todo", "待處理"], ["real", "真的"], ["done", "誤報、原本就這樣"], ["all", "全部"]] as [Filter, string][]).map(([k, t]) => (
+        {([["todo", "待處理"], ["real", "真的"], ["done", "不用處理"], ["all", "全部"]] as [Filter, string][]).map(([k, t]) => (
           <button key={k} type="button" aria-pressed={filter === k} onClick={() => { setFilter(k); setSel(null); }}
             className={cn("rounded-full border px-3 py-1.5 text-sm", filter === k ? "border-foreground bg-foreground font-semibold text-background" : "text-muted-foreground hover:bg-muted")}>
             {t} {count(k)}

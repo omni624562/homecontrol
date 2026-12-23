@@ -1,6 +1,6 @@
 import { ADMIN_TABS, logout, useOutside } from "@/lib/logout";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { BarChart3, Cctv, Home, LogOut, ShieldAlert, ShieldCheck, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Zap } from "lucide-react";
+import { BarChart3, Cctv, Home, LogOut, ShieldCheck, Map as MapIcon, Menu, MoreHorizontal, MessageSquareText, PanelLeftClose, PanelLeftOpen, Settings, Sun, Zap } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { useLook } from "@/lib/look";
 import { useAsk } from "@/components/ask-sheet";
@@ -18,8 +18,7 @@ export const TABS = [
   { key: "map", label: "家中地圖", icon: MapIcon },
   { key: "schedule", label: "自動化", icon: Zap },
   { key: "energy", label: "使用時間", icon: BarChart3 },
-  { key: "security", label: "安全", icon: ShieldAlert },  // 安全的東西都在這一頁（只在家裡或 VPN）
-  { key: "admin", label: "管理", icon: ShieldCheck },  // 網路、裝置與權限、系統都從這裡進（只在家裡或 VPN）
+  { key: "admin", label: "管理", icon: ShieldCheck },  // 網路、裝置與權限、系統、資安中心都從這裡進（只在家裡或 VPN）
   { key: "settings", label: "設定", icon: Settings },
 ] as const;
 

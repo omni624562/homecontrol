@@ -1,20 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { GuardRows } from "@/components/guard-rows";
 import { More, WhatIs } from "@/components/sec-ui";
 import { SecScore, type Score } from "@/components/sec-score";
 import { api } from "@/lib/api";
-import { FlatCards } from "@/lib/settings-cat";
 import { cn } from "@/lib/utils";
 
 const GuardMap = lazy(() => import("@/components/guard-map"));
 
-// 安全頁（主選單「安全」）：一頁三層。
-// 1. 現在需要你處理的：待處理的紀錄（top）、要你決定的來源
-// 2. 一張卡：安全分數、一句話結論、今天的總結（Claude 每天看一次）
-// 3. 平常收起來的（folds）：自動防禦、外面的人（這個檔案畫的）、陷阱與偵察、家裡的裝置、紀錄與證據、安全的設定
+// 資安中心：敲家裡 App 的人（GuardDecide 在「事件」、GuardScore 在「總覽」、OutsideView 在「攻擊情報」、OutsideLog 在「證據保險箱」）
 
 type Tag = "research" | "cloud" | "scan" | "maybe_mine" | "mine";
 interface Source { key: string; org?: string; country?: string; abuse?: string; tag: Tag; n: number; ips: string[]; c: Record<string, number>; paths: string[]; banned: number }
@@ -35,40 +30,18 @@ const TAG: Record<Tag, [string, string, string]> = {
 const CAT_SHORT: Record<string, string> = { file: "偷讀系統檔案", device: "路由器、VPN 漏洞", ai: "AI 工具連接口", web: "網站程式、設定檔", auth: "家裡的登入流程", look: "隨便看看" };
 const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${Math.max(1, Math.round(s / 60))} 分鐘`);
 
-// 收起來的一段：打開過才畫裡面（每一段自己會去問資料）
-// flat：裡面的卡片不畫自己的框，直接接在這一段的大框裡
-export interface SecFold { key: string; label: string; hint: string; node: ReactNode; flat?: boolean }
 interface Daily { at?: number | null; unusual?: boolean | null; text?: string | null }
 
-/** 安全頁。top：最上面「待處理」；folds：下面收起來的每一段，key 為 "out" 的那一段內容是這裡畫的「外面的人」。 */
-export function GuardStatsView({ top, folds }: { top: ReactNode; folds: SecFold[] }) {
-  const [days, setDays] = useState(30); // 家人要預設看 30 天
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [seen, setSeen] = useState<Record<string, boolean>>({});
-  const toggle = (k: string, on: boolean) => { setOpen((o) => ({ ...o, [k]: on })); if (on) setSeen((o) => ({ ...o, [k]: true })); };
-  // 跳到某一段：events 是最上面的待處理，其他是下面收起來的（先打開）
-  const jump = (k: string) => {
-    if (k !== "events") toggle(k, true);
-    setTimeout(() => document.getElementById(`sec-${k}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-  };
-  const [sec, setSec] = useState<{ score: Score; daily?: Daily } | null>(null);
-  useEffect(() => {
-    const get = () => api<{ score: Score; daily?: Daily }>("GET", "/api/secwatch")
-      .then((d) => setSec({ score: d.score, daily: d.daily })).catch(() => {});
-    get();
-    const t = setInterval(get, 30000);
-    return () => clearInterval(t);
-  }, []);
+/** 敲家裡 App 的人（後端 plughub/guard.py）。背景會去查來源的單位，15 秒後再拿一次才分得出來。 */
+function useGuard(days: number) {
   const [s, setS] = useState<GuardStats | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api<GuardStats>("GET", `/api/guard/stats?days=${days}`).then(setS).catch(() => {}), [days]);
   useEffect(() => {
     load();
-    const t = setTimeout(load, 15000); // 背景在查來源：等一下再拿一次，才分得出單位
+    const t = setTimeout(load, 15000);
     return () => clearTimeout(t);
   }, [load]);
-  if (!s || !sec) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
-
   const mine = async (ip: string, on: boolean) => {
     setBusy(true);
     try {
@@ -91,6 +64,56 @@ export function GuardStatsView({ top, folds }: { top: ReactNode; folds: SecFold[
       setBusy(false);
     }
   };
+  return { s, busy, mine, lookup };
+}
+const Wait = <div className="h-40 animate-pulse rounded-xl bg-muted" />;
+
+/** 要家人決定的：可能是自己人的來源、有人拿通行證在試、封鎖中的。沒有就不畫。 */
+export function GuardDecide() {
+  const { s, busy, mine, lookup } = useGuard(30);
+  if (!s) return null;
+  const maybe = s.sources.filter((g) => g.tag === "maybe_mine");
+  if (!s.alerts.length && !maybe.length && !s.active.length) return null;
+  return (
+    <section className="overflow-hidden rounded-xl border bg-card">
+      <h2 className="border-b px-5 py-3 font-semibold">要你決定</h2>
+      <ul className="divide-y">
+        {s.alerts.map((x) => (
+          <li key={x.key} className="px-5 py-3">
+            <div className={cn("font-semibold", x.tone === "bad" ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300")}>{x.title}</div>
+            <div className="text-sm text-muted-foreground">{x.why}</div>
+          </li>
+        ))}
+        {maybe.map((g) => <SourceRow key={g.key} g={g} busy={busy} onLookup={lookup} onMine={mine} />)}
+        {s.active.length > 0 && <li className="px-5 py-3 text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到<a href="#vault" className="text-primary underline underline-offset-2">證據保險箱</a>。</li>}
+      </ul>
+    </section>
+  );
+}
+
+/** 安全分數、一句話結論、今天的總結（Claude 每天看一次）。 */
+export function GuardScore() {
+  const { s } = useGuard(30);
+  const [sec, setSec] = useState<{ score: Score; daily?: Daily } | null>(null);
+  useEffect(() => { api<{ score: Score; daily?: Daily }>("GET", "/api/secwatch").then((d) => setSec({ score: d.score, daily: d.daily })).catch(() => {}); }, []);
+  if (!s || !sec) return Wait;
+  return (
+    <div className="space-y-3">
+      <SecScore s={sec.score} verdict={s.verdict} bad={s.tone === "bad"} go={(k) => { location.hash = k === "net" ? "#net" : k === "home" ? "#inside" : "#story"; }} />
+      {sec.daily?.text && (
+        <p className="rounded-xl border bg-card px-4 py-3 text-sm leading-relaxed text-muted-foreground sm:px-5">
+          <span className={cn("mr-1.5 font-semibold", sec.daily.unusual ? "text-red-700 dark:text-red-400" : "text-foreground")}>{sec.daily.unusual ? "今天不尋常" : "今天的總結"}：</span>{sec.daily.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 敲家裡 App 的人：從哪裡來、什麼時候、在找什麼、是誰。 */
+export function OutsideView() {
+  const [days, setDays] = useState(30); // 家人要預設看 30 天
+  const { s, busy, mine, lookup } = useGuard(days);
+  if (!s) return Wait;
   const span = days === 1 ? "今天" : `${days} 天`;
   // 被試最多的網址：每個網址有幾個來源（單位）試過，可能是自己人的不算
   const topPaths = (() => {
@@ -105,53 +128,11 @@ export function GuardStatsView({ top, folds }: { top: ReactNode; folds: SecFold[
   const research = s.sources.filter((g) => g.tag === "research");
   const rank: Record<Tag, number> = { maybe_mine: 0, scan: 1, cloud: 2, mine: 3, research: 4 };
   const others = s.sources.filter((g) => g.tag !== "research").sort((a, b) => rank[a.tag] - rank[b.tag] || b.n - a.n);
-  const maybe = s.sources.filter((g) => g.tag === "maybe_mine");
-  const decide = s.alerts.length + maybe.length + s.active.length; // 要家人決定的件數
-  const outHint = `${span}擋下 ${s.blocked} 次・${s.strong ? `有人拿通行證試 ${s.strong} 次` : "沒有人拿通行證試"}・${s.active.length ? `封鎖中 ${s.active.length} 個 IP` : "沒有封鎖中的 IP"}`;
   const row = (g: Source) => <SourceRow key={g.key} g={g} busy={busy} onLookup={lookup} onMine={mine} />;
 
+
   return (
-    <div className="space-y-4">
-      <div id="sec-events" className="scroll-mt-4">{top}</div>
-          {decide > 0 && (
-            <Box title="要你決定">
-              {s.alerts.length > 0 && (
-                <ul className="divide-y">
-                  {s.alerts.map((x) => (
-                    <li key={x.key} className="px-4 py-3 sm:px-5">
-                      <div className={cn("font-semibold", x.tone === "bad" ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300")}>{x.title}</div>
-                      <div className="text-sm text-muted-foreground">{x.why}</div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {maybe.length > 0 && <ul className={cn("divide-y", s.alerts.length > 0 && "border-t")}>{maybe.map(row)}</ul>}
-              {s.active.length > 0 && (
-                <div className={cn("px-4 py-3 sm:px-5", (s.alerts.length > 0 || maybe.length > 0) && "border-t")}>
-              {s.active.length > 0 && (
-                <p className="text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到<button type="button" className="text-primary underline underline-offset-2" onClick={() => jump("log")}>「紀錄」分頁</button>。</p>
-              )}
-                </div>
-              )}
-            </Box>
-          )}
-      <SecScore s={sec.score} verdict={s.verdict} bad={s.tone === "bad"} go={(k) => (k === "net" ? (location.hash = "#status/net") : jump(k))} />
-      {sec.daily?.text && (
-        <p className="rounded-xl border bg-card px-4 py-3 text-sm leading-relaxed text-muted-foreground sm:px-5">
-          <span className={cn("mr-1.5 font-semibold", sec.daily.unusual ? "text-red-700 dark:text-red-400" : "text-foreground")}>{sec.daily.unusual ? "今天不尋常" : "今天的總結"}：</span>{sec.daily.text}
-        </p>
-      )}
-      <div className="space-y-2">
-        {folds.map((f) => (
-          <details key={f.key} id={`sec-${f.key}`} className="group scroll-mt-4 overflow-hidden rounded-xl border bg-card" open={!!open[f.key]} onToggle={(e) => toggle(f.key, (e.target as HTMLDetailsElement).open)}>
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
-              <span className="shrink-0 font-medium group-open:text-lg group-open:font-bold">{f.label}</span>
-              <span className="min-w-0 truncate text-sm text-muted-foreground">{f.key === "out" ? outHint : f.hint}</span>
-            </summary>
-            {seen[f.key] && (f.key !== "out" ? (f.flat ? <FlatCards.Provider value><div className="border-t">{f.node}</div></FlatCards.Provider>
-              : <div className="space-y-6 border-t bg-muted/40 p-3 sm:p-4">{f.node}</div>) : (
-            <div className="space-y-6 border-t bg-muted/40 p-3 sm:p-4">
+            <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">期間</h3>
                 <div className="flex gap-1 rounded-full bg-muted p-1" role="group" aria-label="期間">
@@ -164,7 +145,7 @@ export function GuardStatsView({ top, folds }: { top: ReactNode; folds: SecFold[
                 </div>
               </div>
               <div className="-mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <Tile label="有人拿通行證試" value={s.strong} tone={s.strong ? "bad" : "good"} sub={s.strong ? "到「紀錄」看是哪一台" : "已核准的裝置都沒驗證失敗"} />
+                <Tile label="有人拿通行證試" value={s.strong} tone={s.strong ? "bad" : "good"} sub={s.strong ? "到「證據保險箱」看是哪一台" : "已核准的裝置都沒驗證失敗"} />
                 <Tile label="家人登入" value={s.login} sub={`${s.logins.length} 台裝置`} />
                 <Tile label="擋下" value={s.blocked} tone={s.blocked ? "warn" : undefined} sub={s.blocked ? `${s.orgs} 個來源、${s.ips} 個 IP` : "沒有人來試"} />
                 <Tile label="封鎖中" value={s.active.length} tone={s.active.length ? "bad" : undefined} sub={`${span}封過 ${s.bans} 次`} />
@@ -173,7 +154,7 @@ export function GuardStatsView({ top, folds }: { top: ReactNode; folds: SecFold[
               <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[3fr_2fr] [&>*]:min-w-0">
               <section>
                 <div className="mb-1.5 flex min-h-6 items-baseline gap-x-2 px-1 text-[13px] font-semibold text-muted-foreground"><h3>大概從哪裡來</h3></div>
-                <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} onEvidence={folds.some((t) => t.key === "log") ? (ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } jump("log"); } : undefined} /></Suspense>
+                <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} onEvidence={(ip) => { try { sessionStorage.setItem("evidence-ip", ip); } catch { /* 無痕模式 */ } location.hash = "#vault"; }} /></Suspense>
               </section>
               <div className="min-w-0 space-y-6">
                 <Box title="什麼時候來的" note={s.hours ? "今天，每格 1 小時" : `最近 ${days} 天，每格 1 天`} pad
@@ -236,18 +217,13 @@ export function GuardStatsView({ top, folds }: { top: ReactNode; folds: SecFold[
                   </details>
                 )}
                 <WhatIs>
-                  <p>從外面（不是家裡、不是 VPN）連進來的都記在這裡。統計留一年，每一筆也都存成證據（在「紀錄」分頁可以查）。</p>
+                  <p>從外面（不是家裡、不是 VPN）連進來的都記在這裡。統計留一年，每一筆也都存成證據（在「證據保險箱」可以查）。</p>
                   {(Object.keys(TAG) as Tag[]).filter((t) => TAG[t][2]).map((t) => <p key={t}><b>{TAG[t][0]}</b>：{TAG[t][2]}</p>)}
                   <p><b>自動掃描</b>：不認識的單位，程式在網路上到處試。</p>
                 </WhatIs>
               </Box>
 
             </div>
-            ))}
-          </details>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -284,7 +260,7 @@ function SourceRow({ g, busy, onLookup, onMine }: { g: Source; busy: boolean; on
   );
 }
 
-/** 「紀錄」分頁最上面：外面連進來的每一筆、封鎖中（可以解除）、Claude 判讀 */
+/** 證據保險箱：外面連進來的每一筆、封鎖中（可以解除）、Claude 判讀 */
 export function OutsideLog() {
   return <div className="overflow-hidden rounded-xl border bg-card"><GuardRows /></div>; // GuardRows 自己有標題列
 }

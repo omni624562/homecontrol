@@ -3,12 +3,13 @@ import { ChevronRight, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { More, WhatIs } from "@/components/sec-ui";
+import { GuardAi } from "@/components/guard-rows";
+import { GuardDecide } from "@/components/guard-stats";
 import { SecEvents } from "@/components/sec-events";
 import { SecWatchSettings } from "@/components/sec-watch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { Card } from "@/sec/card";
-import { Fold } from "@/sec/devices";
+import { Card, Fold } from "@/sec/card";
 import { hhmm } from "@/sec/time";
 
 // 資安中心 →「事件」：把誘餌、入口、路由器、安全巡查、機器習慣的紀錄串成一件一件的事（後端 sechub/story.py）
@@ -91,6 +92,7 @@ export function StoryView() {
 
   return (
     <div className="space-y-5">
+      <GuardDecide />
       {open.length ? (
         <Card title="要看一下的" note={`${open.length} 件`}>
           <ul className="divide-y">
@@ -127,7 +129,7 @@ export function StoryView() {
         </Card>
       </div>
       <Fold label="安全巡查的原始紀錄" hint="一筆一筆看，標真的或誤報"><SecEvents /></Fold>
-      <Fold label="安全巡查的設定" hint="哪幾項要通知、要不要請 Claude 看"><SecWatchSettings /></Fold>
+      <Fold label="安全巡查的設定" hint="哪幾項要通知、要不要請 Claude 看"><SecWatchSettings extra={<GuardAi />} /></Fold>
     </div>
   );
 }
