@@ -308,7 +308,7 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         if not got:
             raise HTTPException(401, "簽名不對，或這份已經送過了")
         core.machine_events(*got)
-        core.machines.came_from(str(body["id"]), request.client.host if request.client else "")
+        core.machines.came_from(str(body["id"]), request.client.host if request.client else "", core.ctx.get("devs") or [], core.ctx.get("ips") or {})
         core.machine_check(str(body["id"]), time.time())
         return {"ok": True}
 

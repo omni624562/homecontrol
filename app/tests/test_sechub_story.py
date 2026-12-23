@@ -181,3 +181,12 @@ def test_overview_is_quiet_after_closing(live):
         if m["open"]:
             c.post("/api/stories/close", json={"key": m["key"], "on": True})
     assert not [a for a in c.get("/api/overview").json()["alerts"] if a["tab"] in ("inside", "story")]
+
+
+def test_same_machine_two_names():
+    f = {"t": NOW - 5000, "kind": "ports", "sev": "mid", "title": "NAN LAPTOP 多開了埠", "detail": "x"}
+    s = src(findings=[f], names=["NAN LAPTOP"], alias={"NAN LAPTOP": "ERIC筆電"}, inside=[("ERIC筆電", st._step(NOW - 100, "電腦回報", "多了", "mid"))])
+    m, = st.build(s, [], NOW)
+    assert m["who"] == "ERIC筆電" and [x["text"] for x in m["steps"]] == ["ERIC筆電 多開了埠", "多了"]
+    assert m["steps"][0]["ref"]["title"] == "NAN LAPTOP 多開了埠"  # 回去標的時候要用原本的
+    assert not st.build(s, [["in:NAN LAPTOP", NOW - 5000, NOW - 100]], NOW)[0]["open"]

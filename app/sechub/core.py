@@ -177,7 +177,8 @@ class Core:
         return {"ip": ip, "t": round(now), "days": routerfwmod.AI_DAYS}
 
     def _hit_name(self, h: dict[str, Any]) -> str:
-        return (self.ctx.get("macs") or {}).get((h.get("mac") or "").upper()) or (self.ctx.get("ips") or {}).get(h["src"]) or h["src"]
+        n = (self.ctx.get("macs") or {}).get((h.get("mac") or "").upper()) or (self.ctx.get("ips") or {}).get(h["src"]) or h["src"]
+        return self.machines.alias().get(n, n)
 
     async def fw_watch_once(self, now: float) -> list[dict[str, Any]]:
         """家裡的裝置想連到封鎖清單（或 Jetson 想連不准的埠）→ 馬上通知是哪一台。"""
@@ -362,7 +363,7 @@ class Core:
             inside.append((n, st(e["t"], "電腦回報", e["text"] + ("（已經好了）" if e.get("gone") else ""), e["level"], done=bool(e.get("ok") or e.get("gone")))))
         code, raw = self.bridge.raw("GET", "/api/secwatch", None, 30)
         sw = json.loads(raw) if code == 200 else {}
-        return {"findings": [*(sw.get("findings") or []), *(sw.get("background") or [])], "decoy": {ip: d for ip, d in self._decoy_by_ip(since).items() if ip not in skip}, "door": door,
+        return {"alias": self.machines.alias(), "findings": [*(sw.get("findings") or []), *(sw.get("background") or [])], "decoy": {ip: d for ip, d in self._decoy_by_ip(since).items() if ip not in skip}, "door": door,
                 "knock": {ip: k for ip, k in knock.items() if ip not in skip}, "blocks": blocks, "inside": inside, "links": self.story.s["links"],
                 "names": sorted({d["name"] for d in self.ctx.get("devs") or [] if d.get("name")}, key=len, reverse=True)}
 
