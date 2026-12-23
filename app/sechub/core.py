@@ -16,8 +16,11 @@ from typing import Any, Callable
 
 from plughub import intel as intelmod
 from plughub import routerfw as routerfwmod
+from plughub.dnsflow import COUNTRY, classify
 from plughub.geoip import Asn, Geo
 
+from . import habits as habitsmod
+from . import kev as kevmod
 from .bridge import Bridge, BridgeError
 from .inside import Inside
 from .vault import Vault
@@ -59,6 +62,9 @@ class Core:
         self.inside = Inside(data_dir, lure_dir)
         self.vault = Vault(data_dir)
         self._vlock = threading.Lock()  # 複製和驗證一次只做一個（同時寫同一個檔案會看起來像被動過）
+        self.habits = habitsmod.Habits(data_dir)
+        self.kev = kevmod.Kev(data_dir)
+        self.static: set[str] = set()  # 路由器固定發的 IP：才能確定過去 7 天都是同一台
         self.geo_dir = geo_dir
         self.geo, self.asn = Geo(geo_dir), Asn(geo_dir)
         self._geo_at = time.time()
@@ -206,6 +212,39 @@ class Core:
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("讀家裡的誘餌失敗：%s", err)
             await asyncio.sleep(5)
+
+    # ---- 機器的習慣 ----
+    def _country(self, ip: str) -> str | None:
+        c = (self.geo.lookup(ip) or {}).get("country")
+        return COUNTRY.get(c, c) if c else None
+
+    def _org(self, ip: str) -> str | None:
+        return (self.asn.lookup(ip) or {}).get("org")
+
+    async def _tell(self, events: list[dict[str, Any]], now: float) -> None:
+        if events:
+            await asyncio.to_thread(self.vault.add, [{"src": "機器的習慣", **{k: v for k, v in e.items() if k != "id"}} for e in events])
+        for title, text, level in self.habits.notes(events, now):
+            _LOGGER.warning("機器的習慣：%s｜%s", title, text)
+            await asyncio.to_thread(self.bridge.notify, title, text, level)
+
+    async def habits_sites(self, now: float) -> None:
+        """AdGuard 每小時整理的：有新的才看。IP 會換人的（不是固定發的）不看，不然會把手機查的算到機器上。"""
+        if not self.static:
+            text = await self.run_cmd("nvram get dhcp_staticlist")
+            self.static = {p[1] for p in (x.split(">") for x in text.split("<")) if len(p) > 1 and p[1].count(".") == 3}
+        got = await asyncio.to_thread(self.bridge.call, "GET", "flows")
+        got["devices"] = {ip: v for ip, v in got["devices"].items() if ip in self.static}
+        await self._tell(self.habits.sites(got, got["macs"], self.ctx.get("devs") or [], lambda s: classify(s)[0], self._country, now), now)
+
+    async def habits_flows(self, now: float) -> None:
+        rows = habitsmod.parse_flows(await self.run_cmd(habitsmod.FLOW_CMD))
+        await self._tell(self.habits.flows(rows, self.ctx.get("devs") or [], self._org, self._country, now), now)
+
+    async def kev_update(self, now: float) -> None:
+        vulns = await asyncio.to_thread(kevmod.fetch)
+        for title, text, level in self.kev.update(vulns, self.ctx.get("models") or [], now):
+            await asyncio.to_thread(self.bridge.notify, title, text, level)
 
     # ---- 證據保險箱 ----
     def note(self, what: str, **kw: Any) -> None:
@@ -408,6 +447,12 @@ class Core:
         touched = [d for d in ins["devices"] if now - d["last"] < 86400 and not d["quiet"]]
         if touched:
             alerts.insert(0, {"tab": "inside", "text": f"{'、'.join(d['name'] for d in touched[:3])}{' 等' if len(touched) > 3 else ''} 碰了家裡的誘餌"})
+        odd = [e for e in self.habits.s["events"] if not e.get("ok") and now - e["t"] < 7 * 86400]
+        if odd:
+            alerts.insert(0, {"tab": "inside", "text": f"{'、'.join(dict.fromkeys(n for e in odd for n in e['names'][:2]))[:60]} 有不尋常的連線"})
+        todo = [i for i in self.kev.status(now)["gear"] if i["model"] and not i["done"]]
+        if todo:
+            alerts.insert(0, {"tab": "inside", "text": f"你家的 {todo[0]['model']} 有正在被攻擊的漏洞"})
         if va["alarm"] and now - va["alarm"]["t"] < 7 * 86400:
             alerts.insert(0, {"tab": "vault", "text": f"NAS 上的證據被動過：{va['alarm']['name']}"})
         if who.get("agent") or who.get("hybrid"):
@@ -459,11 +504,15 @@ class Core:
         if self.router:
             await step("擋下的連線", 60, lambda: self.fw_watch_once(now))
             await step("敲門紀錄", intelmod.KNOCK_EVERY, knocks)
+            await step("機器連到哪裡", 300, lambda: self.habits_flows(now))
+            await step("機器查的網址", 600, lambda: self.habits_sites(now))
             if now - (self.fw.s.get("pushed_at") or 0) >= FW_EVERY:
                 await step("封鎖清單", 1800, self.fw_push)
         await step("證據", 600, lambda: asyncio.to_thread(self.vault_run))
         if time.localtime(now).tm_hour == 5:  # 每天清晨 5 點多驗一次
             await step("驗證據", 7200, lambda: asyncio.to_thread(self.vault_check))
+        if now - self.kev.s["at"] >= kevmod.EVERY:
+            await step("正在被攻擊的漏洞", 3600, lambda: self.kev_update(now))
         await step("清舊證據", 86400, lambda: asyncio.to_thread(self.vault.prune, now))
         await step("AbuseIPDB", 3600, abuse)
         await step("清舊資料", 86400, lambda: asyncio.to_thread(self.intel.prune, now))

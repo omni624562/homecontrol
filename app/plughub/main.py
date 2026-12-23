@@ -1620,10 +1620,22 @@ def _bridge_context() -> dict[str, Any]:
     with evidence._lock:
         rows = evidence.db.execute("SELECT ip, kind, path FROM visits WHERE kind IN ('trap','cred','canary') AND t >= ?", (now - routerfwmod.TRAP_DAYS * 86400,)).fetchall()
     labels = store.data.get("net_devices") or {}
-    macs = {m.upper(): (labels.get(m) or {}).get("label") or hub.router.name_of(m) for m in {*labels, *hub.router.clients}}
+    guess = store.data.get("net_probe") or {}
+    plug_names = {k: "、".join(hub.name(hub.plugs[p]) for p in e.plugs if p in hub.plugs) for k, e in list(hub.devices.items())}
+    macs = {m.upper(): (labels.get(m) or {}).get("label") or plug_names.get(m) or (guess.get(m) or {}).get("guess") or hub.router.name_of(m) for m in {*labels, *hub.router.clients}}
     macs |= {link.upper(): macs[m.upper()] for link, m in hub.router.alias.items() if macs.get(m.upper())}
     cfg = store.data["settings"].get("router") or {}
+    personal = {m.upper() for p in store.data["people"] for m in p["macs"]} | {str(d["mac"]).upper() for d in auth.devices if d.get("mac")}
+    probes = store.data.get("net_probe") or {}
+    now_ip = hub.netwatch.ip_macs()
+    ips = {m: ip for ip, m in now_ip.items()}
+    devs = [{"mac": m, "name": macs.get(m) or m, "ip": ips.get(m), "vendor": (hub.router.names.get(m) or {}).get("vendor"), "kind": (probes.get(m) or {}).get("kind"), "plug": m in hub.devices,
+             "personal": m in personal or bool((labels.get(m) or {}).get("trusted")) or bool(int(m[:2], 16) & 2)}  # 隨機 MAC 的是手機、平板
+            for m in sorted({*labels, *hub.router.clients}) if re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", m)]
+    vers = [str(i.get("what") or "") for i in (hub.secwatch.s.get("versions") or {}).get("items") or []]
+    models = sorted({*(w.split()[-1] for w in vers if w), *((hub.secwatch.s.get("cve") or {}).get("models") or [])})
     return {
+        "devs": devs, "models": [m for m in models if re.search(r"\d", m)],
         "family": _fw_family(now), "attack": routerfwmod.attackers(rows, lambda ip: remotemod.is_outside(ip) and ip not in guard.mine),
         "mine": sorted(guard.mine), "home": sorted(_home_ips()), "wan_ip": (hub.netwatch.router_raw or {}).get("wan_ip"),
         "macs": {k: v for k, v in macs.items() if v}, "ips": hub.netwatch.ip_names(), "names": sorted(_public_names()),
@@ -1636,6 +1648,18 @@ async def bridge_context(request: Request) -> dict[str, Any]:
     """資安中心要知道的：家人用過的 IP（不能封）、陷阱裡的攻擊者、裝置名稱、路由器怎麼連（沒有密碼，用金鑰檔）。"""
     _bridge_only(request)
     return await asyncio.to_thread(_bridge_context)
+
+
+@app.get("/api/bridge/flows")
+async def bridge_flows(request: Request) -> dict[str, Any]:
+    """每台裝置最近 7 天查了哪些網址（AdGuard，每小時整理）。只給機器的；個人的手機、電腦不給。"""
+    from . import dnsflow  # noqa: PLC0415
+
+    _bridge_only(request)
+    macs = hub.netwatch.ip_macs()
+    ok = {d["mac"] for d in (await asyncio.to_thread(_bridge_context))["devs"] if not d["personal"]}
+    raw = await asyncio.to_thread(dnsflow.load, DATA_DIR)
+    return {"at": raw.get("at") or 0, "devices": {ip: v for ip, v in (raw.get("devices") or {}).items() if macs.get(ip) in ok}, "macs": {ip: m for ip, m in macs.items() if m in ok}}
 
 
 @app.post("/api/bridge/check")

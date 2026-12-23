@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from plughub import intel as intelmod
@@ -242,6 +242,57 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             raise HTTPException(404, "找不到這台")
         core.note("家裡的誘餌：這台是正常的" if body.get("on", True) else "家裡的誘餌：恢復通知", who=str(body.get("who"))[:40])
         return core.inside.status()
+
+    @app.get("/api/habits")
+    def habits_get() -> dict[str, Any]:
+        return core.habits.status(core.ctx.get("devs") or [])
+
+    @app.post("/api/habits/ok")
+    def habits_ok(body: dict = Body(...)) -> dict[str, Any]:
+        """這一筆是正常的：{"id"}。"""
+        if not core.habits.ack(str(body.get("id") or "")):
+            raise HTTPException(404, "找不到這一筆")
+        return habits_get()
+
+    @app.post("/api/habits/watch")
+    def habits_watch(body: dict = Body(...)) -> dict[str, Any]:
+        """要不要看這台：{"mac", "on"}。不看的時候，學到的也刪掉。"""
+        mac = str(body.get("mac") or "").upper()
+        if mac not in {d["mac"] for d in core.ctx.get("devs") or []}:
+            raise HTTPException(404, "找不到這台")
+        core.habits.watch(mac, bool(body.get("on")))
+        return habits_get()
+
+    @app.get("/api/kev")
+    def kev_get() -> dict[str, Any]:
+        return core.kev.status()
+
+    @app.post("/api/kev/done")
+    def kev_done(body: dict = Body(...)) -> dict[str, Any]:
+        """處理好了：{"id", "on"}。"""
+        if not core.kev.ack(str(body.get("id") or ""), bool(body.get("on", True))):
+            raise HTTPException(404, "找不到這一筆")
+        return core.kev.status()
+
+    # ---- 監測：資料是家庭中控收的（跟插座、樹莓派、路由器綁在一起），這裡原樣拿來看 ----
+    SHOW = {"GET": {"/api/netwatch", "/api/secwatch", "/api/dnsflow"},
+            "POST": {"/api/netwatch/check", "/api/netwatch/accept", "/api/netwatch/speedtest", "/api/secwatch/run", "/api/secwatch/nas"}}
+
+    @app.api_route("/api/netwatch", methods=["GET"])
+    @app.api_route("/api/netwatch/{rest}", methods=["POST"])
+    @app.api_route("/api/secwatch", methods=["GET"])
+    @app.api_route("/api/secwatch/{rest}", methods=["POST"])
+    @app.api_route("/api/dnsflow", methods=["GET"])
+    async def monitor(request: Request, rest: str = "") -> Response:
+        """只轉列出來的這幾個：家庭中控把本機來的當成自己人，不能什麼都轉。"""
+        path = request.url.path
+        if path not in SHOW.get(request.method, set()):
+            raise HTTPException(404, "沒有這個")
+        try:
+            code, raw = await asyncio.to_thread(core.bridge.raw, request.method, path, (await request.body()) or None, 180)
+        except BridgeError as err:
+            raise HTTPException(503, str(err)) from err
+        return Response(raw, status_code=code, media_type="application/json")
 
     @app.get("/api/vault")
     def vault_get() -> dict[str, Any]:

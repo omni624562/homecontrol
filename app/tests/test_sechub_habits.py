@@ -1,0 +1,215 @@
+"""機器的習慣（新的地方、奇怪的埠、傳太多）、跟設備有關的警告、監測轉送。"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+import pytest
+
+from sechub import kev
+from sechub.habits import GAP, LEARN_S, Habits, kind_of, parse_flows
+from tests.test_passkey import HOME, mk, mod, paired  # noqa: F401
+from tests.test_sechub import client, sec  # noqa: F401
+from tests.test_sechub_inside import data_dir  # noqa: F401
+
+T = 1_800_000_000.0
+P1, P2, P3, CAM = "E4:C3:2A:05:96:89", "E4:C3:2A:05:97:4A", "E4:C3:2A:05:97:21", "00:62:6E:92:3B:C7"
+DEVS = [{"mac": P1, "name": "廚燈", "ip": "10.0.2.119", "plug": True}, {"mac": P2, "name": "澆水", "ip": "10.0.2.128", "plug": True}, {"mac": P3, "name": "陽台風扇", "ip": "10.0.2.87", "plug": True},
+        {"mac": CAM, "name": "Foscam 攝影機", "ip": "10.0.2.186", "kind": "camera"}, {"mac": "EA:1C:F4:0C:26:B4", "name": "Pixel", "ip": "10.0.2.111", "personal": True}]
+MACS = {d["ip"]: d["mac"] for d in DEVS}
+CO = {"tplinkcloud.com": "TP-Link", "tplinkra.com": "TP-Link", "ntp.org": "時間校正"}
+
+
+def test_kind_of():
+    assert kind_of({"plug": True}) == "plug" and kind_of({"kind": "camera"}) == "camera" and kind_of({"name": "Synology NAS"}) == "nas" and kind_of({"name": "nvidia jetson orin nano"}) == "jetson"
+    assert kind_of({"name": "x", "vendor": "Zyxel Communications Corporation"}) == "switch" and kind_of({"name": "RT-AX86U-E6A8", "vendor": "Asus"}) == "router"
+    for d in ({"name": "Pixel 11 Pro"}, {"name": "NAN LAPTOP", "vendor": "MSFT 5.0"}, {"name": "kobo"}, {"plug": True, "personal": True}, {"name": "android-dhcp-14"}, {"name": "ERIC 筆電"}):
+        assert kind_of(d) is None, d
+
+
+@pytest.fixture
+def hb(tmp_path):
+    h = Habits(tmp_path)
+
+    def feed(now, **sites):
+        """sites：ip120=[...] → 那台查過的網域。"""
+        dev = {ip: {"top": [[s, *(v if isinstance(v, tuple) else (5, 0))] + ["9.9.9.9"] for s, v in got.items()]} for ip, got in sites.pop("d").items()}
+        ev = h.sites({"at": now, "devices": dev}, MACS, DEVS, lambda s: CO.get(s, s), lambda a: "美國", now)
+        return ev, h.notes(ev, now)
+    h.feed = feed
+    return h
+
+
+BASE = {"10.0.2.119": {"tplinkcloud.com": (100, 0), "ntp.org": (3, 0)}, "10.0.2.128": {"tplinkcloud.com": (100, 0)}, "10.0.2.87": {"tplinkcloud.com": (90, 0)}, "10.0.2.111": {"secret-site.com": (9, 0)}}
+
+
+def test_new_place_is_reported_once(hb):
+    assert hb.feed(T, d=BASE) == ([], [])  # 第一次：都當作平常
+    now = {**BASE, "10.0.2.119": {**BASE["10.0.2.119"], "evil.example": (62, 0)}}
+    ev, notes = hb.feed(T + 3600, d=now)
+    assert len(notes) == 1 and notes[0][2] == "high" and "廚燈" in notes[0][0] and "evil.example" in notes[0][1] and "62 次" in notes[0][1] and "美國" in notes[0][1]
+    assert hb.feed(T + 7200, d=now) == ([], [])
+    assert hb.feed(T + 7200, d={"10.0.2.119": {"other.example": (1, 0)}}) == ([], [])  # 同一份整理不重複看
+
+
+def test_same_company_and_personal_are_quiet(hb, tmp_path):
+    hb.feed(T, d=BASE)
+    ev, _ = hb.feed(T + 3600, d={**BASE, "10.0.2.128": {"tplinkra.com": (5, 0)}, "10.0.2.111": {"new-private-site.com": (99, 0)}})
+    assert not ev
+    text = (tmp_path / "habits.json").read_text()
+    assert "secret-site" not in text and "private-site" not in text and "Pixel" not in text  # 個人裝置什麼都不留
+
+
+def test_many_at_once_is_one_note(hb):
+    hb.feed(T, d=BASE)
+    new = {ip: {**v, "fw.example": (2, 0)} for ip, v in BASE.items()}
+    ev, notes = hb.feed(T + 3600, d=new)
+    assert len(ev) == 1 and len(notes) == 1 and "廠商更新" in notes[0][1] and len(ev[0]["macs"]) == 3
+
+
+def rows(*r):
+    return [("tcp", src, dst, sp, port, sent) for src, dst, sp, port, sent in r]
+
+
+ORG = lambda ip: {"1.1.1.9": "TP-Link Cloud", "5.5.5.5": "Bad Host"}.get(ip)  # noqa: E731
+
+
+def test_mining_port_is_urgent_even_while_learning(hb):
+    ev = hb.flows(rows(("10.0.2.119", "5.5.5.5", 1, 3333, 10)), DEVS, ORG, lambda a: "俄羅斯", T)
+    n = hb.notes(ev, T)
+    assert n[0][2] == "urgent" and "挖礦" in n[0][1] and "3333" in n[0][1]
+    assert not hb.flows(rows(("10.0.2.119", "5.5.5.5", 2, 3333, 10)), DEVS, ORG, lambda a: None, T + 300)
+    assert not hb.flows(rows(("10.0.2.111", "5.5.5.5", 2, 3333, 10)), DEVS, ORG, lambda a: None, T + 300)  # 個人的不看
+
+
+def test_direct_connection_learns_a_week(hb):
+    assert not hb.flows(rows(("10.0.2.119", "1.1.1.9", 1, 443, 10)), DEVS, ORG, lambda a: None, T)
+    assert not hb.flows(rows(("10.0.2.119", "5.5.5.5", 1, 443, 10)), DEVS, ORG, lambda a: None, T + 86400)  # 還在學
+    ev = hb.flows(rows(("10.0.2.119", "6.6.6.6", 1, 8443, 10), ("10.0.2.119", "1.1.1.9", 5, 443, 9)), DEVS, ORG, lambda a: "中國", T + LEARN_S + 1)
+    assert len(ev) == 1 and ev[0]["org"] == "6.6.6.6" and ev[0]["port"] == 8443
+
+
+def test_upload(hb):
+    mb = 1024 * 1024
+    t = T
+    for d in range(8):
+        t = T + d * 86400
+        hb.flows(rows(("10.0.2.186", "1.1.1.9", d, 443, 0)), DEVS, ORG, lambda a: None, t)
+        hb.flows(rows(("10.0.2.186", "1.1.1.9", d, 443, 10 * mb)), DEVS, ORG, lambda a: None, t + 300)
+    t += 86400
+    hb.flows(rows(("10.0.2.186", "1.1.1.9", 99, 443, 10 * mb)), DEVS, ORG, lambda a: None, t)
+    ev = hb.flows(rows(("10.0.2.186", "1.1.1.9", 99, 443, 900 * mb)), DEVS, ORG, lambda a: None, t + 300)
+    assert [e["what"] for e in ev] == ["upload"] and ev[0]["mb"] == 900 and ev[0]["usual"] == 10
+    assert not hb.flows(rows(("10.0.2.186", "1.1.1.9", 99, 443, 999 * mb)), DEVS, ORG, lambda a: None, t + 600)  # 一天講一次
+
+
+def test_restart_does_not_count_old_bytes(hb, tmp_path):
+    hb.flows(rows(("10.0.2.186", "1.1.1.9", 1, 443, 5_000_000_000)), DEVS, ORG, lambda a: None, T)  # 剛啟動看到的舊連線：不知道是什麼時候傳的
+    assert sum(hb.s["dev"][CAM]["up"].values()) == 0
+
+
+def test_stop_watching_deletes(hb):
+    hb.feed(T, d=BASE)
+    hb.watch(P1, False)
+    assert P1 not in hb.s["dev"] and [o["name"] for o in hb.status(DEVS)["off"]] == ["廚燈"]
+    assert not hb.flows(rows(("10.0.2.119", "5.5.5.5", 1, 3333, 1)), DEVS, ORG, lambda a: None, T + GAP)
+    hb.watch(P1, True)
+    assert P1 in {m["mac"] for m in hb.status(DEVS)["machines"]}
+
+
+def test_parse_flows():
+    t = "tcp 10.0.2.119 1.2.3.4 5 443 77\ntcp 10.0.2.119 10.0.2.77 5 53 1\nudp 10.0.2.119 239.255.255.250 5 1900 1\njunk\ntcp 10.0.2.119 1.2.3.4 a 443 1\n"
+    assert parse_flows(t) == [("tcp", "10.0.2.119", "1.2.3.4", 5, 443, 77)]
+
+
+# ---- 跟設備有關的警告 ----
+
+def v(vendor, product, cve="CVE-2026-1", name="", desc="", added=None):
+    return {"cveID": cve, "vendorProject": vendor, "product": product, "vulnerabilityName": name or f"{vendor} {product} Vulnerability", "shortDescription": desc, "dateAdded": added or time.strftime("%Y-%m-%d"),
+            "knownRansomwareCampaignUse": "Unknown"}
+
+
+MODELS = ["RT-BE92U", "RT-AX86U", "HS105", "KP303"]
+
+
+def test_match_real_entries():
+    m = lambda *a, **k: kev.match(v(*a, **k), MODELS)  # noqa: E731
+    assert m("ASUS", "RT-AX86U Routers")["model"] == "RT-AX86U" and m("ASUS", "Routers", desc="ASUS RT-BE92U and others")["model"] == "RT-BE92U"
+    x = m("ASUS", "RT-AX55 Routers")
+    assert x["model"] is None and "RT-AX55" in x["others"]
+    assert m("Synology", "DiskStation Manager (DSM)")["kind"] == "gear" and m("Zyxel", "GS1900 Series Switches")["others"] == ["GS1900"]
+    assert m("Microsoft", "Windows")["kind"] == "pc" and m("Google", "Chromium V8")["kind"] == "pc"
+    for a in (("ServiceNow", "AI Platform"), ("TP-Link", "Archer AX21"), ("Microsoft", "Exchange Server"), ("NVIDIA", "GPU Display Driver"), ("Cisco", "IOS XE"), ("ASUS", "Live Update"), ("Docker", "Desktop Community Edition")):
+        assert m(*a) is None, a
+    assert m("ASUS", "RT-AX86UX Routers")["model"] is None  # 很像但不是
+
+
+def test_kev_notifies_only_new_gear(tmp_path):
+    k = kev.Kev(tmp_path)
+    old = [v("Synology", "DSM", "CVE-1"), v("Microsoft", "Windows", "CVE-2")]
+    assert k.update(old, MODELS, T) == []  # 第一次：都是以前的，只列出來
+    n = k.update([*old, v("Microsoft", "Windows", "CVE-3"), v("ASUS", "RT-AX55 Routers", "CVE-4"), v("ASUS", "RT-BE92U", "CVE-5"), v("OpenBSD", "OpenSSH", "CVE-6")], MODELS, T + 1)
+    assert sorted((x[2], x[1][:5]) for x in n) == [("high", "CVE-6"), ("urgent", "CVE-5")]
+    assert k.update([*old, v("ASUS", "RT-BE92U", "CVE-5")], MODELS, T + 2) == []
+    assert k.ack("CVE-5", True) and not k.ack("CVE-X", True)
+    st = k.status(time.time())
+    assert next(i for i in st["gear"] if i["id"] == "CVE-5")["done"] and "CVE-4" not in str(st["gear"])
+
+
+def test_short_list_is_refused(monkeypatch):
+    import io
+    monkeypatch.setattr(kev.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b'{"vulnerabilities": []}'))
+    with pytest.raises(RuntimeError):
+        kev.fetch()
+
+
+# ---- 接起來 ----
+
+def test_core_sites_only_static_ips(sec, monkeypatch):  # noqa: F811
+    sec.bridge.ctx["devs"] = DEVS
+
+    async def run_cmd(cmd, timeout=30, data=None):
+        return f"<{P1}>10.0.2.119>><{P2}>10.0.2.128>>"
+    monkeypatch.setattr(sec, "run_cmd", run_cmd)
+    flows = {"at": 1, "devices": {"10.0.2.119": {"top": [["tplinkcloud.com", 5, 0, None]]}, "10.0.2.87": {"top": [["phone-had-this-ip.com", 5, 0, None]]}}, "macs": MACS}
+    real = sec.app.call
+    monkeypatch.setattr(sec.bridge, "call", lambda m, p, b=None, timeout=15: json.loads(json.dumps(flows)) if p == "flows" else real(m, p, b, timeout))
+    asyncio.run(sec.habits_sites(T))
+    assert "phone-had" not in json.dumps(sec.habits.s)
+    flows.update(at=2)
+    flows["devices"]["10.0.2.119"]["top"].append(["evil.example", 3, 0, None])
+    asyncio.run(sec.habits_sites(T + 9))
+    assert "廚燈" in sec.app.sent()[0]["title"] and sec.vault.status()["total"] == 1
+    c = client(sec)
+    e = c.get("/api/habits").json()["events"][0]
+    assert any("不尋常" in a["text"] for a in c.get("/api/overview").json()["alerts"]) or time.time() - T > 7 * 86400 or T > time.time()
+    assert c.post("/api/habits/ok", json={"id": e["id"]}).json()["events"][0]["ok"] and c.post("/api/habits/ok", json={"id": "x"}).status_code == 404
+    assert c.post("/api/habits/watch", json={"mac": "AA:AA:AA:AA:AA:AA", "on": False}).status_code == 404
+
+
+def test_monitor_forwards_only_listed(sec, monkeypatch):  # noqa: F811
+    seen = []
+    monkeypatch.setattr(sec.bridge, "raw", lambda m, p, b=None, timeout=60: seen.append((m, p)) or (200, b"{}"))
+    c = client(sec)
+    assert c.get("/api/netwatch").status_code == 200 and c.post("/api/secwatch/run", json={"what": "scan"}).status_code == 200
+    for m, p in (("POST", "/api/secwatch/expect"), ("POST", "/api/secwatch/ai"), ("GET", "/api/plugs"), ("POST", "/api/netwatch/..%2fplugs"), ("DELETE", "/api/netwatch"), ("POST", "/api/netwatch")):
+        assert c.request(m, p, json={} if m == "POST" else None).status_code in (404, 405), p
+    assert seen == [("GET", "/api/netwatch"), ("POST", "/api/secwatch/run")]
+    assert client(sec, token=None).get("/api/netwatch").status_code == 401 and len(seen) == 2
+
+
+def test_app_gives_no_personal_flows(mod, monkeypatch):  # noqa: F811
+    from plughub import dnsflow
+
+    from sechub.bridge import HEADER
+    mod.store.data["people"] = [{"id": "e", "name": "E", "macs": ["00:11:22:33:44:55"]}]
+    mod.store.data["net_devices"] = {"00:11:22:33:44:55": {}, "00:62:6E:92:3B:C7": {"label": "攝影機"}, "EA:1C:F4:0C:26:B4": {}, "B0:3C:DC:D9:C2:4A": {"trusted": True}}
+    monkeypatch.setattr(mod.hub.netwatch, "ip_macs", lambda history=False: {"10.0.2.5": "00:11:22:33:44:55", "10.0.2.6": "00:62:6E:92:3B:C7", "10.0.2.7": "EA:1C:F4:0C:26:B4", "10.0.2.8": "B0:3C:DC:D9:C2:4A"})
+    monkeypatch.setattr(dnsflow, "load", lambda d: {"at": 5, "devices": {f"10.0.2.{i}": {"top": []} for i in range(5, 9)}})
+    c, h = mk(mod, ("127.0.0.1", 1)), {HEADER: mod.sec.key}
+    r = c.get("/api/bridge/flows", headers=h).json()
+    assert list(r["devices"]) == ["10.0.2.6"] and list(r["macs"]) == ["10.0.2.6"]
+    devs = {d["mac"]: d["personal"] for d in c.get("/api/bridge/context", headers=h).json()["devs"]}
+    assert devs == {"00:11:22:33:44:55": True, "00:62:6E:92:3B:C7": False, "EA:1C:F4:0C:26:B4": True, "B0:3C:DC:D9:C2:4A": True}
+    assert paired(mod, HOME)[0].get("/api/bridge/flows").status_code == 403

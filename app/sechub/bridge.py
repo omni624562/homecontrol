@@ -69,6 +69,17 @@ class Bridge:
         except (OSError, ValueError) as err:
             raise BridgeError(f"連不上家庭中控：{err}") from err
 
+    def raw(self, method: str, path: str, body: bytes | None = None, timeout: float = 60) -> tuple[int, bytes]:
+        """家庭中控原本的 API（給 server.py 的「監測」用；能轉哪幾個由那邊決定）。"""
+        req = urllib.request.Request(self.base + path, method=method, data=body, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.read()
+        except OSError as err:
+            raise BridgeError(f"連不上家庭中控：{err}") from err
+
     def refresh(self, now: float | None = None, force: bool = False) -> dict[str, Any]:
         """家裡的狀況：家人用過的 IP、掉進陷阱的攻擊者、裝置名稱、路由器怎麼連。問不到就用上次的。"""
         now = now or time.time()

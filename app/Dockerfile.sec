@@ -12,7 +12,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/* && useradd -u 1000 -M -d /tmp -s /usr/sbin/nologin sec
 COPY requirements-sec.txt .
 RUN pip install --no-cache-dir -r requirements-sec.txt
-COPY plughub/__init__.py plughub/intel.py plughub/attacker.py plughub/routerfw.py plughub/geoip.py ./plughub/
+COPY plughub/__init__.py plughub/intel.py plughub/attacker.py plughub/routerfw.py plughub/geoip.py plughub/dnsflow.py ./plughub/
 COPY sechub ./sechub
 COPY --from=web /web/dist-sec ./web
 USER 1000:1000
