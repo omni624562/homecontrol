@@ -26,6 +26,7 @@ from . import habits as habitsmod
 from . import kev as kevmod
 from .bridge import Bridge, BridgeError
 from . import checkup
+from . import versions as vermod
 from . import story as storymod
 from . import drill as drillmod
 from .inside import MANY_PORTS, PORTS, Inside
@@ -71,6 +72,7 @@ class Core:
         self._vlock = threading.Lock()  # 複製和驗證一次只做一個（同時寫同一個檔案會看起來像被動過）
         self.habits = habitsmod.Habits(data_dir)
         self.kev = kevmod.Kev(data_dir)
+        self.versions = vermod.Versions(data_dir)
         self.story = storymod.Story(data_dir)
         self.machines = Machines(data_dir)
         self.drill = drillmod.Drill(data_dir)
@@ -81,6 +83,7 @@ class Core:
         self._geo_at = time.time()
         self.router_key = router_key
         self.started = time.time()
+        self.nvd_gap = 7.0
 
     # ---- 家裡的狀況（家庭中控給的）----
     @property
@@ -99,12 +102,12 @@ class Core:
         r = self.ctx.get("router") or {}
         return bool(r.get("host") and r.get("user") and os.path.exists(self.router_key))
 
-    async def run_cmd(self, cmd: str, timeout: float = 30, data: bytes | None = None) -> str:
+    async def run_cmd(self, cmd: str, timeout: float = 30, data: bytes | None = None, host: str | None = None) -> str:
         """用路由器的金鑰跑一段指令（跟 plughub/router.py 的 run_cmd 一樣）。"""
         r = self.ctx.get("router") or {}
         proc = await asyncio.create_subprocess_exec(
             "ssh", "-T", "-i", self.router_key, "-p", str(int(r.get("port") or 22)), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10",
-            "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.dir / 'router_known_hosts'}", f"{r['user']}@{r['host']}", cmd,
+            "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.dir / 'router_known_hosts'}", f"{r['user']}@{host or r['host']}", cmd,
             stdin=asyncio.subprocess.DEVNULL if data is None else asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             out, err = await asyncio.wait_for(proc.communicate(data), timeout)
@@ -390,22 +393,62 @@ class Core:
     async def kev_update(self, now: float) -> None:
         vulns, models = await asyncio.to_thread(kevmod.fetch), self.ctx.get("models") or []
         await self.kev_fixes(now, [m for v in vulns if (m := kevmod.match(v, models))])  # 先知道哪一版修好，才決定要不要通知
-        for title, text, level in self.kev.update(vulns, models, now, self.kernels()):
+        for title, text, level in self.kev.update(vulns, models, now, self.gear_hosts()):
             await asyncio.to_thread(self.bridge.notify, title, text, level)
 
     async def kev_fixes(self, now: float, items: list[dict[str, Any]] | None = None) -> None:
-        for cve in self.kev.want_fix(now, items):
+        for n, (cve, gear) in enumerate(self.kev.want_fix(now, items)):
+            if n:
+                await asyncio.sleep(self.nvd_gap)  # NVD 沒有金鑰時每 30 秒最多 5 次
             try:
-                self.kev.set_fix(cve, await asyncio.to_thread(kevmod.fetch_fix, cve), now)
+                self.kev.set_fix(cve, await asyncio.to_thread(kevmod.fetch_fix, cve, gear), now)
             except (OSError, ValueError) as err:
                 _LOGGER.info("查 %s 哪一版修好：%s", cve, err)  # 這次當成看不出來，下次再查
 
-    def kernels(self) -> list[tuple[str, str | None]]:
-        """家裡的 Linux：樹莓派（容器裡看到的就是它的核心）和自己回報的。"""
-        return [("樹莓派", platform.release()), *((m["name"], m["facts"].get("kernel")) for m in self.machines.status(time.time()) if m["os"] == "linux" and m["at"])]
+    def nas_devs(self) -> list[dict[str, Any]]:
+        return [d for d in self.ctx.get("devs") or [] if habitsmod.kind_of(d) == "nas" and d.get("ip") and d["ip"] != drillmod.LURE]
+
+    async def versions_update(self, now: float) -> None:
+        """路由器和 NAS 現在哪一版；Merlin 的更新說明。讀不到就留著上次的。"""
+        s = self.versions.s
+        if self.router:
+            main = vermod.parse_router(await self.run_cmd(vermod.ROUTER_CMD))
+            got = [main] if main else []
+            for ip in (main or {}).get("nodes") or []:
+                try:
+                    if ipaddress.ip_address(ip).is_private and (r := vermod.parse_router(await self.run_cmd(vermod.ROUTER_CMD, host=ip))):
+                        got.append(r)
+                except (RuntimeError, ValueError) as err:
+                    _LOGGER.info("讀節點 %s 的版本：%s", ip, err)
+                    got += [r for r in s["routers"] if r.get("ip") == ip]
+                else:
+                    got[-1]["ip"] = ip
+            s["routers"] = got or s["routers"]
+            for series in {str(r["v"][0]) for r in got if r.get("kind") == "merlin" and r.get("v")} & vermod.LOGS.keys():
+                try:
+                    s["logs"][series] = await asyncio.to_thread(vermod.fetch_log, series)
+                except (OSError, ValueError) as err:
+                    _LOGGER.info("Merlin 的更新說明：%s", err)
+        nas = {d["ip"]: d["mac"] for d in self.nas_devs()}
+        try:
+            for ip, a in (await asyncio.to_thread(vermod.find_nas, list(nas))).items():
+                s["nas"][nas[ip]] = {**a, "t": round(now)}
+        except OSError as err:
+            _LOGGER.info("問 NAS 的版本：%s", err)
+        s["at"] = round(now)
+        notes = self.versions.notes()
+        self.versions.save()
+        for title, text, level in notes:
+            await asyncio.to_thread(self.bridge.notify, title, text, level)
+
+    def gear_hosts(self) -> dict[str, list[dict[str, Any]]]:
+        """每一台現在哪一版。Linux：樹莓派（容器裡看到的就是它的核心）和自己回報的。"""
+        v = self.versions.hosts(self.nas_devs(), set(self.kev.s.get("ids") or []))
+        linux = [{"name": "樹莓派", "text": platform.release(), "src": "auto"}, *({"name": m["name"], "text": m["facts"].get("kernel"), "src": "auto", "t": m["at"]} for m in self.machines.status(time.time()) if m["os"] == "linux" and m["at"])]
+        return {kevmod.LINUX: linux, kevmod.ROUTER: v["router"], kevmod.NAS: v["nas"]}
 
     def kev_status(self) -> dict[str, Any]:
-        return self.kev.status(None, self.kernels())
+        return self.kev.status(None, self.gear_hosts())
 
     # ---- 證據保險箱 ----
     def note(self, what: str, **kw: Any) -> None:
@@ -687,6 +730,7 @@ class Core:
             await step("驗證據", 7200, lambda: asyncio.to_thread(self.vault_check))
         if now - self.kev.s["at"] >= kevmod.EVERY:
             await step("正在被攻擊的漏洞", 3600, lambda: self.kev_update(now))
+        await step("路由器和 NAS 的版本", vermod.EVERY, lambda: self.versions_update(now))
         if self.kev.want_fix(now):
             await step("哪一版修好", 3600, lambda: self.kev_fixes(now))
         await step("對誘餌", 600, lambda: asyncio.to_thread(self.explain_decoy, now))

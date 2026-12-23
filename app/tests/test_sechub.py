@@ -54,6 +54,12 @@ def sec(tmp_path, monkeypatch):
     br = Bridge("http://x", tmp_path / "key", tmp_path / "data")
     fake = App()
     monkeypatch.setattr(br, "call", fake.call)
+    from sechub import kev, versions
+
+    def offline(*a, **k):
+        raise OSError("測試不連出去")
+    for m, f in ((kev, "fetch"), (kev, "fetch_fix"), (versions, "find_nas"), (versions, "fetch_log")):
+        monkeypatch.setattr(m, f, offline)
     core = Core(tmp_path / "data", br, tmp_path, tmp_path / "events.jsonl", str(tmp_path / "router"))
     core.cmds = []
 

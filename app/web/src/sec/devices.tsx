@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { More, WhatIs } from "@/components/sec-ui";
 import { SecFootprint } from "@/components/sec-footprint";
 import { SecWatchView } from "@/components/sec-watch";
@@ -17,9 +18,10 @@ import { hhmm } from "@/sec/time";
 interface Machine { mac: string; name: string; kind: string; label: string; sites: string[]; orgs: string[]; up_day: number | null; learned: boolean }
 interface Ev { id: string; t: number; what: "site" | "org" | "port" | "upload"; names: string[]; ok?: boolean; site?: string; org?: string; country?: string | null; ip?: string; port?: number; why?: string; n?: number; blocked?: boolean; mb?: number; usual?: number }
 interface Habits { machines: Machine[]; off: { mac: string; name: string }[]; events: Ev[]; learn_until: number | null }
-interface Where { name: string; kernel: string | null; state: "fixed" | "open" | "unknown"; need: string | null }
+interface Where { name: string; ver: string | null; state: "fixed" | "open" | "unknown" | "other"; need: string | null }
+interface Host { name: string; model: string | null; text: string | null; src: "auto" | "typed" | null; t: number | null; mac: string | null; new: { text: string; n: number; hot: string[] } | null }
 interface Vuln { id: string; gear: string; model: string | null; product: string; name: string; desc: string; added: string; ransom: boolean; done: boolean; where?: Where[] }
-interface Kev { at: number | null; total: number; gear: Vuln[]; pc: Vuln[]; old: number; clear: number }
+interface Kev { at: number | null; total: number; gear: Vuln[]; pc: Vuln[]; old: number; clear: number; hosts: Host[] }
 
 const say = (e: Ev) => {
   const place = e.country ? `（${e.country}）` : "";
@@ -83,6 +85,44 @@ function HabitsCard() {
   );
 }
 
+function Versions({ hosts, onSaved }: { hosts: Host[]; onSaved: (d: Kev) => void }) {
+  const [text, setText] = useState<Record<string, string>>({});
+  const [edit, setEdit] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async (mac: string) => {
+    setBusy(true);
+    try { onSaved(await api<Kev>("POST", "/api/kev/version", { mac, text: text[mac] || "" })); setEdit(null); toast.success("好，記下來了"); } catch (e) { toast.error("沒有成功", { description: (e as Error).message }); } finally { setBusy(false); }
+  };
+  const fresh = hosts.filter((h) => h.new);
+  const lost = hosts.filter((h) => !h.text);
+  return (
+    <details className="group border-t" open={fresh.length > 0 || lost.length > 0}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 text-sm font-medium hover:bg-muted/60 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />每台現在的版本{fresh.length > 0 && <span className="font-normal text-muted-foreground">{fresh.length} 台有新版</span>}</summary>
+      <ul className="divide-y border-t">
+        {hosts.map((h) => (
+          <li key={h.mac || h.name} className="px-5 py-2.5 text-sm">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <p><span className="font-medium">{h.name}</span>{h.model && h.model !== h.name && <span className="ml-2 text-xs text-muted-foreground">{h.model}</span>}</p>
+                <p className="break-words text-muted-foreground">{h.text || "它不會自己說版本，要你填"}{h.src === "typed" && h.t && `（你 ${hhmm(h.t).split(" ")[0]} 填的，更新後要再填）`}</p>
+                {h.new && <p className={cn("break-words", h.new.hot.length ? "font-medium text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300")}>有新版 {h.new.text}{h.new.n > 0 && `，補了 ${h.new.n} 個漏洞`}{h.new.hot.length > 0 && `，其中 ${h.new.hot.length} 個正在被攻擊（${h.new.hot.join("、")}）`}</p>}
+              </div>
+              {h.mac && h.src !== "auto" && edit !== h.mac && <Button size="sm" variant="outline" onClick={() => setEdit(h.mac)}>{h.text ? "改" : "填版本"}</Button>}
+            </div>
+            {h.mac && edit === h.mac && (
+              <form className="mt-2 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void save(h.mac!); }}>
+                <Input className="min-w-0 flex-1 basis-52" aria-label="DSM 版本" autoFocus value={text[h.mac] ?? ""} onChange={(e) => setText({ ...text, [h.mac!]: e.target.value })} placeholder="DSM 6.2.4-25556 Update 9" />
+                <Button type="submit" size="sm" disabled={busy}>存</Button><Button type="button" size="sm" variant="ghost" onClick={() => setEdit(null)}>取消</Button>
+                <p className="basis-full text-xs text-muted-foreground">在 NAS 的 控制台 → 資訊中心 看得到。</p>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function KevCard() {
   const [d, setD] = useState<Kev | null>(null);
   const [busy, setBusy] = useState(false);
@@ -103,7 +143,7 @@ function KevCard() {
               <details className="group" open={vs.some((v) => v.model)}>
                 <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-3 hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
-                  <span className="min-w-0 flex-1"><span className="block font-medium">{gear}</span><span className="block text-sm text-muted-foreground">{vs.some((v) => v.where) ? `${vs.length} 個漏洞還要看：${[...new Set(vs.flatMap((v) => v.where || []).filter((w) => w.state !== "fixed").map((w) => w.name))].join("、")}` : `一年內 ${vs.length} 個正在被攻擊的漏洞`}{vs.some((v) => v.where) ? "" : vs.some((v) => v.model) ? `，有你家的型號 ${vs.find((v) => v.model)!.model}` : "，更新到最新版就好"}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block font-medium">{gear}</span><span className="block text-sm text-muted-foreground">{vs.some((v) => v.where) ? `${vs.length} 個漏洞還要看：${[...new Set(vs.flatMap((v) => v.where || []).filter((w) => w.state === "open" || w.state === "unknown").map((w) => w.name))].join("、")}` : `一年內 ${vs.length} 個正在被攻擊的漏洞`}{vs.some((v) => v.where) ? "" : vs.some((v) => v.model) ? `，有你家的型號 ${vs.find((v) => v.model)!.model}` : "，更新到最新版就好"}</span></span>
                 </summary>
                 <ul className="divide-y border-t bg-muted/30">
                   {vs.map((v) => (
@@ -112,7 +152,7 @@ function KevCard() {
                         <p><a className="font-mono text-primary hover:underline" href={`https://nvd.nist.gov/vuln/detail/${v.id}`} target="_blank" rel="noreferrer">{v.id}</a><span className="ml-2 text-xs text-muted-foreground">{v.added} 列入{v.ransom && "・勒索軟體在用"}</span></p>
                         {v.where && <ul className="my-1 space-y-0.5">{v.where.map((w) => (
                           <li key={w.name} className={cn(w.state === "open" ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted-foreground")}>
-                            {w.name}：{w.state === "fixed" ? `修好了（${w.kernel}）` : w.state === "open" ? `還沒修，現在 ${w.kernel}${w.need ? `，要 ${w.need} 以上` : "，這個系列還沒有修正"}` : `看不出來${w.kernel ? `（${w.kernel}）` : ""}，更新到最新版就好`}
+                            {w.name}：{w.state === "fixed" ? `修好了（${w.ver}）` : w.state === "other" ? "沒有列到這個型號" : w.state === "open" ? `還沒修，現在 ${w.ver}${w.need ? `，要 ${w.need} 以上` : "，這個系列還沒有修正"}` : `看不出來${w.ver ? `（${w.ver}）` : ""}，更新到最新版就好`}
                           </li>
                         ))}</ul>}
                         <p className="leading-relaxed text-muted-foreground">{v.desc}</p>
@@ -128,13 +168,15 @@ function KevCard() {
       ) : <p className="px-5 py-4 text-sm text-muted-foreground">{d.at ? "沒有需要處理的。" : "第一次查大約要等幾分鐘。"}</p>}
       {(d.pc.length > 0 || closed > 0 || d.clear > 0) && (
         <p className="border-t px-5 py-3 text-sm text-muted-foreground">
-          {d.pc.length > 0 && `最近 30 天：${by(d.pc).map(([g, v]) => `${g} ${v.length} 個`).join("、")}。這些開著自動更新就好，不會通知。`}{d.clear > 0 && `Linux 有 ${d.clear} 個每台都修好了，沒有列出來。`}{closed > 0 && `處理好的 ${closed} 個收起來了。`}
+          {d.pc.length > 0 && `最近 30 天：${by(d.pc).map(([g, v]) => `${g} ${v.length} 個`).join("、")}。這些開著自動更新就好，不會通知。`}{d.clear > 0 && `比對過版本，有 ${d.clear} 個每台都修好了，沒有列出來。`}{closed > 0 && `處理好的 ${closed} 個收起來了。`}
         </p>
       )}
+      {d.hosts.length > 0 && <Versions hosts={d.hosts} onSaved={setD} />}
       <WhatIs>
         <p>美國政府（CISA）整理的「真的有人在用來攻擊」的漏洞，現在有 {d.total.toLocaleString()} 個。每天對一次，只留你家有的設備；新的才通知，型號完全對上的是緊急。</p>
-        <p>Linux 會自動比對：每台的核心版本對 kernel.org 公布的「哪一版修好」，都修好的不列、也不通知。只看版本，看不出那個功能有沒有在用，所以列出來的不一定真的會中。</p>
-        <p>說明是英文原文。其他設備沒有比對版本：可能已經更新過了。</p>
+        <p>Linux、路由器、NAS 會自動比對：每台的版本對公開的「哪一版修好」，都修好的不列、也不通知。只看版本，看不出那個功能有沒有在用，所以列出來的不一定真的會中。攝影機、插座、交換器沒有比對。</p>
+        <p>路由器裝的是 Asuswrt-Merlin，版本號碼跟原廠不一樣，所以看它的更新說明有沒有寫到那個漏洞；沒寫到就是「看不出來」。</p>
+        <p>說明是英文原文。</p>
       </WhatIs>
     </Card>
   );
