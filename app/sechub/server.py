@@ -303,11 +303,13 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         return got
 
     @app.post("/api/agent/report")
-    def agent_report(body: dict = Body(...)) -> dict[str, bool]:
+    def agent_report(request: Request, body: dict = Body(...)) -> dict[str, bool]:
         got = core.machines.report(*(str(body.get(k) or "") for k in ("id", "once", "sig", "body")), time.time())
         if not got:
             raise HTTPException(401, "簽名不對，或這份已經送過了")
         core.machine_events(*got)
+        core.machines.came_from(str(body["id"]), request.client.host if request.client else "")
+        core.machine_check(str(body["id"]), time.time())
         return {"ok": True}
 
     @app.get("/api/machines")
@@ -331,6 +333,23 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         if not name:
             raise HTTPException(404, "找不到這台")
         core.note("拿掉電腦", name=name)
+        return machines_get()
+
+    @app.post("/api/machines/recheck")
+    def machines_recheck(body: dict = Body(...)) -> dict[str, Any]:
+        """弄好了，再看一次：從樹莓派重新連連看。不是埠的項目要等那台下次回報。"""
+        i = str(body.get("id") or "")
+        if i not in core.machines.s["m"]:
+            raise HTTPException(404, "找不到這台")
+        if not core.machine_check(i, time.time(), force=True):
+            raise HTTPException(409, "那台電腦沒有回應，可能睡著了。打開它再按一次")
+        return machines_get()
+
+    @app.post("/api/machines/keep")
+    def machines_keep(body: dict = Body(...)) -> dict[str, Any]:
+        """健檢的這一項我要用，不要再提：{"id", "item", "on"}。"""
+        if not core.machines.keep(str(body.get("id") or ""), str(body.get("item") or ""), bool(body.get("on", True)), time.time()):
+            raise HTTPException(404, "找不到這一項")
         return machines_get()
 
     @app.post("/api/machines/ok")
