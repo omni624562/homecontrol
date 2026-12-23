@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { hubLink } from "@/lib/hub-base";
 import { cn } from "@/lib/utils";
 import { EVIDENCE_KIND, outsideIp, whenFull, whenShort } from "@/lib/sec-kinds";
 
@@ -140,7 +141,7 @@ function Detail({ f, kind, busy, onMark }: { f: Finding; kind: string; busy: boo
         <H>發生了什麼</H>
         <p className="break-words text-sm leading-relaxed">{f.detail}</p>
         {f.where && <p className="mt-1 text-sm"><MapPin className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" aria-hidden />{f.where}</p>}
-        {f.link && <a href={f.link.replace(/^\//, "")} className="mt-1 inline-block text-sm text-primary hover:underline">看錄影</a>}
+        {f.link && <a href={hubLink(f.link)} className="mt-1 inline-block text-sm text-primary hover:underline">看錄影</a>}
       </div>
       {ip && rows && rows.length > 0 && (
         <div>

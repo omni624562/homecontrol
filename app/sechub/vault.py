@@ -87,6 +87,14 @@ class Vault:
                 prev, n = seal, i
         return {"ok": bad is None, "n": n, "bad": bad}
 
+    def rows(self, srcs: tuple[str, ...], since: float) -> list[dict[str, Any]]:
+        """拿回這幾種來源、這個時間之後的紀錄（串事件用）。"""
+        day = time.strftime("%Y-%m-%d", time.localtime(since))
+        with self.lock:
+            got = [r for (r,) in self.db.execute(f"SELECT row FROM rec WHERE day >= ? AND ({' OR '.join('instr(row, ?)' for _ in srcs)})", (day, *(f'"src":"{s}"' for s in srcs)))]
+        out = [json.loads(r) for r in got]
+        return [r for r in out if r["src"] in srcs and r["t"] >= since]
+
     # ---- 複製到 NAS ----
     @staticmethod
     def name(day: str, ver: int) -> str:
