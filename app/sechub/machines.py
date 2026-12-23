@@ -85,17 +85,39 @@ class Machines:
             json.dump(self.s, f, ensure_ascii=False)
         tmp.replace(self.path)
 
-    # ---- 加、拿掉 ----
-    def add(self, name: str, kind: str, urls: list[str], now: float) -> dict[str, str]:
-        """新的一台：回傳要在那台執行的程式（裡面有它自己的密碼，只給這一次）。"""
+    # ---- 加、改名、拿掉 ----
+    @staticmethod
+    def _name(name: str) -> str:
         name = re.sub(r"[\x00-\x1f\x7f<>\"'`$\\]", "", name).strip()[:30]
         if not name:
             raise ValueError("要取一個名字")
+        return name
+
+    def _free(self, name: str, but: str | None = None) -> None:
+        if any(m["name"] == name for i, m in self.s["m"].items() if i != but):
+            raise ValueError("已經有一台叫這個名字")
+
+    def rename(self, i: str, name: str) -> tuple[str, str] | None:
+        """改名：那台電腦上不用動。以前的名字留著，舊紀錄才會跟著換。"""
+        name = self._name(name)
+        with self.lock:
+            m = self.s["m"].get(i)
+            if not m:
+                return None
+            self._free(name, i)
+            old, m["name"] = m["name"], name
+            m["was"] = [n for n in dict.fromkeys([*(m.get("was") or []), old]) if n != name][-10:]
+            m["aka"] = [n for n in m.get("aka") or [] if n != name]
+            self.save()
+            return old, name
+
+    def add(self, name: str, kind: str, urls: list[str], now: float) -> dict[str, str]:
+        """新的一台：回傳要在那台執行的程式（裡面有它自己的密碼，只給這一次）。"""
+        name = self._name(name)
         if kind not in FILES:
             raise ValueError("只有 Windows 和 Linux")
         with self.lock:
-            if any(m["name"] == name for m in self.s["m"].values()):
-                raise ValueError("已經有一台叫這個名字")
+            self._free(name)
             if len(self.s["m"]) >= 20:
                 raise ValueError("最多 20 台")
             i, secret = secrets.token_hex(6), secrets.token_hex(32)
@@ -307,7 +329,7 @@ class Machines:
 
     def alias(self) -> dict[str, str]:
         """家庭中控的名字 → 這裡取的名字。"""
-        return {n: m["name"] for m in self.s["m"].values() for n in m.get("aka") or []}
+        return {n: m["name"] for m in self.s["m"].values() for n in [*(m.get("was") or []), *(m.get("aka") or [])]}
 
     def keep(self, i: str, item: str, on: bool, now: float) -> bool:
         with self.lock:

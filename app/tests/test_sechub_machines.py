@@ -291,3 +291,19 @@ def test_knows_its_other_names(tmp_path):
     m.s["m"][i]["facts"] = {}
     m.came_from(i, "10.16.0.9", devs, {})  # VPN：認不出來就留著
     assert "NAN LAPTOP" in m.alias()
+
+
+def test_rename_keeps_history_together(sec):  # noqa: F811
+    c = client(sec)
+    i = c.post("/api/machines/add", json={"name": "ERIC筆電", "os": "windows"}).json()["id"]
+    c.post("/api/machines/add", json={"name": "Jetson", "os": "linux"})
+    s = sec.machines.s["m"][i]["secret"]
+    sec.machines.s["m"][i]["aka"] = ["LAPTOP-NAN", "NAN LAPTOP"]
+    assert c.post("/api/machines/rename", json={"id": i, "name": "Jetson"}).status_code == 400
+    assert c.post("/api/machines/rename", json={"id": i, "name": " "}).status_code == 400
+    assert c.post("/api/machines/rename", json={"id": "x", "name": "y"}).status_code == 404
+    assert "NAN LAPTOP" in [m["name"] for m in c.post("/api/machines/rename", json={"id": i, "name": "NAN LAPTOP"}).json()["machines"]]
+    assert sec.machines.alias() == {"ERIC筆電": "NAN LAPTOP", "LAPTOP-NAN": "NAN LAPTOP"}
+    assert put(sec.machines, i, s, BASE, time.time())[0] == "NAN LAPTOP"  # 那台不用重裝
+    c.post("/api/machines/rename", json={"id": i, "name": "ERIC筆電"})
+    assert sec.machines.alias() == {"NAN LAPTOP": "ERIC筆電", "LAPTOP-NAN": "ERIC筆電"}  # 改回來也不會繞圈
