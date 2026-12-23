@@ -25,6 +25,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from . import attacker
+
 _LOGGER = logging.getLogger(__name__)
 
 KEEP_DAYS = 90
@@ -216,7 +218,13 @@ class Intel:
             top[ip] += pk
         for r in dc:
             top[r[1]] += 5
-        top_ips = [{"ip": ip, "n": n, "country": (geo(ip) or {}).get("country"), "org": (asn(ip) or {}).get("org"), "tags": tags(ip)}
+        kinds = attacker.label((r[1], {"t": r[0], "kind": r[3], "body": r[11], "method": r[7], "ua": r[8]}) for r in dc)
+        groups: dict[str, list[dict[str, Any]]] = {k: [] for k in attacker.TYPES}
+        for ip, k in kinds.items():
+            groups[k["type"]].append({"ip": ip, "sure": k["sure"], "why": k["why"], "n": top[ip], "country": (geo(ip) or {}).get("country"), "org": (asn(ip) or {}).get("org")})
+        order = {"high": 0, "mid": 1, "low": 2}
+        who = [{"type": k, "label": attacker.TYPES[k], "ips": len(v), "top": sorted(v, key=lambda x: (order[x["sure"]], -x["n"]))[:10]} for k, v in groups.items()]
+        top_ips = [{"ip": ip, "who": (kinds.get(ip) or {}).get("type"), "n": n, "country": (geo(ip) or {}).get("country"), "org": (asn(ip) or {}).get("org"), "tags": tags(ip)}
                    for ip, n in top.most_common(15)]
         return {
             "since": since, "until": until,
@@ -240,6 +248,7 @@ class Intel:
             "clusters": [{"fp": k, "ips": len(v)} for k, v in sorted(fps.items(), key=lambda kv: -len(kv[1])) if len(v) >= 2][:10],
             "exploit_ips": len(exploit_ips),
             "taiwan": tw[:20],
+            "who": who,
             "top": top_ips,
         }
 

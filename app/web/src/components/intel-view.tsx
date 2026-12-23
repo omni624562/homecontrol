@@ -14,10 +14,11 @@ interface Stats {
   ips: number; knock_ips: number; decoy_ips: number; logins: number; exploit_ips: number;
   countries: Pair[]; orgs: Pair[]; ports: { port: string; ips: number; pkts: number }[]; services: Record<string, number>;
   users: Pair[]; passwords: Pair[]; pairs: Pair[]; paths: Pair[]; new_paths: string[];
-  shells: number; shell_ips: number; commands: Pair[]; urls: Pair[]; mcp: Pair[]; mcp_ips: number; relays: Pair[]; tools: Pair[]; uas: Pair[];
+  who: Who[]; shells: number; shell_ips: number; commands: Pair[]; urls: Pair[]; mcp: Pair[]; mcp_ips: number; relays: Pair[]; tools: Pair[]; uas: Pair[];
   clusters: { fp: string; ips: number }[]; taiwan: string[];
-  top: { ip: string; n: number; country: string | null; org: string | null; tags: string[] }[];
+  top: { ip: string; who?: Who["type"] | null; n: number; country: string | null; org: string | null; tags: string[] }[];
 }
+interface Who { type: "batch" | "person" | "agent" | "hybrid" | "unknown"; label: string; ips: number; top: { ip: string; sure: "high" | "mid" | "low"; why: string[]; n: number; country: string | null; org: string | null }[] }
 interface Item { key: string; what: string; svc: string; n: number; ips: number; path?: string; ver?: string; user?: string; pass?: string; body?: string; meaning: string; severity: "info" | "watch" | "home" }
 interface Analysis { t: number; summary: string; notify: boolean; notify_text: string; items: Item[] }
 interface Intel {
@@ -31,6 +32,15 @@ const when = (t?: number | null) => {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 const SVC: Record<string, string> = { ssh: "SSH", telnet: "Telnet", http: "網頁", mcp: "AI 工具" };
+// 攻擊者像哪一種：[名稱, 一句話特徵, 顏色]
+const WHO: Record<Who["type"], [string, string, string]> = {
+  batch: ["批次", "固定清單，又快又規律，不看回應", "bg-slate-500"],
+  person: ["人", "間隔不規律、會停下來、會打錯字", "bg-blue-600"],
+  agent: ["AI agent", "看回應再決定，隔幾秒，指令工整", "bg-violet-500"],
+  hybrid: ["批次＋agent", "先大量猜密碼，進來後變得會應變", "bg-red-600"],
+  unknown: ["看不出來", "只連一下就走，或動作太少，不亂猜", "bg-muted-foreground/40"],
+};
+const SURE = { high: "很像", mid: "比較像", low: "" } as const;
 const TAG: Record<string, string> = { blde: "blocklist.de", ipsum: "IPsum", claude: "Claude 封鎖" };
 
 function Box({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
@@ -51,6 +61,50 @@ function Top({ items, empty = "還沒有資料" }: { items: Pair[]; empty?: stri
         <span className="shrink-0 tabular-nums text-muted-foreground">{n}</span>
       </li>
     )} />
+  );
+}
+
+/** 攻擊者像哪一種：一種一行（名稱、特徵、幾個 IP），點開看是哪些、為什麼這樣判斷 */
+function WhoBox({ who }: { who: Who[] }) {
+  const total = Math.max(1, who.reduce((a, w) => a + w.ips, 0));
+  return (
+    <Box title="攻擊者像哪一種（碰過誘餌的）">
+      <ul className="divide-y">
+        {who.map((w) => {
+          const [name, hint, color] = WHO[w.type];
+          const head = (
+            <span className="flex items-center gap-3">
+              <span className={cn("size-2.5 shrink-0 rounded-full", color)} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">{name}</span>
+                <span className="block text-sm text-muted-foreground">{hint}</span>
+              </span>
+              <span className="hidden h-2 w-28 shrink-0 overflow-hidden rounded-full bg-muted sm:block" aria-hidden><span className={cn("block h-full rounded-full", color)} style={{ width: `${(w.ips / total) * 100}%` }} /></span>
+              <span className="w-20 shrink-0 text-right whitespace-nowrap tabular-nums"><b>{w.ips}</b> <span className="text-xs text-muted-foreground">個 IP</span></span>
+            </span>
+          );
+          if (!w.ips || w.type === "unknown") return <li key={w.type} className="px-4 py-3 sm:px-5">{head}</li>;
+          return (
+            <li key={w.type}>
+              <details>
+                <summary className="cursor-pointer list-none px-4 py-3 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">{head}<span className="ml-5.5 text-xs text-primary">看是哪些、為什麼</span></summary>
+                <ul className="divide-y border-t bg-muted/30">
+                  {w.top.map((t) => (
+                    <li key={t.ip} className="px-4 py-2.5 text-sm sm:px-5">
+                      <span className="font-mono text-[13px]">{t.ip}</span>
+                      <span className="ml-2 text-xs text-muted-foreground">{[SURE[t.sure] && `${SURE[t.sure]}${name}`, t.country, t.org].filter(Boolean).join("・")}</span>
+                      <span className="block leading-relaxed">{t.why.join("；")}</span>
+                    </li>
+                  ))}
+                  {w.ips > w.top.length && <li className="px-4 py-2 text-xs text-muted-foreground sm:px-5">只列前 {w.top.length} 個，共 {w.ips} 個。</li>}
+                </ul>
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="border-t px-4 py-2.5 text-xs leading-relaxed text-muted-foreground sm:px-5">看時間間隔、有沒有看回應再行動、打的字來判斷，只是「比較像」，不是證據；厲害的對手可以假裝。只敲門、沒碰誘餌的不列。</p>
+    </Box>
   );
 }
 
@@ -146,6 +200,9 @@ export function IntelView() {
         </span>
       </div>
 
+      {/* 攻擊者像哪一種 */}
+      <WhoBox who={s.who} />
+
       {/* 地圖：誘餌和敲門的（真正 App 的那張在「外面的人」） */}
       <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} intel wide /></Suspense>
 
@@ -182,7 +239,7 @@ export function IntelView() {
             <More items={s.top} n={5} what="個" render={(t) => (
               <li key={t.ip} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
                 <span className="min-w-0 flex-1"><span className="block font-mono text-[13px]">{t.ip}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{[t.country, t.org, ...t.tags.map((x) => TAG[x] || x)].filter(Boolean).join("・")}</span></span>
+                  <span className="block truncate text-xs text-muted-foreground">{[t.who && t.who !== "unknown" && `像${WHO[t.who][0]}`, t.country, t.org, ...t.tags.map((x) => TAG[x] || x)].filter(Boolean).join("・")}</span></span>
               </li>
             )} />
           ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">還沒有資料</p>}
