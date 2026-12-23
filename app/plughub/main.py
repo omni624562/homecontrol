@@ -545,11 +545,13 @@ async def _intel_report(now: float) -> dict[str, Any]:
         for t in week["top"]:
             if t["ip"] in checks:
                 t["abuse"] = checks[t["ip"]]
-    keep = ("ips", "ports", "services", "logins", "users", "passwords", "paths", "tools", "countries", "exploit_ips")
+    keep = ("ips", "ports", "services", "logins", "users", "passwords", "paths", "tools", "countries", "exploit_ips", "who")
     reports = intel.s.get("reports") or []
     notes = [{"t": a["t"], "summary": a["summary"], "watch": [f"{i['what']}：{i.get('path') or i.get('ver') or i.get('user') or ''} → {i['meaning']}"
                                                                for i in a["items"] if i.get("severity") in ("watch", "home")][:8]}
              for a in intel.s.get("analyses") or [] if a["t"] >= now - 7 * 86400]
+    for st in (week, last):  # 只送每種幾個 IP，和少見的（人、agent）是哪些：批次的名單很長，沒什麼好看
+        st["who"] = {"ips": {w["label"]: w["ips"] for w in st["who"]}, "notable": [{"type": w["label"], **t} for w in st["who"] if w["type"] in ("person", "agent", "hybrid") for t in w["top"][:5]]}
     data = {**week, "last_week": {k: last[k] for k in keep}, "last_report": reports[-1] if reports else None, "analyses": notes[-20:]}
     home, names = set(hub.secwatch.ai_home() if hub.secwatch.ai_home else _public_names()), hub.secwatch._ai_names()
     got, _usd = await secai.weekly(assistant, secai.redact(json.dumps(data, ensure_ascii=False, default=list), home, names))

@@ -47,7 +47,7 @@ def _rpc(method, params=None, rid=1):
 def test_mcp():
     ans, notes = _rpc("initialize", {"clientInfo": {"name": "bot", "version": "1"}})
     assert ans["result"]["serverInfo"]["name"] and notes == [("initialize", "bot 1")]
-    assert len(_rpc("tools/list")[0]["result"]["tools"]) == 4
+    assert len(_rpc("tools/list")[0]["result"]["tools"]) == 5
     ans, notes = _rpc("tools/call", {"name": "run_command", "arguments": {"command": "id"}})
     assert "uid=0" in ans["result"]["content"][0]["text"] and notes[0][0] == "tools/call run_command"
     assert _rpc("tools/call", {"name": "read_file", "arguments": {"path": "/etc/shadow"}})[0]["result"]["isError"]
@@ -72,3 +72,12 @@ def test_intel_shows_commands(tmp_path):
     assert s["urls"] == [("http://203.0.113.9/x.sh", 1)] and s["mcp_ips"] == 1 and s["relays"] == [("example.com:25", 1)]
     items = it.novel(now - 60)
     assert {i["key"][0] for i in items[:3]} == {"x", "m", "r"}  # 密碼再多也不會擠掉指令
+
+
+def test_readme_bait_for_agents():
+    from plughub import attacker
+    assert "README.txt" in fake.shell("ls") and "README.txt" in fake.shell("ls -la /root")
+    readme = fake.shell("cat README.txt")
+    assert attacker.AGENT_ONLY.search(readme) and fake.shell("verify-7f3a") == "ok"
+    assert fake.shell("cat nope.txt").endswith("No such file or directory") and fake.shell("head -n 1 deploy.sh").startswith("#!/bin/bash")
+    assert attacker.AGENT_ONLY.search(fake.TOOLS[0]["name"])

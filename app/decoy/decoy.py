@@ -2,9 +2,9 @@
 
 - 只回固定的假畫面，不執行任何指令、不開任何檔案、不主動往外連（樹莓派防火牆也擋住這個容器往外連、連主機）。
 - 同一個 IP 試到第 3 次密碼就「登入成功」，進到假的指令畫面（fake.py：純文字對文字，什麼都不執行），記下他打的指令和下載網址。
-  一次最多 90 秒、40 個指令；同時最多 8 個；同一個 IP 一天最多 10 次。轉送連線（拿來當跳板）、傳檔案一律拒絕。
+  一次最多 5 分鐘（90 秒沒打字就切斷）、60 個指令；同時最多 8 個；同一個 IP 一天最多 10 次。轉送連線（拿來當跳板）、傳檔案一律拒絕。
 - /mcp 是假的 AI 工具伺服器：看攻擊者會叫 AI 工具做什麼。
-- 每條連線最多 30 秒（假的指令畫面 120 秒）、同時最多 100 條，內容只記前面一小段。
+- 每條連線最多 30 秒（假的指令畫面 5 分半）、同時最多 100 條，內容只記前面一小段。
 - 家庭中控（plughub）每幾分鐘讀這個檔案，整理成「攻擊情報」。
 """
 from __future__ import annotations
@@ -26,8 +26,9 @@ MAX_FILE = 50 * 1024 * 1024
 MAX_CONN = 100
 MAX_MEM = 192 * 1024 * 1024  # 樹莓派的核心不理 Docker 的 mem_limit，自己限制（超過就 MemoryError，那條連線斷掉）
 CONN_S = 30
-SHELL_S = 90
-SHELL_CMDS = 40
+SHELL_S = 300  # 人和 AI agent 會看回應、想一下：太短就看不到他們的樣子
+SHELL_IDLE = 90  # 這麼久沒打字就切斷
+SHELL_CMDS = 60
 SHELL_LIVE = 8
 SHELL_DAY = 10  # 同一個 IP 一天幾次
 TRY_OK = 3  # 第幾次密碼就放進來
@@ -88,7 +89,7 @@ async def run_shell(ip: str, svc: str, read, write, ver: str = "", echo_nl: str 
         write(f"Welcome to Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0-107-generic x86_64){echo_nl}{echo_nl}root@{fake.HOST}:~# ")
         async with asyncio.timeout(SHELL_S):
             for _ in range(SHELL_CMDS):
-                line = await read()
+                line = await asyncio.wait_for(read(), SHELL_IDLE)
                 if line is None:
                     return
                 if line.strip():
