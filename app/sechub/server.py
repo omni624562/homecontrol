@@ -327,6 +327,18 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         core.note("加了電腦", name=str(body.get("name"))[:30])
         return {**got, **machines_get()}
 
+    @app.post("/api/machines/rename")
+    def machines_rename(body: dict = Body(...)) -> dict[str, Any]:
+        """改名：{"id", "name"}。那台電腦上不用重裝。"""
+        try:
+            got = core.machines.rename(str(body.get("id") or ""), str(body.get("name") or ""))
+        except ValueError as err:
+            raise HTTPException(400, str(err)) from err
+        if not got:
+            raise HTTPException(404, "找不到這台")
+        core.note("電腦改名", name=got[1], old=got[0])
+        return machines_get()
+
     @app.post("/api/machines/remove")
     def machines_remove(body: dict = Body(...)) -> dict[str, Any]:
         name = core.machines.remove(str(body.get("id") or ""))

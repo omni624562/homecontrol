@@ -91,7 +91,10 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
             </dl>
           )}
           {kept.length > 0 && <ul className="space-y-1">{kept.map((t) => <li key={t.id} className="flex items-center gap-2 text-muted-foreground"><span className="min-w-0 flex-1">{t.title}（你說要用）</span><Button size="sm" variant="ghost" disabled={busy} onClick={() => post("/api/machines/keep", { id: m.id, item: t.id, on: false }, "好，再列出來")}>再列出來</Button></li>)}</ul>}
+          <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => { const n = prompt("這台要叫什麼？", m.name)?.trim(); if (n && n !== m.name) post("/api/machines/rename", { id: m.id, name: n }, `好，改叫 ${n}`); }}>改名</Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => { if (confirm(`不看 ${m.name} 了？記錄也會刪掉。那台電腦上的回報程式要另外拿掉（執行 remove）。`)) post("/api/machines/remove", { id: m.id }, "好，拿掉了"); }}>不看這台了</Button>
+          </div>
         </div>
       </details>
       {open.length > 0 && (
