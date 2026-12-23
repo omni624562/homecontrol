@@ -270,25 +270,26 @@ def test_linux_listed_only_where_open(tmp_path):
     now = time.time()
     r = kev.fixed_ranges(REUSEPORT)
     k.update([v("Linux", "Kernel", "CVE-2026-1000")], [], now)
-    pi, jet = ("樹莓派", "6.12.119+rpt-rpi-v8"), ("Jetson", "5.15.199-tegra")
-    assert k.want_fix(now) == ["CVE-2026-1000"]
-    assert [w["state"] for w in k.status(now, [pi, jet])["gear"][0]["where"]] == ["unknown", "unknown"]  # 還沒查到：照樣列
-    k.set_fix("CVE-2026-1000", r, now)
-    assert k.want_fix(now) == [] and k.want_fix(now + 8 * 86400) == ["CVE-2026-1000"]
+    H = lambda *x: {kev.LINUX: list(x)}  # noqa: E731
+    pi, jet = {"name": "樹莓派", "text": "6.12.119+rpt-rpi-v8"}, {"name": "Jetson", "text": "5.15.199-tegra"}
+    assert k.want_fix(now) == [("CVE-2026-1000", kev.LINUX)]
+    assert [w["state"] for w in k.status(now, H(pi, jet))["gear"][0]["where"]] == ["unknown", "unknown"]  # 還沒查到：照樣列
+    k.set_fix("CVE-2026-1000", {"r": r}, now)
+    assert k.want_fix(now) == [] and k.want_fix(now + 8 * 86400) == [("CVE-2026-1000", kev.LINUX)]
     k = kev.Kev(tmp_path)
-    assert k.status(now, [pi])["gear"] == [] and k.status(now, [pi])["clear"] == 1
-    w = k.status(now, [pi, jet])["gear"][0]["where"]
+    assert k.status(now, H(pi))["gear"] == [] and k.status(now, H(pi))["clear"] == 1
+    w = k.status(now, H(pi, jet))["gear"][0]["where"]
     assert [(x["name"], x["state"], x["need"]) for x in w] == [("樹莓派", "fixed", None), ("Jetson", "open", "5.15.210")]
     for c in ("CVE-2026-1001", "CVE-2026-1002"):
-        k.set_fix(c, r if c.endswith("1") else [], now)
+        k.set_fix(c, {"r": r if c.endswith("1") else []}, now)
     new = [v("Linux", "Kernel", c) for c in ("CVE-2026-1000", "CVE-2026-1001")]
-    assert k.update(new, [], now, [pi]) == []  # 都修好了：不吵
+    assert k.update(new, [], now, H(pi)) == []  # 都修好了：不吵
     k.s["seen"].remove("CVE-2026-1001")
-    n = k.update(new, [], now, [pi, jet])
+    n = k.update(new, [], now, H(pi, jet))
     assert len(n) == 1 and "Jetson" in n[0][0] and "5.15.210" in n[0][1] and "樹莓派" not in n[0][1]
-    assert len(k.update([*new, v("Linux", "Kernel", "CVE-2026-1002")], [], now, [pi])) == 1  # 看不出來的還是講
+    assert len(k.update([*new, v("Linux", "Kernel", "CVE-2026-1002")], [], now, H(pi))) == 1  # 看不出來的還是講
 
 
 def test_fetch_fix_only_takes_cve_ids(monkeypatch):
     monkeypatch.setattr(kev.urllib.request, "urlopen", lambda *a, **k: pytest.fail("不該連出去"))
-    assert kev.fetch_fix("../../x") == []
+    assert kev.fetch_fix("../../x") == {"b": []}

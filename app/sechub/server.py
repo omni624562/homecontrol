@@ -400,6 +400,18 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
     def kev_get() -> dict[str, Any]:
         return core.kev_status()
 
+    @app.post("/api/kev/version")
+    def kev_version(body: dict = Body(...)) -> dict[str, Any]:
+        """不會自己回答版本的 NAS，家人填：{"mac", "text"}。"""
+        mac = str(body.get("mac") or "")
+        if mac not in {d["mac"] for d in core.nas_devs()}:
+            raise HTTPException(404, "找不到這台")
+        try:
+            core.versions.type_in(mac, str(body.get("text") or "")[:80], time.time())
+        except ValueError as err:
+            raise HTTPException(400, str(err)) from err
+        return core.kev_status()
+
     @app.post("/api/kev/done")
     def kev_done(body: dict = Body(...)) -> dict[str, Any]:
         """處理好了：{"id", "on"}。"""

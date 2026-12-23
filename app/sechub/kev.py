@@ -4,7 +4,7 @@
 - gear 設備：路由器、插座、攝影機、NAS、交換器、Jetson、樹莓派上的服務。新的會通知
 - pc 電腦和手機：Windows、Android、Chrome… 幾乎每週都有，開著自動更新就好，只列出來、不通知
 型號對得上（例如 RT-AX86U）才說「就是你家的」；只有廠牌對得上的說「看一下型號」。
-Linux 核心：拿每台的版本跟 kernel.org 公布的「哪一版修好」比，每台都修好的不列、不通知。
+Linux、路由器、NAS：拿每台的版本（versions.py）跟公開的「哪一版修好」比，每台都修好的不列、不通知。
 """
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+from . import versions as vermod
 
 URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 EVERY = 86400
@@ -38,7 +40,8 @@ RULES: list[tuple[str, str, str, str, str]] = [
 ]
 
 
-LINUX = "樹莓派、Jetson 的 Linux"
+LINUX, NAS, ROUTER = "樹莓派、Jetson 的 Linux", "Synology NAS", "ASUS 路由器"
+CHECKED = (LINUX, NAS, ROUTER)  # 會比對版本的
 CVE_URL = "https://cveawg.mitre.org/api/cve/"
 FIX_KEEP = 7 * 86400  # 之後別的版本也可能補上修正：一星期重查一次
 
@@ -85,12 +88,31 @@ def judge(kernel: str | None, ranges: list[list[str]]) -> tuple[str, str | None]
     return "open", need
 
 
-def fetch_fix(cve: str) -> list[list[str]]:
+def judge_nvd(kernel: str | None, bad: list[list[Any]]) -> tuple[str, str | None]:
+    """舊的 CVE 沒有 kernel.org 的資料：用 NVD 的「哪些版本有問題」。"""
+    v = _ver(kernel)
+    if not v or not bad or re.match(r"\d+\.\d+\.0-\d", kernel or ""):
+        return "unknown", None
+    for a, b in bad:
+        if a <= list(v) < b:
+            return "open", ".".join(map(str, b))
+    return "fixed", None
+
+
+def fetch_fix(cve: str, gear: str = LINUX) -> dict[str, Any]:
+    """公開的「哪一版修好」。只送出 CVE 編號。r：kernel.org 的；b：有問題的範圍；u：沒說的範圍。"""
     if not re.fullmatch(r"CVE-\d{4}-\d{4,7}", cve):
-        return []
+        return {"b": []}
+    if gear == ROUTER:
+        return {"b": vermod.fetch_nvd(cve, "asus")}
     req = urllib.request.Request(CVE_URL + cve, headers={"User-Agent": "homehub-sechub"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return fixed_ranges(json.loads(r.read(3_000_000)))
+        d = json.loads(r.read(3_000_000))
+    if gear == NAS:
+        bad, unknown = vermod.dsm_ranges(d)
+        return {"b": bad, "u": unknown}
+    good = fixed_ranges(d)
+    return {"r": good, "b": [] if good else vermod.fetch_nvd(cve, "linux").get("linux_kernel") or []}
 
 
 def match(v: dict[str, Any], models: list[str]) -> dict[str, Any] | None:
@@ -132,38 +154,48 @@ class Kev:
         tmp.replace(self.path)
 
     # ---- Linux：每台修好了沒 ----
-    def want_fix(self, now: float, items: list[dict[str, Any]] | None = None) -> list[str]:
-        """還要去查「哪一版修好」的 CVE（一年內的 Linux 核心）。"""
+    def want_fix(self, now: float, items: list[dict[str, Any]] | None = None) -> list[tuple[str, str]]:
+        """還要去查「哪一版修好」的 CVE（一年內的）→ [(CVE, 哪一種)]。"""
         year = time.strftime("%Y-%m-%d", time.localtime(now - 365 * 86400))
-        ids = [i["id"] for i in (self.s["items"] if items is None else items) if i["gear"] == LINUX and str(i["added"]) >= year]
-        return [c for c in ids if now - (self.s["fix"].get(c) or {}).get("t", 0) > FIX_KEEP][:30]
+        ids = [(i["id"], i["gear"]) for i in (self.s["items"] if items is None else items) if i["gear"] in CHECKED and not i["others"] and str(i["added"]) >= year]
+        return [(c, g) for c, g in ids if now - (self.s["fix"].get(c) or {}).get("t", 0) > FIX_KEEP or "b" not in self.s["fix"][c]][:30]
 
-    def set_fix(self, cve: str, ranges: list[list[str]], now: float) -> None:
-        self.s["fix"][cve] = {"t": round(now), "r": ranges}
+    def set_fix(self, cve: str, fix: dict[str, Any], now: float) -> None:
+        self.s["fix"][cve] = {"t": round(now), "b": [], **fix}
         self.save()
 
-    def where(self, cve: str, hosts: list[tuple[str, str | None]]) -> list[dict[str, Any]]:
-        r = (self.s["fix"].get(cve) or {}).get("r") or []
-        return [{"name": n, "kernel": ".".join(map(str, _ver(k))) if _ver(k) else None, **dict(zip(("state", "need"), judge(k, r)))} for n, k in hosts]
+    def where(self, i: dict[str, Any], hosts: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+        """這個漏洞，每一台修好了沒。hosts：{哪一種: [{"name", "text", …}]}。"""
+        f, out = self.s["fix"].get(i["id"]) or {}, []
+        for h in hosts.get(i["gear"]) or [] if i["gear"] in CHECKED else []:
+            if i["gear"] == LINUX:
+                text = ".".join(map(str, _ver(h["text"]))) if _ver(h["text"]) else None
+                got = judge(h["text"], f["r"]) if f.get("r") else judge_nvd(h["text"], f.get("b") or [])
+            elif i["gear"] == NAS:
+                text, got = h["text"], vermod.judge_dsm(h.get("v"), f.get("b") or [], f.get("u") or [])
+            else:
+                text, got = h["text"], vermod.judge_router(h, i["id"], f.get("b") or {})
+            out.append({"name": h["name"], "ver": text, "state": got[0], "need": got[1]})
+        return out
 
-    def update(self, vulns: list[dict[str, Any]], models: list[str], now: float, hosts: list[tuple[str, str | None]] = ()) -> list[tuple[str, str, str]]:
+    def update(self, vulns: list[dict[str, Any]], models: list[str], now: float, hosts: dict[str, list[dict[str, Any]]] | None = None) -> list[tuple[str, str, str]]:
         """對一次；回傳要發的通知。第一次只列出來（都是以前的），不通知。"""
         items = [m for v in vulns if (m := match(v, models))]
         first = self.s["seen"] is None
         seen = set(self.s["seen"] or [])
         fresh = [] if first else [i for i in items if i["id"] not in seen and i["kind"] == "gear" and not i["others"]]
-        self.s.update(at=round(now), total=len(vulns), seen=sorted({i["id"] for i in items}), items=sorted(items, key=lambda i: str(i["added"]), reverse=True)[:150])
+        self.s.update(at=round(now), total=len(vulns), ids=sorted(str(v.get("cveID")) for v in vulns), seen=sorted({i["id"] for i in items}), items=sorted(items, key=lambda i: str(i["added"]), reverse=True)[:150])
         self.save()
         out = []
         for i in fresh:
-            w = self.where(i["id"], list(hosts)) if i["gear"] == LINUX else []
-            if w and all(x["state"] == "fixed" for x in w):
+            w = self.where(i, hosts or {})
+            if w and all(x["state"] in ("fixed", "other") for x in w):
                 continue
             if len(out) == 3:
                 break
             if any(x["state"] == "open" for x in w):
-                names = "、".join(f"{x['name']}（{x['kernel']}{'，要 ' + x['need'] + ' 以上' if x['need'] else ''}）" for x in w if x["state"] == "open")
-                out.append((f"Linux 有正在被攻擊的漏洞，{next(x['name'] for x in w if x['state'] == 'open')} 還沒修", f"{i['id']}：{names}。有更新就更新；廠商還沒出的話先等。細節在資安中心「家裡的裝置」。", "high"))
+                names = "、".join(f"{x['name']}（{x['ver']}{'，要 ' + x['need'] + ' 以上' if x['need'] else ''}）" for x in w if x["state"] == "open")
+                out.append((f"正在被攻擊的漏洞，{next(x['name'] for x in w if x['state'] == 'open')} 還沒修", f"{i['id']}：{names}。有更新就更新；廠商還沒出的話先等。細節在資安中心「家裡的裝置」。", "high"))
                 continue
             head = f"你家的 {i['model']} 有正在被攻擊的漏洞" if i["model"] else f"{i['gear']}有正在被攻擊的漏洞"
             out.append((head, f"{i['id']}（{i['product']}）。" + ("到它的管理頁更新韌體；還沒有更新的話，先不要讓它從外面連得到。" if i["model"] else "看一下家裡的型號和版本有沒有在裡面，有更新就更新。") + "細節在資安中心「家裡的裝置」。",
@@ -177,16 +209,16 @@ class Kev:
         self.save()
         return True
 
-    def status(self, now: float | None = None, hosts: list[tuple[str, str | None]] = ()) -> dict[str, Any]:
+    def status(self, now: float | None = None, hosts: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
         now = now or time.time()
         year = time.strftime("%Y-%m-%d", time.localtime(now - 365 * 86400))
         items = [{**i, "done": i["id"] in self.s["done"]} for i in self.s["items"]]
         gear = [i for i in items if i["kind"] == "gear" and (i["model"] or not i["others"])]  # 講明是別的型號的不列
         show = [i for i in gear if i["model"] or str(i["added"]) >= year]
         for i in show:
-            if i["gear"] == LINUX and hosts:
-                i["where"] = self.where(i["id"], list(hosts))
-        clear = [i for i in show if i.get("where") and all(x["state"] == "fixed" for x in i["where"])]
-        return {"at": self.s["at"] or None, "total": self.s["total"], "gear": [i for i in show if i not in clear], "clear": len(clear),
+            if w := self.where(i, hosts or {}):
+                i["where"] = w
+        clear = [i for i in show if i.get("where") and all(x["state"] in ("fixed", "other") for x in i["where"])]
+        return {"at": self.s["at"] or None, "hosts": [{k: h.get(k) for k in ("name", "model", "text", "src", "t", "new", "mac")} for hs in (hosts or {}).values() for h in hs], "total": self.s["total"], "gear": [i for i in show if i not in clear], "clear": len(clear),
                 "pc": [i for i in items if i["kind"] == "pc" and str(i["added"]) >= time.strftime("%Y-%m-%d", time.localtime(now - 30 * 86400))],
                 "old": len([i for i in gear if not i["model"] and str(i["added"]) < year])}
