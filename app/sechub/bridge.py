@@ -92,9 +92,9 @@ class Bridge:
                 _LOGGER.info("%s", err)
         return self.ctx
 
-    def notify(self, title: str, text: str, level: str = "default") -> None:
+    def notify(self, title: str, text: str, level: str = "default", tab: str = "story") -> None:
         """請家庭中控推播；送不出去就先記著（flush 會再試），不會因為家庭中控在重開就漏掉。"""
-        self.pending = [*self.pending, {"title": title, "text": text, "level": level, "t": round(time.time())}][-PENDING_MAX:]
+        self.pending = [*self.pending, {"title": title, "text": text, "level": level, "tab": tab, "t": round(time.time())}][-PENDING_MAX:]
         self.save()
         self.flush()
 

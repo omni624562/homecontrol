@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 _LOGGER = logging.getLogger(__name__)
 LINE_API = "https://api.line.me/v2/bot"
+SEC = "🛡 資安中心｜"  # 資安中心的通知：標題都這樣開頭（LINE 和推播），跟家裡的事分得開
 _MARK = {"high": "❗ ", "urgent": "🚨 "}
 
 
@@ -130,6 +131,15 @@ class Notifier:
         return out
 
     # ---- 送出 ----
+    def _name(self, title: str) -> str:
+        """是資安中心的就在標題前面寫明。"""
+        return SEC + title if getattr(self._mark, "v", (None, None))[0] == "sec" and not title.startswith(SEC) else title
+
+    def sec(self, title: str, message: str, priority: str = "default", tab: str = "story") -> None:
+        """資安中心的通知（tab：點了打開它的哪一頁）。"""
+        self.mark("sec", tab)
+        self.send(title, message, priority)
+
     def _count(self, title: str) -> None:
         if self.on_send:
             try:
@@ -139,16 +149,18 @@ class Notifier:
 
     def send(self, title: str, message: str, priority: str = "default") -> None:
         """可以從任何執行緒呼叫（垃圾車、停水停電是在背景執行緒裡查的）。"""
-        _LOGGER.info("通知：%s｜%s", title, message)
         self._count(title)
+        title = self._name(title)
+        _LOGGER.info("通知：%s｜%s", title, message)
         self._fan(title, message, priority)
         if self._token() and self.line_on():
             threading.Thread(target=self._push, args=(title, message, priority), daemon=True).start()
 
     def send_sync(self, title: str, message: str, priority: str = "high") -> None:
         """在這個執行緒裡送完才回來（程式馬上要結束時用）。"""
-        _LOGGER.info("通知：%s｜%s", title, message)
         self._count(title)
+        title = self._name(title)
+        _LOGGER.info("通知：%s｜%s", title, message)
         self._fan(title, message, priority)
         if self._token() and self.line_on():
             self._push(title, message, priority)

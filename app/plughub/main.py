@@ -162,7 +162,7 @@ async def _guard_judge(title: str, text: str) -> None:
         _LOGGER.warning("Claude 判讀連線紀錄失敗：%s", err)
         guard.ai_last = {"t": round(time.time()), "error": str(err)[:200] or type(err).__name__}
     guard.save(force=True)
-    hub.notifier.send(title, text + (f"\nClaude 判讀：{note}" if note else ""))
+    hub.notifier.sec(title, text + (f"\nClaude 判讀：{note}" if note else ""))
 
 
 def _guard_notify(title: str, text: str) -> None:
@@ -171,7 +171,7 @@ def _guard_notify(title: str, text: str) -> None:
         _guard_tasks.add(fut)
         fut.add_done_callback(_guard_tasks.discard)
         return
-    hub.notifier.send(title, text)
+    hub.notifier.sec(title, text)
 
 
 async def _guard_lookup(ip: str) -> dict[str, Any]:
@@ -480,7 +480,7 @@ def _ai_unblock(ip: str) -> None:
             await asyncio.to_thread(sec.json, "POST", "/api/bridge/ai-unblock", {"ip": ip}, 60)
         except secbridgemod.SecDown as err:
             _LOGGER.warning("沒有解除 %s：%s", ip, err)
-            hub.notifier.send("沒有解除封鎖", f"資安中心現在連不上，{ip} 還封著。等它恢復後，到資安中心「自動防禦」按「解除」。")
+            hub.notifier.sec("沒有解除封鎖", f"資安中心現在連不上，{ip} 還封著。等它恢復後，到資安中心「自動防禦」按「解除」。", tab="fw")
     hub._spawn(go())
 
 
@@ -1090,8 +1090,9 @@ async def devices_patch(dev_id: str, request: Request, body: dict = Body(...)) -
         for r in subs:
             if body["push"]:
                 r.pop("push_off", None)
-                if not r.get("push_cats"):  # 從沒選過要收哪幾類：全部都收（門口和攝影機要能看攝影機）
-                    r["push_cats"] = [c for c in PUSH_CATS if c not in PUSH_NEED_VIEW or set(d["ids"]) & set(hub.cameras.viewers)]
+                if not r.get("push_cats"):  # 從沒選過要收哪幾類：家裡的全部都收（門口和攝影機要能看攝影機）；資安中心的要自己開，最緊急的還是會收到
+                    r["push_cats"] = [c for c in PUSH_CATS if c != "sec" and (c not in PUSH_NEED_VIEW or set(d["ids"]) & set(hub.cameras.viewers))]
+                    r["push_split"] = True
             else:
                 r["push_off"] = True
         auth.save()
@@ -1330,13 +1331,17 @@ PUSH_CATS: dict[str, tuple[str, str]] = {
     "urgent": ("緊急", "跌倒、警報聲、沒人在家卻有人進門、高風險電器關不掉"),
     "door": ("門口和攝影機", "有人來、陌生人、訪客、偵測到的事"),
     "family": ("家人動態", "家人回家、要出門了"),
-    "other": ("其他通知", "垃圾車、天氣、插座和安全提醒、每週摘要：原本只有 LINE 收的"),
+    "other": ("其他通知", "垃圾車、天氣、插座提醒、每週摘要：原本只有 LINE 收的"),
+    "sec": ("資安中心", "攻擊、可疑的裝置、網路監測：盾牌圖示，標題有「資安中心」。最緊急的，開著「緊急」也會收到"),
 }
+SEC_TABS = {"home", "story", "inside", "intel", "fw", "net", "vault", "drill"}
 PUSH_NEED_VIEW = {"door"}  # 這幾類跟攝影機畫面有關：只有可以看攝影機的裝置才收
 
 
 def push_cat(title: str, priority: str, cat: str | None) -> str | None:
     """這則通知算哪一類。重要程度是 urgent、或標題有警示符號的，一律算緊急。"""
+    if cat == "sec":
+        return "sec"  # 資安中心的自己一類，不混進家裡的緊急通知
     if priority == "urgent" or title.lstrip().startswith(("⚠️", "🔥")):
         return "urgent"
     return cat if cat in PUSH_CATS else "other"  # 沒分類的（原本只送 LINE 的）都算「其他通知」
@@ -1360,14 +1365,30 @@ def _push_fanout(title: str, message: str, priority: str, cat: str | None, link:
     viewers = set(hub.cameras.viewers)
     payload = {"title": title, "body": message[:300], "url": link or "/", "tag": f"{cat}:{title[:40]}",
                "actions": [{"action": "open", "title": "看錄影" if link and "/clip/" in link else "打開"}]}
+    want = {cat}
+    if cat == "sec":  # 點了開資安中心的那一頁；在外面打不開，就開家庭中控的說明頁
+        payload.update(url="/#security", sec=f"#{link if link in SEC_TABS else 'story'}", actions=[{"action": "open", "title": "打開資安中心"}])
+        want |= {"urgent"} if priority == "urgent" else set()
     for d in list(auth.devices):
-        if not d.get("push") or d.get("push_off") or cat not in (d.get("push_cats") or []):
+        if not d.get("push") or d.get("push_off") or not want & set(d.get("push_cats") or []):
             continue
         if cat in PUSH_NEED_VIEW and not (_same(d["id"]) & viewers):
             continue
         threading.Thread(target=_push_one, args=(d, payload), daemon=True).start()
 
 
+def _split_sec() -> None:
+    """2026-12-23 以前資安的通知算在「其他通知」裡：收「其他」的裝置，資安中心這一類也先開著（只做一次，之後家人自己關）。"""
+    todo = [d for d in auth.devices if d.get("push_cats") and not d.get("push_split")]
+    for d in todo:
+        d["push_split"] = True
+        if "other" in d["push_cats"] and "sec" not in d["push_cats"]:
+            d["push_cats"] = [*d["push_cats"], "sec"]
+    if todo:
+        auth.save()
+
+
+_split_sec()
 hub.notifier.listeners.append(_push_fanout)
 hub.notifier.covered = lambda: any(d.get("push") and not d.get("push_off") and "other" in (d.get("push_cats") or []) for d in auth.devices)
 hub.notifier.line_on = lambda: (store.data["settings"].get("notify") or {}).get("line", True) is not False
@@ -1414,6 +1435,7 @@ def push_put(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     if any(c in PUSH_NEED_VIEW for c in cats) and not _can_view(request):
         raise HTTPException(403, "這一類跟攝影機有關，只有可以看攝影機的裝置才能收")
     device["push_cats"] = cats
+    device["push_split"] = True
     auth.save()
     _note_mobile(device, request, body)
     return _push_info(request)
@@ -1677,7 +1699,8 @@ async def bridge_check(request: Request, body: dict = Body(...)) -> dict[str, An
 async def bridge_notify(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     _bridge_only(request)
     level = body.get("level") if body.get("level") in ("default", "high", "urgent") else "default"
-    hub.notifier.send(str(body.get("title") or "")[:120], str(body.get("text") or "")[:1000], level)
+    tab = body.get("tab") if body.get("tab") in SEC_TABS else "story"
+    hub.notifier.sec(str(body.get("title") or "")[:120], str(body.get("text") or "")[:1000], level, tab)
     return {"ok": True}
 
 

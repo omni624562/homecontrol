@@ -715,7 +715,7 @@ class NetWatch:
             seen.add(cid)
             g = GROUPS.get(c["group"], "")
             if st == "info":
-                self.hub.notifier.send(f"{c['label']}更新了", f"{c['detail']}。其他設定都重新檢查過了，有被改掉的會另外通知。")
+                self.hub.notifier.sec(f"{c['label']}更新了", f"{c['detail']}。其他設定都重新檢查過了，有被改掉的會另外通知。", tab="net")
                 base[cid] = c["value"]
                 continue
             if st in ("bad", "drift"):
@@ -723,13 +723,13 @@ class NetWatch:
                 if cid not in notified and streak[cid] >= NOTIFY_AFTER:
                     notified[cid] = time.time()
                     if st == "drift":
-                        self.hub.notifier.send(f"設定被改了：{c['label']}", f"{g}：{c['detail']}。如果是你改的，到 App 的網路頁按「這是我改的」。", "high")
+                        self.hub.notifier.sec(f"設定被改了：{c['label']}", f"{g}：{c['detail']}。如果是你改的，到資安中心「網路監測」按「這是我改的」。", "high", "net")
                     else:
-                        self.hub.notifier.send(f"網路監測：{c['label']}", f"{g}：{c['detail']}", "high")
+                        self.hub.notifier.sec(f"網路監測：{c['label']}", f"{g}：{c['detail']}", "high", "net")
                 continue
             streak.pop(cid, None)
             if st == "ok" and notified.pop(cid, None):
-                self.hub.notifier.send(f"恢復正常：{c['label']}", f"{g}：{c['detail']}")
+                self.hub.notifier.sec(f"恢復正常：{c['label']}", f"{g}：{c['detail']}", tab="net")
         # 已經不在清單上的項目（例如 DNS 查詢暴增的那天過了）：不用通知恢復，直接忘掉
         for cid in [x for x in notified if x not in seen]:
             notified.pop(cid)

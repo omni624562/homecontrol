@@ -148,7 +148,7 @@ def test_dns_packet_shape():
 
 def _watch(tmp_path):
     sent = []
-    hub = SimpleNamespace(notifier=SimpleNamespace(send=lambda t, m, p="default": sent.append(t)))
+    hub = SimpleNamespace(notifier=SimpleNamespace(send=lambda t, m, p="default": sent.append(t), sec=lambda t, m, p="default", tab="": sent.append(t)))
     return nw.NetWatch(hub, tmp_path), sent
 
 
@@ -250,7 +250,7 @@ def test_quality_check_hidden_when_wan_down():
 
 def test_quality_bad_notifies_after_two(tmp_path):
     sent = []
-    hub = SimpleNamespace(notifier=SimpleNamespace(send=lambda *a: sent.append(a)))
+    hub = SimpleNamespace(notifier=SimpleNamespace(send=lambda *a: sent.append(a), sec=lambda *a, **k: sent.append(a)))
     w = nw.NetWatch(hub, tmp_path)
     bad = nw.quality(_lat(3, ploss=0.1), NOW)
     w._notify([bad])
