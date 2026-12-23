@@ -36,9 +36,10 @@ interface Overview {
 }
 
 // 錄影在家庭中控：從這裡點要連過去那邊
-const HUB_PORT = 8443;
-setHub(`https://${location.hostname}:${HUB_PORT}/`);
-const appUrl = (port: number, hash = "") => `https://${location.hostname}:${port}/${hash}`;
+// 用家裡的 IP 打開是 8443；用網址（路由器轉送）打開是 9443，那裡的 8443 是路由器自己的管理頁
+const HUB_PORT = /^[\d.]+$|^\[|^localhost$|\.local$/.test(location.hostname) ? 8443 : 9443;
+const appUrl = `https://${location.hostname}:${HUB_PORT}/`;
+setHub(appUrl);
 
 export function SecApp() {
   const [auth, setAuth] = useState<Auth | "down" | null>(null);
@@ -62,7 +63,7 @@ export function SecApp() {
         {auth === "down" ? <><p className="text-muted-foreground">現在連不上，等一下再試。</p><Button onClick={check}>再試一次</Button></> : (
           <>
             <p className="text-muted-foreground">用家庭中控的登入。先在這台裝置打開家庭中控登入，再回來這裡。</p>
-            <Button asChild><a href={appUrl(auth.app_port)} target="_blank" rel="noreferrer">打開家庭中控<ArrowUpRight /></a></Button>
+            <Button asChild><a href={appUrl} target="_blank" rel="noreferrer">打開家庭中控<ArrowUpRight /></a></Button>
           </>
         )}
       </main>
@@ -73,7 +74,7 @@ export function SecApp() {
       <header className="sticky top-0 z-20 border-b bg-neutral-50/90 backdrop-blur-md dark:bg-background/90">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 px-4 pt-[env(safe-area-inset-top)] sm:px-6">
           <a href="#home" className="flex items-center gap-2 py-3 text-lg font-bold"><img src="/icon.svg" alt="" className="size-7" />資安中心</a>
-          <a href={appUrl(auth.app_port)} className="ml-auto flex items-center gap-1 py-3 text-sm text-muted-foreground hover:text-foreground sm:order-last">家庭中控<ArrowUpRight className="size-4" aria-hidden /></a>
+          <a href={appUrl} className="ml-auto flex items-center gap-1 py-3 text-sm text-muted-foreground hover:text-foreground sm:order-last">家庭中控<ArrowUpRight className="size-4" aria-hidden /></a>
           <nav className="-mx-2 grid w-[calc(100%+1rem)] grid-cols-8 sm:mx-0 sm:flex sm:w-auto sm:gap-1" aria-label="頁面">
             {TABS.map(([t, label, short, I]) => (
               <a key={t} href={`#${t}`} aria-current={tab === t ? "page" : undefined}
