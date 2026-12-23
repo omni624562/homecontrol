@@ -9,6 +9,7 @@ import ipaddress
 import json
 import logging
 import os
+import platform
 import shutil
 import threading
 import time
@@ -387,9 +388,24 @@ class Core:
         return n
 
     async def kev_update(self, now: float) -> None:
-        vulns = await asyncio.to_thread(kevmod.fetch)
-        for title, text, level in self.kev.update(vulns, self.ctx.get("models") or [], now):
+        vulns, models = await asyncio.to_thread(kevmod.fetch), self.ctx.get("models") or []
+        await self.kev_fixes(now, [m for v in vulns if (m := kevmod.match(v, models))])  # 先知道哪一版修好，才決定要不要通知
+        for title, text, level in self.kev.update(vulns, models, now, self.kernels()):
             await asyncio.to_thread(self.bridge.notify, title, text, level)
+
+    async def kev_fixes(self, now: float, items: list[dict[str, Any]] | None = None) -> None:
+        for cve in self.kev.want_fix(now, items):
+            try:
+                self.kev.set_fix(cve, await asyncio.to_thread(kevmod.fetch_fix, cve), now)
+            except (OSError, ValueError) as err:
+                _LOGGER.info("查 %s 哪一版修好：%s", cve, err)  # 這次當成看不出來，下次再查
+
+    def kernels(self) -> list[tuple[str, str | None]]:
+        """家裡的 Linux：樹莓派（容器裡看到的就是它的核心）和自己回報的。"""
+        return [("樹莓派", platform.release()), *((m["name"], m["facts"].get("kernel")) for m in self.machines.status(time.time()) if m["os"] == "linux" and m["at"])]
+
+    def kev_status(self) -> dict[str, Any]:
+        return self.kev.status(None, self.kernels())
 
     # ---- 證據保險箱 ----
     def note(self, what: str, **kw: Any) -> None:
@@ -671,6 +687,8 @@ class Core:
             await step("驗證據", 7200, lambda: asyncio.to_thread(self.vault_check))
         if now - self.kev.s["at"] >= kevmod.EVERY:
             await step("正在被攻擊的漏洞", 3600, lambda: self.kev_update(now))
+        if self.kev.want_fix(now):
+            await step("哪一版修好", 3600, lambda: self.kev_fixes(now))
         await step("對誘餌", 600, lambda: asyncio.to_thread(self.explain_decoy, now))
         await step("電腦回報", 300, lambda: asyncio.to_thread(self.machine_silent, now))
         last = self.drill.s["runs"][-1]["t"] if self.drill.s["runs"] else None

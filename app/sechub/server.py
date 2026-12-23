@@ -398,14 +398,14 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
 
     @app.get("/api/kev")
     def kev_get() -> dict[str, Any]:
-        return core.kev.status()
+        return core.kev_status()
 
     @app.post("/api/kev/done")
     def kev_done(body: dict = Body(...)) -> dict[str, Any]:
         """處理好了：{"id", "on"}。"""
         if not core.kev.ack(str(body.get("id") or ""), bool(body.get("on", True))):
             raise HTTPException(404, "找不到這一筆")
-        return core.kev.status()
+        return core.kev_status()
 
     # ---- 監測：資料是家庭中控收的（跟插座、樹莓派、路由器綁在一起），這裡原樣拿來看 ----
     # 路徑（{ip} 要是一個 IP）→ 可以帶的參數
