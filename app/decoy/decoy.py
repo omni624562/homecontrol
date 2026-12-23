@@ -97,9 +97,9 @@ async def run_shell(ip: str, svc: str, read, write, ver: str = "", echo_nl: str 
                     if line.strip() in ("exit", "logout", "quit"):
                         return
                     await asyncio.sleep(0.2)
-                    out = fake.shell(line)
+                    out = fake.shell_raw(line)
                     if out:
-                        write(out.replace("\n", echo_nl) + echo_nl)
+                        write(out.replace("\n", echo_nl))
                 write(f"root@{fake.HOST}:~# ")
     except TimeoutError:
         pass
@@ -289,8 +289,7 @@ async def ssh_session(p: asyncssh.SSHServerProcess) -> None:
             return
         if p.command is not None:  # ssh 主機 "指令"
             log_cmd(ip, "ssh", p.command, ver)
-            out = fake.shell(p.command)
-            p.stdout.write(out + "\n" if out else "")
+            p.stdout.write(fake.shell_raw(p.command))
             return
 
         async def read() -> str | None:
