@@ -449,8 +449,7 @@ class SecWatch:
         self.s["findings"] = (self.s["findings"] + [f])[-FIND_KEEP:]
         _LOGGER.info("安全巡查：%s・%s", title, detail)
         if self.s["notify"].get(kind) and not bg:
-            if link:
-                self.hub.notifier.mark("door", link)
+            self.hub.notifier.mark(*(("door", link) if link else ("sec", "inside" if kind in ("cve", "ports") else "story")))  # 攝影機看到的算門口
             self.hub.notifier.send(title, f"{detail}・位置：{where}" if where else detail, priority)
         self.save()
         return True

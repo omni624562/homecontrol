@@ -204,7 +204,7 @@ class Core:
             else:
                 title = f"Jetson 想往外連不准的埠：{name}"
                 text = f"{name} 想連 {dst}{port}，路由器已經擋下（{g['n']} 次）。Jetson 只准連 80/443/22，之前被裝過挖礦程式，請檢查是什麼程式在連。"
-            await asyncio.to_thread(self.bridge.notify, title, text, "high")
+            await asyncio.to_thread(self.bridge.notify, title, text, "high", "fw")
         return groups
 
     # ---- 家裡的誘餌 ----
@@ -241,7 +241,7 @@ class Core:
             await asyncio.to_thread(self.vault.add, [{"src": "機器的習慣", **{k: v for k, v in e.items() if k != "id"}} for e in events])
         for title, text, level in self.habits.notes(events, now):
             _LOGGER.warning("機器的習慣：%s｜%s", title, text)
-            await asyncio.to_thread(self.bridge.notify, title, text, level)
+            await asyncio.to_thread(self.bridge.notify, title, text, level, "inside")
 
     async def habits_sites(self, now: float) -> None:
         """AdGuard 每小時整理的：有新的才看。IP 會換人的（不是固定發的）不看，不然會把手機查的算到機器上。"""
@@ -302,7 +302,7 @@ class Core:
         bad = [x["label"] for x in r["rows"] if x["ok"] is False]
         self.note("演習", ok=not bad, bad=bad)
         if bad:
-            await asyncio.to_thread(self.bridge.notify, "演習有沒過的", f"{'、'.join(bad)}。到資安中心「練習」看是哪裡。", "high")
+            await asyncio.to_thread(self.bridge.notify, "演習有沒過的", f"{'、'.join(bad)}。到資安中心「練習」看是哪裡。", "high", "drill")
         return r
 
     # ---- 事件（串起來看）----
@@ -394,7 +394,7 @@ class Core:
         vulns, models = await asyncio.to_thread(kevmod.fetch), self.ctx.get("models") or []
         await self.kev_fixes(now, [m for v in vulns if (m := kevmod.match(v, models))])  # 先知道哪一版修好，才決定要不要通知
         for title, text, level in self.kev.update(vulns, models, now, self.gear_hosts()):
-            await asyncio.to_thread(self.bridge.notify, title, text, level)
+            await asyncio.to_thread(self.bridge.notify, title, text, level, "inside")
 
     async def kev_fixes(self, now: float, items: list[dict[str, Any]] | None = None) -> None:
         for n, (cve, gear) in enumerate(self.kev.want_fix(now, items)):
@@ -443,7 +443,7 @@ class Core:
         except BridgeError as err:
             _LOGGER.info("NAS 的版本等下次再給家庭中控：%s", err)
         for title, text, level in notes:
-            await asyncio.to_thread(self.bridge.notify, title, text, level)
+            await asyncio.to_thread(self.bridge.notify, title, text, level, "inside")
 
     def tell_nas(self) -> None:
         """NAS 的版本告訴家庭中控（安全分數用）。"""
@@ -504,7 +504,7 @@ class Core:
         ver = self.vault.restart(day)
         self.vault.put("alarm", {"t": round(time.time()), "name": name, "why": why})
         self.note("NAS 上的證據被動過", file=name, why=why)
-        self.bridge.notify("NAS 上的證據被動過", f"{name}：{why}。已經另外寫一份完整的（第 {ver} 份），原本的留著。如果不是你自己刪或改的，要查是誰能碰 NAS。", "urgent")
+        self.bridge.notify("NAS 上的證據被動過", f"{name}：{why}。已經另外寫一份完整的（第 {ver} 份），原本的留著。如果不是你自己刪或改的，要查是誰能碰 NAS。", "urgent", "vault")
 
     def vault_check(self, days: int = 7) -> dict[str, Any]:
         """驗封條，再把 NAS 上最近幾天的檔案跟手上的比一次。"""
@@ -514,7 +514,7 @@ class Core:
     def _vault_check(self, days: int) -> dict[str, Any]:
         v = self.vault.verify()
         if not v["ok"]:
-            self.bridge.notify("證據的封條對不起來", f"樹莓派上第 {v['bad']} 筆紀錄被改過或少了。NAS 上的那份可以拿來比。", "urgent")
+            self.bridge.notify("證據的封條對不起來", f"樹莓派上第 {v['bad']} 筆紀錄被改過或少了。NAS 上的那份可以拿來比。", "urgent", "vault")
         bad = 0
         for day in self.vault.days(days):
             want = self.vault.expect(day)
@@ -623,7 +623,7 @@ class Core:
         self.intel.add_analysis(rec)
         self.intel.mark_seen(i["key"] for i in items)
         if got["notify"] and got["notify_text"]:
-            await asyncio.to_thread(self.bridge.notify, "攻擊情報：有衝著家裡設備的手法", got["notify_text"] + "（細節在資安中心「攻擊情報」）", "high")
+            await asyncio.to_thread(self.bridge.notify, "攻擊情報：有衝著家裡設備的手法", got["notify_text"] + "（細節在資安中心「攻擊情報」）", "high", "intel")
         return rec
 
     def report_due(self, now: float) -> bool:

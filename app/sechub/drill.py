@@ -159,7 +159,7 @@ class Drill:
         return True, f"{len(ms)} 台都有回報"
 
     async def _notify(self, core: Core) -> tuple[bool | None, str]:
-        await asyncio.to_thread(core.bridge.notify, "演習：這是測試通知", "資安中心每月演習。看到這則就代表警告到得了你的手機，到資安中心「練習」按「有收到」。不用做別的。", "high")
+        await asyncio.to_thread(core.bridge.notify, "演習：這是測試通知", "資安中心每月演習。看到這則就代表警告到得了你的手機，到資安中心「練習」按「有收到」。不用做別的。", "high", "drill")
         return (False, "送不出去，先記著") if core.bridge.pending else (True, "送出去了")
 
     async def run(self, core: Core, now: float) -> dict[str, Any]:

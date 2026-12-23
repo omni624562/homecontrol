@@ -82,6 +82,8 @@ export function NotifyOverview({ state }: { state: HubState }) {
       <Row label="排程沒做完" hint="插座連不上、排程沒執行到，連回來補做" pill="always" href="#schedule" />
       <Group title="網路" />
       <Row label="外網、Wi-Fi、基地台斷線" hint="斷了、恢復了各講一次" pill="always" href={secUrl("net")} />
+      <Group title="資安中心（盾牌圖示，標題有「資安中心」）" />
+      <Row label="攻擊和可疑的裝置" hint="有裝置碰了誘餌、連到攻擊者、電腦多了帳號或挖礦程式、正在被攻擊的漏洞" pill="always" href={secUrl("story")} />
       <Row label="路由器設定被改、網路監測" hint="跟記下來的基準不一樣、憑證快到期之類" pill="always" href={secUrl("net")} />
       <Group title="生活" />
       <Row label="垃圾車快到了" hint="剩 3 站時" pill={onOff(!!L?.garbage_notify)} href="#life" />

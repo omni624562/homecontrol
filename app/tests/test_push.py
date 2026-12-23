@@ -218,7 +218,7 @@ def test_notify_reaches_only_devices_that_chose_the_category(mod, monkeypatch):
     other["push"] = b2.sub
     mod.hub.cameras.viewers = [dev["id"]]
     info = home.get("/api/push").json()
-    assert info["cats"] == [] and [c["id"] for c in info["all"]] == ["urgent", "door", "family", "other"] and not any(c["locked"] for c in info["all"])
+    assert info["cats"] == [] and [c["id"] for c in info["all"]] == ["urgent", "door", "family", "other", "sec"] and not any(c["locked"] for c in info["all"])
     assert home.put("/api/push", json={"cats": ["door", "urgent", "nope"]}).json()["cats"] == ["urgent", "door"]
     other["push_cats"] = ["urgent", "door"]  # 客人的手機沒有看攝影機的權限
 
