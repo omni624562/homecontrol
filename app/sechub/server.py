@@ -16,7 +16,7 @@ import ssl
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -263,6 +263,29 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         core.habits.watch(mac, bool(body.get("on")))
         return habits_get()
 
+    @app.get("/api/stories")
+    async def stories() -> dict[str, Any]:
+        """串起來的事件：誰、試了什麼、被什麼擋下、要不要處理。"""
+        try:
+            got = await asyncio.to_thread(core.stories, None, True)
+        except (BridgeError, ValueError) as err:
+            raise HTTPException(503, f"現在串不起來：{err}") from err
+        return {"stories": got[:80], "days": 14}
+
+    @app.post("/api/stories/close")
+    async def stories_close(body: dict = Body(...)) -> dict[str, Any]:
+        """處理好了：{"key", "on"}。之後又有新的動作會再打開。"""
+        key = str(body.get("key") or "")[:120]
+        try:
+            m = next((m for m in await asyncio.to_thread(core.stories) if m["key"] == key), None)
+        except (BridgeError, ValueError) as err:
+            raise HTTPException(503, f"現在串不起來：{err}") from err
+        if not m:
+            raise HTTPException(404, "找不到這一件，重新整理再試")
+        core.story.close(m, bool(body.get("on", True)), time.time())
+        core.note("事件處理好了" if body.get("on", True) else "事件重新打開", key=key)
+        return await stories()
+
     @app.get("/api/kev")
     def kev_get() -> dict[str, Any]:
         return core.kev.status()
@@ -275,21 +298,24 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         return core.kev.status()
 
     # ---- 監測：資料是家庭中控收的（跟插座、樹莓派、路由器綁在一起），這裡原樣拿來看 ----
-    SHOW = {"GET": {"/api/netwatch", "/api/secwatch", "/api/dnsflow"},
-            "POST": {"/api/netwatch/check", "/api/netwatch/accept", "/api/netwatch/speedtest", "/api/secwatch/run", "/api/secwatch/nas"}}
+    SHOW = {"GET": {"/api/netwatch", "/api/secwatch", "/api/dnsflow", "/api/evidence", "/api/secwatch/notes"},
+            "POST": {"/api/netwatch/check", "/api/netwatch/accept", "/api/netwatch/speedtest", "/api/secwatch/run", "/api/secwatch/nas",
+                     "/api/secwatch/mark", "/api/secwatch/ai", "/api/secwatch/notify", "/api/secwatch/notes/run", "/api/secwatch/notes/state"}}
 
     @app.api_route("/api/netwatch", methods=["GET"])
     @app.api_route("/api/netwatch/{rest}", methods=["POST"])
     @app.api_route("/api/secwatch", methods=["GET"])
-    @app.api_route("/api/secwatch/{rest}", methods=["POST"])
+    @app.api_route("/api/secwatch/{rest:path}", methods=["GET", "POST"])
+    @app.api_route("/api/evidence", methods=["GET"])
     @app.api_route("/api/dnsflow", methods=["GET"])
     async def monitor(request: Request, rest: str = "") -> Response:
         """只轉列出來的這幾個：家庭中控把本機來的當成自己人，不能什麼都轉。"""
         path = request.url.path
         if path not in SHOW.get(request.method, set()):
             raise HTTPException(404, "沒有這個")
+        query = f"?ip={quote(request.query_params['ip'])}" if path == "/api/evidence" and request.query_params.get("ip") else ""
         try:
-            code, raw = await asyncio.to_thread(core.bridge.raw, request.method, path, (await request.body()) or None, 180)
+            code, raw = await asyncio.to_thread(core.bridge.raw, request.method, path + query, (await request.body()) or None, 180)
         except BridgeError as err:
             raise HTTPException(503, str(err)) from err
         return Response(raw, status_code=code, media_type="application/json")

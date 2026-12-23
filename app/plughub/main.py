@@ -1700,6 +1700,20 @@ async def bridge_claude(request: Request, body: dict = Body(...)) -> dict[str, A
     raise HTTPException(400, "不知道要看什麼")
 
 
+@app.post("/api/bridge/explained")
+async def bridge_explained(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """資安中心確認過這一筆不用家人判斷（例如打的是誘餌）：{"t", "title", "text"}。家人標過的不動。"""
+    _bridge_only(request)
+    f = next((f for f in hub.secwatch.s["findings"] if f["t"] == body.get("t") and f["title"] == body.get("title")), None)
+    if not f or f.get("mark") or f["kind"] != "router":
+        return {"ok": False}
+    if not f.get("bg"):
+        f["bg"] = True
+        f["detail"] = f"{f['detail']}。{str(body.get('text') or '')[:200]}"
+        hub.secwatch.save()
+    return {"ok": True}
+
+
 @app.post("/api/bridge/unblocked")
 async def bridge_unblocked(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     """在資安中心解除了 Claude 自動封鎖的來源：安全巡查那幾筆標「已解除」。"""

@@ -193,7 +193,7 @@ def test_monitor_forwards_only_listed(sec, monkeypatch):  # noqa: F811
     monkeypatch.setattr(sec.bridge, "raw", lambda m, p, b=None, timeout=60: seen.append((m, p)) or (200, b"{}"))
     c = client(sec)
     assert c.get("/api/netwatch").status_code == 200 and c.post("/api/secwatch/run", json={"what": "scan"}).status_code == 200
-    for m, p in (("POST", "/api/secwatch/expect"), ("POST", "/api/secwatch/ai"), ("GET", "/api/plugs"), ("POST", "/api/netwatch/..%2fplugs"), ("DELETE", "/api/netwatch"), ("POST", "/api/netwatch")):
+    for m, p in (("POST", "/api/secwatch/expect"), ("POST", "/api/secwatch/what"), ("GET", "/api/evidence/x"), ("GET", "/api/secwatch/mark"), ("GET", "/api/secwatch/notes/run"), ("POST", "/api/evidence"), ("GET", "/api/plugs"), ("POST", "/api/netwatch/..%2fplugs"), ("DELETE", "/api/netwatch"), ("POST", "/api/netwatch")):
         assert c.request(m, p, json={} if m == "POST" else None).status_code in (404, 405), p
     assert seen == [("GET", "/api/netwatch"), ("POST", "/api/secwatch/run")]
     assert client(sec, token=None).get("/api/netwatch").status_code == 401 and len(seen) == 2

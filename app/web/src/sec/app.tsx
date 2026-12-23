@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, Archive, LayoutDashboard, Plug, Radar, ShieldCheck, TriangleAlert, Wifi } from "lucide-react";
+import { ArrowUpRight, Archive, LayoutDashboard, ListTree, Plug, Radar, ShieldCheck, TriangleAlert, Wifi } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AttackNotes } from "@/components/attack-notes";
 import { IntelView } from "@/components/intel-view";
 import { RouterFw } from "@/components/router-fw";
 import { NetWatch } from "@/components/net-watch";
 import { DevicesView } from "@/sec/devices";
+import { StoryView } from "@/sec/story";
 import { VaultView } from "@/sec/vault";
 import { api } from "@/lib/api";
+import { setHub } from "@/lib/hub-base";
 import { cn } from "@/lib/utils";
 import { hhmm } from "@/sec/time";
 
 // 資安中心（後端 sechub/）：獨立的網站，只在家裡和 VPN 用；登入跟家庭中控同一張通行證
 
-type Tab = "home" | "inside" | "intel" | "fw" | "net" | "vault";
+type Tab = "home" | "inside" | "intel" | "fw" | "net" | "vault" | "story";
 // [代號, 名稱, 手機上的短名稱, 圖示]
-const TABS: [Tab, string, string, typeof Radar][] = [["home", "總覽", "總覽", LayoutDashboard], ["inside", "家裡的裝置", "裝置", Plug], ["intel", "攻擊情報", "攻擊", Radar], ["fw", "自動防禦", "防禦", ShieldCheck], ["net", "網路監測", "網路", Wifi], ["vault", "證據保險箱", "證據", Archive]];
+const TABS: [Tab, string, string, typeof Radar][] = [["home", "總覽", "總覽", LayoutDashboard], ["story", "事件", "事件", ListTree], ["inside", "家裡的裝置", "裝置", Plug], ["intel", "攻擊情報", "攻擊", Radar], ["fw", "自動防禦", "防禦", ShieldCheck], ["net", "網路監測", "網路", Wifi], ["vault", "證據保險箱", "證據", Archive]];
 const readTab = (): Tab => { const h = location.hash.slice(1); return TABS.some(([t]) => t === h) ? (h as Tab) : "home"; };
 
 interface Auth { paired: boolean; device: { name: string } | null; app_port: number }
@@ -24,6 +27,9 @@ interface Overview {
   commands: [string, number][]; who: Record<"batch" | "person" | "agent" | "hybrid" | "unknown", number>; last: { t: number; summary: string } | null;
 }
 
+// 錄影在家庭中控：從這裡點要連過去那邊
+const HUB_PORT = 8443;
+setHub(`https://${location.hostname}:${HUB_PORT}/`);
 const appUrl = (port: number, hash = "") => `https://${location.hostname}:${port}/${hash}`;
 
 export function SecApp() {
@@ -60,7 +66,7 @@ export function SecApp() {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 px-4 pt-[env(safe-area-inset-top)] sm:px-6">
           <a href="#home" className="flex items-center gap-2 py-3 text-lg font-bold"><img src="/icon.svg" alt="" className="size-7" />資安中心</a>
           <a href={appUrl(auth.app_port)} className="ml-auto flex items-center gap-1 py-3 text-sm text-muted-foreground hover:text-foreground sm:order-last">家庭中控<ArrowUpRight className="size-4" aria-hidden /></a>
-          <nav className="-mx-2 grid w-[calc(100%+1rem)] grid-cols-6 sm:mx-0 sm:flex sm:w-auto sm:gap-1" aria-label="頁面">
+          <nav className="-mx-2 grid w-[calc(100%+1rem)] grid-cols-7 sm:mx-0 sm:flex sm:w-auto sm:gap-1" aria-label="頁面">
             {TABS.map(([t, label, short, I]) => (
               <a key={t} href={`#${t}`} aria-current={tab === t ? "page" : undefined}
                 className={cn("flex flex-col items-center gap-1 border-b-2 py-2 text-xs whitespace-nowrap sm:flex-row sm:gap-1.5 sm:px-3 sm:py-3 sm:text-sm", tab === t ? "border-primary font-semibold" : "border-transparent text-muted-foreground hover:text-foreground")}>
@@ -72,7 +78,8 @@ export function SecApp() {
       </header>
       <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
         {tab === "home" && <Home />}
-        {tab === "intel" && <IntelView />}
+        {tab === "story" && <StoryView />}
+        {tab === "intel" && <div className="space-y-5"><IntelView /><AttackNotes /></div>}
         {tab === "fw" && <RouterFw />}
         {tab === "inside" && <DevicesView />}
         {tab === "net" && <NetWatch />}

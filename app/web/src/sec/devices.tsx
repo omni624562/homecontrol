@@ -26,7 +26,7 @@ const say = (e: Ev) => {
   return `一天往外傳了 ${e.mb} MB，平常最多 ${e.usual} MB`;
 };
 
-function Card({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+export function Card({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   return (
     <section className="overflow-hidden rounded-xl border bg-card">
       <h2 className="border-b px-5 py-3 font-semibold">{title}{note && <span className="ml-2 text-sm font-normal text-muted-foreground">{note}</span>}</h2>
@@ -140,7 +140,7 @@ function KevCard() {
   );
 }
 
-function Fold({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+export function Fold({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
   const [seen, setSeen] = useState(false);
   return (
     <details className="group overflow-hidden rounded-xl border bg-card" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) setSeen(true); }}>

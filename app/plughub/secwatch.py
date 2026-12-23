@@ -1057,9 +1057,9 @@ class SecWatch:
             dev = "樹莓派" if pi else self._dev_name(g["dst"])
             head = (f"外面的 {g['src']} 在 {when} 對{dev}（{g['dst']}）發動 {g['n']} 次攻擊，路由器的雙向 IPS 全部擋下了"
                     f"（特徵編號 {'、'.join(sorted(g['ids']))[:40]}）。")
-            if pi:  # 樹莓派本來就開給外面（App 的 9443）：被打是預期的，路由器擋下就好，不是設定錯
+            if pi:  # 樹莓派本來就開給外面（App 的 9443、誘餌的 22／23／8080）：被打是預期的，路由器擋下就好，不是設定錯
                 self.add("router", f"aip-ips-{g['src']}-{g['dst']}-{g['day']}", f"路由器擋下外面對{dev}的攻擊",
-                         head + "樹莓派本來就開放給外面使用 App（9443 埠），被掃描是正常的，不需要改連接埠轉送；"
+                         head + "樹莓派本來就對外開著 App（9443 埠，只給台灣）和誘餌（22、23、8080 埠），被掃描是正常的，不需要改連接埠轉送；"
                          "如果同一個來源一直回來，可以請 Claude 在路由器封鎖它",
                          where=self.where(g["dst"]), priority="default", sev="mid")
                 return
@@ -1202,6 +1202,7 @@ class SecWatch:
 SEV_TEXT = {"CRITICAL": "非常嚴重", "HIGH": "嚴重", "MODERATE": "中等", "MEDIUM": "中等", "LOW": "輕微"}
 
 
+OWN_MOUNTS = {"/bridge", "/secdata"}  # docker-compose 掛進 App 容器的資料夾（只有資料夾本身；裡面多了檔案照樣報）
 # 自己故意開的埠。8444、8101：資安中心（sechub/）
 DECOY_PORTS = {"tcp 12222", "tcp 12323", "tcp 18080", "tcp 8444", "tcp 8101 本機"}  # 誘餌容器（docker-compose 的 decoy）：路由器把外面的 22／23／8080 轉過來，是故意開的
 HOST_SERIOUS = "。沒有人預告過這個改動：如果不是你剛做的，要當成有人闖進來，先拔掉樹莓派的網路線，再找 Claude 一起查"
@@ -1230,7 +1231,7 @@ def host_diff(base: dict[str, Any], cur: dict[str, Any], known_ports: set[str]) 
     ports = [p for p in cur.get("ports") or [] if p not in known_ports and p not in (base.get("ports") or [])]
     if ports:
         out.append(("樹莓派多開了埠", "、".join(ports[:8]) + "（以前沒開過）", ports, "mid" if all(p.endswith(" 本機") for p in ports) else "high"))
-    cont = [x for x in cur.get("container") or [] if x not in (base.get("container") or [])]
+    cont = [x for x in cur.get("container") or [] if x not in (base.get("container") or []) and x[2:] not in OWN_MOUNTS]
     if cont:
         out.append(("App 的容器裡有檔案被改了", "、".join(cont[:5]) + "：正常運作不會改容器裡的程式，可能有人從 App 闖進來", [], "high"))
     if base.get("self") and cur.get("self") and base["self"] != cur["self"]:

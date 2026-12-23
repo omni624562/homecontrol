@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
 import shutil
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,7 +24,8 @@ from plughub.geoip import Asn, Geo
 from . import habits as habitsmod
 from . import kev as kevmod
 from .bridge import Bridge, BridgeError
-from .inside import Inside
+from . import story as storymod
+from .inside import MANY_PORTS, PORTS, Inside
 from .vault import Vault
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,6 +67,8 @@ class Core:
         self._vlock = threading.Lock()  # 複製和驗證一次只做一個（同時寫同一個檔案會看起來像被動過）
         self.habits = habitsmod.Habits(data_dir)
         self.kev = kevmod.Kev(data_dir)
+        self.story = storymod.Story(data_dir)
+        self._story: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self.static: set[str] = set()  # 路由器固定發的 IP：才能確定過去 7 天都是同一台
         self.geo_dir = geo_dir
         self.geo, self.asn = Geo(geo_dir), Asn(geo_dir)
@@ -240,6 +245,100 @@ class Core:
     async def habits_flows(self, now: float) -> None:
         rows = habitsmod.parse_flows(await self.run_cmd(habitsmod.FLOW_CMD))
         await self._tell(self.habits.flows(rows, self.ctx.get("devs") or [], self._org, self._country, now), now)
+        await self._links(rows, now)
+
+    async def _links(self, rows: list[tuple[str, str, str, int, int, int]], now: float) -> None:
+        bad = await asyncio.to_thread(self.attackers, now)
+        devs = self.ctx.get("devs") or []
+        kinds = self.habits.machines(devs)
+        for x in self.story.link(rows, bad, devs, now):
+            await asyncio.to_thread(self.vault.add, [{"src": "串起來看", **x}])
+            _LOGGER.warning("%s 連到攻擊過我們的 %s", x["name"], x["ip"])
+            await asyncio.to_thread(self.bridge.notify, f"{x['name']} 連到攻擊過你家的 IP", f"{x['name']} 主動連到 {x['ip']}（{x['port']} 埠）。這個 IP {x['did']}。"
+                                    "可能中毒了：先把它斷網，再到資安中心「事件」看經過。如果那是你自己的主機或雲端服務，就沒關係。", "urgent" if x["mac"] in kinds or storymod._who(x["name"]) == "樹莓派" else "high")
+
+    # ---- 事件（串起來看）----
+    def attackers(self, now: float, days: int = storymod.DAYS) -> dict[str, str]:
+        """真的動手過的外面 IP → 做了什麼（只是敲門、看一眼的不算：雲端主機的 IP 常換人用）。"""
+        out = {}
+        for ip, d in self._decoy_by_ip(now - days * 86400).items():
+            if d["logins"] >= 3 or d["shells"]:
+                out[ip] = f"在誘餌猜過 {d['logins']} 次密碼" + (f"、進過假系統 {d['shells']} 次" if d["shells"] else "")
+        for ip in self.ctx.get("attack") or []:
+            out.setdefault(ip, "對家裡的 App 發動過攻擊")
+        return {ip: t for ip, t in out.items() if ip not in self.skip()}
+
+    def _decoy_by_ip(self, since: float) -> dict[str, dict[str, Any]]:
+        with self.intel._lock:
+            rows = self.intel.db.execute("""SELECT ip, MIN(t), MAX(t), SUM(kind='login'), SUM(kind='shell'), SUM(kind='cmd'), SUM(kind='relay'), SUM(kind IN ('request','raw')),
+                SUM(kind='mcp' AND method LIKE 'tools/call%'), MIN(CASE WHEN kind IN ('shell','cmd') THEN t END) FROM decoy WHERE t >= ? GROUP BY ip""", (since,)).fetchall()
+        return {r[0]: dict(zip(("first", "last", "logins", "shells", "cmds", "relays", "reqs", "mcp", "in"), r[1:])) for r in rows}
+
+    def story_sources(self, now: float) -> dict[str, Any]:
+        since = now - storymod.DAYS * 86400
+        with self.intel._lock:
+            kn = self.intel.db.execute("SELECT DISTINCT ip, day, port FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchall()
+        knock: dict[str, dict[str, Any]] = {}
+        for ip, day, port in kn:
+            knock.setdefault(ip, {"days": {}})["days"].setdefault(day, set()).add(port)
+        for k in knock.values():
+            k["ports"], k["first"] = len(set().union(*k["days"].values())), time.mktime(time.strptime(min(k["days"]), "%Y-%m-%d"))
+        door: dict[str, dict[str, Any]] = {}
+        blocks, skip = [], self.skip()
+        for r in self.vault.rows(("入口", "資安中心"), since):
+            if r["src"] == "資安中心":
+                if r.get("net") and "封" in r.get("what", ""):
+                    nets = [ipaddress.ip_network(r["net"], strict=False)]
+                    blocks.append({"t": r["t"], "ips": [], "nets": nets, "text": f"{r['what']}：{r['net']}" + (f"（{r['why']}）" if r.get("why") else "")})
+                continue
+            if r.get("device") or r["kind"] == "login" or r["ip"] in skip:
+                continue
+            d = door.setdefault(r["ip"], {"first": r["t"], "last": r["t"], "kinds": Counter(), "paths": []})
+            d["first"], d["last"] = min(d["first"], r["t"]), max(d["last"], r["t"])
+            d["kinds"][r["kind"]] += 1
+            if r.get("path") and len(d["paths"]) < 8 and r["path"] not in d["paths"]:
+                d["paths"].append(r["path"])
+        inside: list[tuple[str, dict[str, Any]]] = []
+        st = storymod._step
+        for d in self.inside.status(now)["devices"]:
+            what = f"想登入假的 NAS {d['logins']} 次" if d["logins"] else f"碰了假的 NAS（{'、'.join(PORTS.get(p['port'], str(p['port'])) for p in d['ports'][:4])}）"
+            inside.append((d["name"], st(d["first"], "家裡的誘餌", what, "high" if d["logins"] or len(d["ports"]) >= MANY_PORTS else "mid", done=d["quiet"] and not d["logins"], end=d["last"])))
+        for e in self.habits.s["events"]:
+            text = {"site": f"第一次連到 {e.get('site')}", "org": f"第一次連到 {e.get('org')}（{e.get('port')} 埠）", "port": f"往外連 {e.get('ip')} 的 {e.get('port')} 埠：{e.get('why')}",
+                    "upload": f"一天往外傳了 {e.get('mb')} MB，平常最多 {e.get('usual')} MB"}[e["what"]]
+            for n in e["names"][:5]:
+                inside.append((n, st(e["t"], "機器的習慣", text, "high" if e["what"] == "port" else "mid", done=bool(e.get("ok")))))
+        allow = set(self.fw.s.get("ai_allow") or {})
+        hits: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for h in self.fw.s.get("hits") or []:
+            hits.setdefault((self._hit_name(h), h["what"]), []).append(h)
+        for (n, what), hs in hits.items():
+            dst = "、".join(dict.fromkeys(h["dst"] for h in hs))[:60]
+            inside.append((n, st(min(h["t"] for h in hs), "路由器", f"想連{'封鎖清單裡的' if what == 'out' else '不准的埠：'} {dst}，擋下 {len(hs)} 次", "mid", done=all(h["dst"] in allow for h in hs), end=max(h["t"] for h in hs))))
+        code, raw = self.bridge.raw("GET", "/api/secwatch", None, 30)
+        sw = json.loads(raw) if code == 200 else {}
+        return {"findings": [*(sw.get("findings") or []), *(sw.get("background") or [])], "decoy": {ip: d for ip, d in self._decoy_by_ip(since).items() if ip not in skip}, "door": door,
+                "knock": {ip: k for ip, k in knock.items() if ip not in skip}, "blocks": blocks, "inside": inside, "links": self.story.s["links"],
+                "names": sorted({d["name"] for d in self.ctx.get("devs") or [] if d.get("name")}, key=len, reverse=True)}
+
+    def stories(self, now: float | None = None, fresh: bool = False) -> list[dict[str, Any]]:
+        now = now or time.time()
+        if fresh or now - self._story[0] > 60:
+            self._story = (now, storymod.build(self.story_sources(now), self.story.s["closed"], now))
+        return self._story[1]
+
+    def explain_decoy(self, now: float) -> int:
+        """路由器擋下的攻擊其實是在打誘餌：告訴家庭中控，安全巡查那一筆收到「原本就這樣」，不用家人判斷。"""
+        src = self.story_sources(now)
+        n = 0
+        for f in src["findings"]:
+            ip = storymod.aimed_at_decoy(f, src)
+            if ip and not f.get("bg") and not f.get("mark"):
+                d = src["decoy"].get(ip) or {}
+                did = f"（猜了 {d['logins']} 次密碼）" if d.get("logins") else ""
+                self.bridge.call("POST", "explained", {"t": f["t"], "title": f["title"], "text": f"資安中心對過了：這個 IP 打的是誘餌{did}，不是你家的 App。"})
+                n += 1
+        return n
 
     async def kev_update(self, now: float) -> None:
         vulns = await asyncio.to_thread(kevmod.fetch)
@@ -455,6 +554,13 @@ class Core:
             alerts.insert(0, {"tab": "inside", "text": f"你家的 {todo[0]['model']} 有正在被攻擊的漏洞"})
         if va["alarm"] and now - va["alarm"]["t"] < 7 * 86400:
             alerts.insert(0, {"tab": "vault", "text": f"NAS 上的證據被動過：{va['alarm']['name']}"})
+        try:
+            todo = [m for m in self.stories(now) if m["open"]]
+        except (BridgeError, ValueError):
+            todo = []
+        if todo:
+            alerts = [a for a in alerts if a["tab"] != "inside" or "漏洞" in a["text"]]  # 裝置的事已經在事件裡
+            alerts[:0] = [{"tab": "story", "text": f"{m['who']}：{m['title']}"} for m in todo[:4]]
         if who.get("agent") or who.get("hybrid"):
             alerts.append({"tab": "intel", "text": f"有 {who.get('agent', 0) + who.get('hybrid', 0)} 個來源像 AI agent"})
         if who.get("person"):
@@ -513,6 +619,7 @@ class Core:
             await step("驗證據", 7200, lambda: asyncio.to_thread(self.vault_check))
         if now - self.kev.s["at"] >= kevmod.EVERY:
             await step("正在被攻擊的漏洞", 3600, lambda: self.kev_update(now))
+        await step("對誘餌", 600, lambda: asyncio.to_thread(self.explain_decoy, now))
         await step("清舊證據", 86400, lambda: asyncio.to_thread(self.vault.prune, now))
         await step("AbuseIPDB", 3600, abuse)
         await step("清舊資料", 86400, lambda: asyncio.to_thread(self.intel.prune, now))
