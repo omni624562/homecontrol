@@ -12,6 +12,8 @@ import { Fold } from "@/sec/card";
 import { IntelView } from "@/components/intel-view";
 import { RouterFw } from "@/components/router-fw";
 import { NetWatch } from "@/components/net-watch";
+import { AttackAnalysis } from "@/sec/attack";
+import { EntitySheet, RiskChip } from "@/sec/entity";
 import { DrillView } from "@/sec/drill";
 import { DevicesView } from "@/sec/devices";
 import { StoryView } from "@/sec/story";
@@ -26,12 +28,12 @@ import { hhmm } from "@/sec/time";
 type Tab = "home" | "inside" | "intel" | "fw" | "net" | "vault" | "story" | "drill";
 // [代號, 名稱, 手機上的短名稱, 圖示]
 const TABS: [Tab, string, string, typeof Radar][] = [["home", "總覽", "總覽", LayoutDashboard], ["story", "事件", "事件", ListTree], ["inside", "家裡的裝置", "裝置", Plug], ["intel", "攻擊情報", "攻擊", Radar], ["fw", "自動防禦", "防禦", ShieldCheck], ["net", "網路監測", "網路", Wifi], ["vault", "證據保險箱", "證據", Archive], ["drill", "練習", "練習", GraduationCap]];
-const readTab = (): Tab => { const h = location.hash.slice(1); return TABS.some(([t]) => t === h) ? (h as Tab) : "home"; };
+const readTab = (): Tab => { const h = location.hash.slice(1).split("/")[0]; return TABS.some(([t]) => t === h) ? (h as Tab) : "home"; };
 
 interface Auth { paired: boolean; device: { name: string } | null; app_port: number }
 interface Part { key: string; label: string; ok: boolean; text: string; at?: number | null }
 interface Overview {
-  now: number; parts: Part[]; alerts: { tab: Tab; text: string }[]; ips: number; decoy_ips: number; logins: number; shells: number; blocked: number;
+  now: number; parts: Part[]; alerts: { tab: Tab; text: string; word?: string; level?: "high" | "mid" | "low"; why?: string | null; key?: string }[]; ips: number; decoy_ips: number; logins: number; shells: number; blocked: number;
   commands: [string, number][]; who: Record<"batch" | "person" | "agent" | "hybrid" | "unknown", number>; last: { t: number; summary: string } | null;
 }
 
@@ -88,9 +90,10 @@ export function SecApp() {
       <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
         {tab === "home" && <Home />}
         {tab === "story" && <StoryView />}
+        <EntitySheet />
         {tab === "intel" && (
           <div className="space-y-5">
-            <IntelView /><AttackNotes />
+            <AttackAnalysis /><IntelView /><AttackNotes />
             <Fold label="敲家裡 App 的人" hint="誘餌以外，直接來找家庭中控的：從哪裡來、在找什麼、是誰"><OutsideView /></Fold>
             <Fold label="App 的陷阱、慢慢偵察" hint="掉進假網站的、好幾個星期一點一點試的"><div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0"><TrapView /><ReconView /></div></Fold>
           </div>
@@ -146,7 +149,13 @@ function Home() {
         </h1>
         {calm ? <p className="mt-1 text-sm text-muted-foreground">外面一直有人在敲門和試密碼，那是平常的；他們碰到的是誘餌，不是你家。</p> : (
           <ul className="mt-2 space-y-1.5">
-            {d.alerts.map((a) => <li key={a.text}><a href={`#${a.tab}`} className="underline decoration-dotted underline-offset-4">{a.text}</a></li>)}
+            {d.alerts.map((a) => (
+              <li key={a.text} className="flex flex-wrap items-baseline gap-x-2">
+                {a.word && <RiskChip word={a.word} score={0} level={a.level} />}
+                <a href={a.key ? `#story/${encodeURIComponent(a.key)}` : `#${a.tab}`} className="underline decoration-dotted underline-offset-4">{a.text}</a>
+                {a.why && <span className="basis-full text-sm text-muted-foreground sm:basis-auto">{a.why}</span>}
+              </li>
+            ))}
             {bad.map((p) => <li key={p.key}>{p.label}：{p.text}</li>)}
           </ul>
         )}
@@ -161,7 +170,9 @@ function Home() {
         <Num v={d.shells} label="進到假系統的次數" tab="intel" />
       </section>
 
-      <div className="grid items-start gap-5 lg:grid-cols-2">
+      <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0">
+        <div className="space-y-5">
+        <AttackAnalysis compact />
         <section className="overflow-hidden rounded-xl border bg-card">
           <h2 className="border-b px-5 py-3 font-semibold">Claude 最近的分析</h2>
           <div className="px-5 py-4 text-sm leading-relaxed">
@@ -174,6 +185,7 @@ function Home() {
             </div>
           )}
         </section>
+        </div>
         <section className="overflow-hidden rounded-xl border bg-card">
           <h2 className="border-b px-5 py-3 font-semibold">每個部分有沒有在跑</h2>
           <ul className="divide-y">

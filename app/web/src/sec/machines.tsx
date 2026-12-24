@@ -7,6 +7,7 @@ import { WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Card } from "@/sec/card";
+import { Dev } from "@/sec/entity";
 import { hhmm } from "@/sec/time";
 
 // 資安中心 →「家裡的裝置」→ 電腦和 Jetson（後端 sechub/machines.py）：每台自己回報，這裡沒有能登入它們的鑰匙
@@ -76,7 +77,7 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
         <summary className="flex cursor-pointer list-none items-start gap-3 px-5 py-3 hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
           <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", bad ? "bg-amber-500" : "bg-emerald-600")} role="img" aria-label={bad ? "要看一下" : "正常"} />
           <span className="min-w-0 flex-1">
-            <span className="flex items-baseline gap-2"><span className="min-w-0 truncate font-medium">{m.name}</span><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{f.ver}</span><span className="shrink-0 text-xs tabular-nums text-muted-foreground">{m.at ? hhmm(m.at) : "還沒回報"}</span></span>
+            <span className="flex items-baseline gap-2"><Dev name={m.name} className="min-w-0 truncate font-medium" /><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{f.ver}</span><span className="shrink-0 text-xs tabular-nums text-muted-foreground">{m.at ? hhmm(m.at) : "還沒回報"}</span></span>
             <span className="block text-sm">
               {m.at ? checks(m).map(([t, ok], i) => <span key={t} className={ok ? "text-muted-foreground" : "font-medium text-amber-800 dark:text-amber-300"}>{i > 0 && "・"}{t}</span>) : <span className="text-muted-foreground">在那台電腦執行一次安裝指令，這裡就會出現。</span>}
             </span>

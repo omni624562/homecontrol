@@ -278,6 +278,33 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             raise HTTPException(503, f"現在串不起來：{err}") from err
         return {"stories": got[:80], "days": 14}
 
+    @app.get("/api/analysis")
+    async def analysis(days: int = 7) -> dict[str, Any]:
+        """攻擊分析：這幾天外面的來源做到哪一步、用了哪些手法、想做什麼。"""
+        try:
+            return await asyncio.to_thread(core.attack_summary, time.time(), 1 if days <= 1 else 7 if days <= 7 else 14)
+        except (BridgeError, ValueError) as err:
+            raise HTTPException(503, f"現在分析不了：{err}") from err
+
+    @app.get("/api/entity")
+    async def entity(ip: str | None = None, dev: str | None = None) -> dict[str, Any]:
+        """一個 IP 或一台裝置的所有資料放在一起（畫面上點 IP、裝置名稱就是看這個）。"""
+        try:
+            if ip:
+                try:
+                    a = ipaddress.ip_address(ip.strip()[:45])
+                except ValueError as err:
+                    raise HTTPException(400, "要給一個 IP") from err
+                if not a.is_global:
+                    raise HTTPException(400, "這是家裡的位址，請點裝置的名字")
+                return await asyncio.to_thread(core.entity_ip, str(a), time.time())
+            got = await asyncio.to_thread(core.entity_dev, str(dev or "")[:60], time.time())
+        except (BridgeError, ValueError) as err:
+            raise HTTPException(503, f"現在讀不到：{err}") from err
+        if not got:
+            raise HTTPException(404, "找不到這台裝置")
+        return got
+
     @app.post("/api/stories/close")
     async def stories_close(body: dict = Body(...)) -> dict[str, Any]:
         """處理好了：{"key", "on"}。之後又有新的動作會再打開。"""

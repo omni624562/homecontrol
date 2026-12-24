@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
+import { Ip } from "@/sec/entity";
 
 // 安全頁 →「自動防禦」：路由器上自動擋的東西（App 每 6 小時更新清單；Claude 判定是真的攻擊會馬上加）
 interface Fw {
@@ -79,7 +80,7 @@ export function RouterFw() {
             {hits.slice(0, 10).map((h, i) => (
               <li key={`${h.t}-${i}`} className="flex items-center gap-3 px-4 py-3 sm:px-5">
                 <span className="min-w-0 flex-1">
-                  <span className="block font-medium tabular-nums">{h.src} → {h.dst}{h.port ? `:${h.port}` : ""}</span>
+                  <span className="block font-medium tabular-nums">{h.src} → <Ip ip={h.dst} className="font-medium" />{h.port ? `:${h.port}` : ""}</span>
                   <span className="block truncate text-sm text-muted-foreground">{when(h.t)}・{h.what === "jet" ? "Jetson 連不准的埠" : "封鎖清單裡的位址"}</span>
                 </span>
                 {h.what === "out" && !d.ai_allow.includes(h.dst) && (
@@ -96,7 +97,7 @@ export function RouterFw() {
           <ul className="divide-y border-t">
             {d.ai_block.map((b) => (
               <li key={b.ip} className="flex items-center gap-3 px-4 py-3 sm:px-5">
-                <span className="min-w-0 flex-1"><span className="block font-medium tabular-nums">{b.ip}</span><span className="block truncate text-sm text-muted-foreground">{when(b.t)}・{b.why}</span></span>
+                <span className="min-w-0 flex-1"><Ip ip={b.ip} className="block font-medium" /><span className="block truncate text-sm text-muted-foreground">{when(b.t)}・{b.why}</span></span>
                 <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Fw>("POST", "/api/routerfw/unblock", { ip: b.ip }), "解除了，之後也不會再自動封它")}>解除</Button>
               </li>
             ))}

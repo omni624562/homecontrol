@@ -4,6 +4,7 @@ import { SCard } from "@/components/settings-rows";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { Ip } from "@/sec/entity";
 import { More, WhatIs } from "@/components/sec-ui";
 import { EVIDENCE_KIND as KIND, whenFull as when } from "@/lib/sec-kinds";
 
@@ -61,7 +62,7 @@ export function EvidenceView() {
               <li key={`${r.t}-${i}`} className="px-4 py-1.5 text-xs sm:px-5">
                 <div className="flex flex-wrap gap-x-2">
                   <span className="shrink-0 tabular-nums text-muted-foreground">{when(r.t)}</span>
-                  <span className="tabular-nums">{r.ip}</span>
+                  <Ip ip={r.ip} />
                   <span className="font-medium">{r.device || KIND[r.kind] || r.kind}</span>
                 </div>
                 {(r.path || r.ua || r.extra) && (

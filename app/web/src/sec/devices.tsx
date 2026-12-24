@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { Card, Fold } from "@/sec/card";
 import { InsideView } from "@/sec/inside";
 import { MachinesCard } from "@/sec/machines";
+import { Dev } from "@/sec/entity";
 import { hhmm } from "@/sec/time";
 
 // 資安中心 →「家裡的裝置」：不尋常的連線（習慣）、跟設備有關的警告、家裡的誘餌、開的埠和韌體、連到哪裡
@@ -54,7 +55,7 @@ function HabitsCard() {
         <More items={fresh} n={5} what="筆" render={(e) => (
           <li key={e.id} className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3", e.what === "port" && "bg-red-50 dark:bg-red-500/10")}>
             <div className="min-w-0 flex-1 basis-60">
-              <p className="font-medium">{e.names.slice(0, 3).join("、")}{e.names.length > 3 && ` 等 ${e.names.length} 台`}<span className="ml-2 text-xs font-normal text-muted-foreground">{hhmm(e.t)}</span></p>
+              <p className="font-medium">{e.names.slice(0, 3).map((n, i) => <span key={n}>{i > 0 && "、"}<Dev name={n} /></span>)}{e.names.length > 3 && ` 等 ${e.names.length} 台`}<span className="ml-2 text-xs font-normal text-muted-foreground">{hhmm(e.t)}</span></p>
               <p className="text-sm break-words">{say(e)}</p>
             </div>
             <Button size="sm" variant="outline" className="bg-background" disabled={busy} onClick={() => post("/api/habits/ok", { id: e.id }, "好，記成正常的")}>這是正常的</Button>
@@ -68,7 +69,7 @@ function HabitsCard() {
           {d.machines.map((m) => (
             <li key={m.mac} className="flex items-start gap-3 px-5 py-2.5 text-sm">
               <div className="min-w-0 flex-1">
-                <p><span className="font-medium">{m.name}</span><span className="ml-2 text-xs text-muted-foreground">{m.label}{m.up_day != null && `・一天傳出約 ${m.up_day} MB`}</span></p>
+                <p><Dev name={m.name} className="font-medium" /><span className="ml-2 text-xs text-muted-foreground">{m.label}{m.up_day != null && `・一天傳出約 ${m.up_day} MB`}</span></p>
                 <p className="break-words text-muted-foreground">{m.sites.length ? m.sites.join("、") : m.orgs.length ? m.orgs.slice(0, 8).join("、") : "還沒看到它往外連"}</p>
               </div>
               <Button size="sm" variant="ghost" className="shrink-0 text-muted-foreground" disabled={busy} onClick={() => post("/api/habits/watch", { mac: m.mac, on: false }, `不看 ${m.name} 了，學到的也刪掉`)}>不要看</Button>
@@ -103,7 +104,7 @@ function Versions({ hosts, onSaved }: { hosts: Host[]; onSaved: (d: Kev) => void
           <li key={h.mac || h.name} className="px-5 py-2.5 text-sm">
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <p><span className="font-medium">{h.name}</span>{h.model && h.model !== h.name && <span className="ml-2 text-xs text-muted-foreground">{h.model}</span>}</p>
+                <p><Dev name={h.name} className="font-medium" />{h.model && h.model !== h.name && <span className="ml-2 text-xs text-muted-foreground">{h.model}</span>}</p>
                 <p className="break-words text-muted-foreground">{h.text || "它不會自己說版本，要你填"}{h.src === "typed" && h.t && `（你 ${hhmm(h.t).split(" ")[0]} 填的，更新後要再填）`}</p>
                 {h.new && <p className={cn("break-words", h.new.hot.length ? "font-medium text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300")}>有新版 {h.new.text}{h.new.n > 0 && `，補了 ${h.new.n} 個漏洞`}{h.new.hot.length > 0 && `，其中 ${h.new.hot.length} 個正在被攻擊（${h.new.hot.join("、")}）`}</p>}
               </div>

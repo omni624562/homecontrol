@@ -17,6 +17,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from . import risk, tactics
+
 DAYS = 14
 GAP_IN = 86400
 GAP_OUT = 3 * 86400
@@ -84,7 +86,7 @@ def _finding(f: dict[str, Any], src: dict[str, Any]) -> dict[str, Any]:
     hit = aimed_at_decoy(f, src)
     level = "low" if hit or m in ("false", "drill", "mine") or f.get("bg") else f.get("sev") or SEV.get(f["kind"], "low")
     note = {"real": "（你標成真的）", "false": "（你標成誤報）", "drill": "（演習或自己的改動）", "mine": "（你說是你做的）"}.get(m or "", "") or ("（打的是誘餌）" if hit else "")
-    return _step(f["t"], "安全巡查", f["title"] + note, level, done=bool(m or hit or f.get("bg")), detail=(f.get("detail") or "")[:600], ref={"t": f["t"], "title": f["title"]})
+    return _step(f["t"], "安全巡查", f["title"] + note, level, done=bool(m or hit or f.get("bg")), detail=(f.get("detail") or "")[:600], ref={"t": f["t"], "title": f["title"]}, sign=risk.finding_sign(f))
 
 
 def _outside(ips: list[str], src: dict[str, Any]) -> list[dict[str, Any]]:
@@ -149,21 +151,18 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
     linked: set[str] = set()
     for ln in src["links"]:
         linked.add(ln["ip"])
-        ins.setdefault(name(ln["name"]), []).append(_step(ln["t"], "串起來看", f"連到 {ln['ip']}（{ln['port']} 埠），這個 IP 攻擊過你家：{ln['did']}", "high", done=bool(ln.get("ok"))))
+        ins.setdefault(name(ln["name"]), []).append(_step(ln["t"], "串起來看", f"連到 {ln['ip']}（{ln['port']} 埠），這個 IP 攻擊過你家：{ln['did']}", "high", done=bool(ln.get("ok")), sign="link", ip=ln["ip"]))
 
     pick = set(out_f) | linked | {ip for ip, d in src["decoy"].items() if d["shells"] or d["relays"] or d["mcp"]} | (set(src["door"]) & set(src["decoy"])) \
-        | {ip for ip, d in src["door"].items() if {"canary", "trip", "peek", "cred"} & set(d["kinds"])}
-    groups: dict[str, list[str]] = {}
-    for ip in pick:
-        groups.setdefault(_p24(ip), []).append(ip)
+        | {ip for ip, d in src["door"].items() if {"canary", "trip", "peek", "cred"} & set(d["kinds"])} \
+        | {ip for ip, an in (src.get("an") or {}).items() if an["own"] or an["real_try"]}  # 找你家有的設備、在真的入口試東西的，也值得看
     made = []
-    for net, ips in groups.items():
+    for ips in tactics.campaigns(src.get("acts") or {}, pick, _p24):
+        nets = sorted({_p24(ip) for ip in ips})
         steps = _outside(ips, src) + [s for ip in ips for s in out_f.get(ip, [])]
-        real = [s for s in steps if not s.get("act")]
-        for part in _split(steps, GAP_OUT) if real else []:
-            if all(s.get("act") for s in part):
-                continue
-            made.append({"side": "out", "who": ips[0] if len(ips) == 1 else f"{net}.*（{len(ips)} 個 IP）", "ips": sorted(ips)[:12], "key": f"out:{net}", "steps": part})
+        if any(not s.get("act") for s in steps):  # 分析是看這個來源 14 天做過的全部，所以一個來源（一夥）只有一件
+            who = ips[0] if len(ips) == 1 else f"{nets[0]}.*（{len(ips)} 個 IP）" if len(nets) == 1 else f"{ips[0]} 等 {len(ips)} 個 IP"
+            made.append({"side": "out", "who": who, "ips": ips, "key": f"out:{nets[0]}", "steps": sorted(steps, key=lambda s: s["t"])})
     for who, steps in ins.items():
         for part in _split(steps, GAP_IN):
             made.append({"side": "out" if who == "外面的人" else "in", "who": who, "ips": [], "key": f"in:{who}", "steps": part})
@@ -176,20 +175,93 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
         m["base"], m["key"] = m["key"], f"{m['key']}:{st[0]['t']}"
         m["t"], m["last"] = st[0]["t"], last
         mine = [(a, b) for base, a, b in closed if base == m["base"]]
+        shut = lambda s: any(a <= s["t"] and (s.get("end") or s["t"]) <= b for a, b in mine)  # noqa: E731
         open_ = [s for s in st if not s["done"] and s["level"] != "low"]
-        todo = [s for s in open_ if not any(a <= s["t"] and (s.get("end") or s["t"]) <= b for a, b in mine)]
-        m["open"] = bool(todo)
-        m["level"] = max((s["level"] for s in (todo or st)), key=LEVEL.__getitem__) if m["open"] else "low"
-        m["closed"] = bool(open_) and not todo
+        todo = [s for s in open_ if not shut(s)]
+        if m["side"] == "out" and m["ips"]:
+            _analyse(m, src, now)
+            fresh = [s for s in st if not s["done"] and not s.get("act") and not shut(s)]  # 風險不低的，要你看過（結案）才收起來
+            recent = now - last <= RECENT or m["risk"]["level"] == "high"  # 很久以前、之後沒再來的：留著看，不再請你處理
+            m["open"] = bool(todo) or (m["risk"]["level"] in ("high", "mid") and bool(fresh) and recent)
+            m["closed"] = not m["open"] and any(shut(s) for s in st)
+        else:
+            left = [s for s in st if not s["done"] and not shut(s)]
+            m["risk"] = risk.inside(m["who"], left, (src.get("weak") or {}).get(m["who"]) or [])
+            m["open"] = bool(todo)
+            m["closed"] = bool(open_) and not todo
+        m["level"] = {"info": "low"}.get(m["risk"]["level"], m["risk"]["level"]) if m["open"] else "low"
+        if m["open"] and m["level"] == "low":
+            m["level"] = "mid"  # 還要你看的，至少是「中」
         m["title"], m["result"] = _words(m, src)
-        m["steps"] = st[-30:]
+        m["steps"], m["n_ips"], m["ips"] = st[-30:], len(m["ips"]), m["ips"][:60]
         out.append(m)
-    return sorted(out, key=lambda m: (not m["open"], -LEVEL[m["level"]], -m["last"]))
+    plain = [m for m in out if _plain(m)]
+    if len(plain) >= 3:
+        out = [m for m in out if not _plain(m)] + [_fold(plain)]
+    # 要看的照風險排；不用處理的，外面來的照做到哪一步排（最認真的在前）、家裡的照時間
+    return sorted(out, key=lambda m: (not m["open"], -m["risk"]["score"] if m["open"] else 0, -(m.get("an") or {}).get("stage", -1) if not m["open"] else 0, m["key"] == "out:plain", -m["last"]))
+
+
+def _plain(m: dict[str, Any]) -> bool:
+    """很普通的：猜密碼的程式進到假系統、什麼都沒做，也沒碰真的東西。太多了，合成一列。"""
+    an = m.get("an")
+    return bool(an) and not m["open"] and not an["intent"] and an["stage"] <= tactics.LOOK and not an["real"] and not an["linked"] and not an["own"] and not m["closed"]
+
+
+def _fold(ms: list[dict[str, Any]]) -> dict[str, Any]:
+    n = sum(m["n_ips"] for m in ms)
+    t, last = min(m["t"] for m in ms), max(m["last"] for m in ms)
+    tries = sum(x["n"] for m in ms for x in m["an"]["tech"] if x["id"] == "guess")
+    got = sum(1 for m in ms if m["an"]["stage"] >= tactics.LOOK)
+    text = f"一共猜了 {tries:,} 次密碼" + (f"，其中 {got} 組進到假系統，進去之後什麼都沒做" if got else "")
+    stage = max(m["an"]["stage"] for m in ms)
+    return {"side": "out", "who": f"另外 {n} 個來源", "ips": [ip for m in sorted(ms, key=lambda m: -m["last"]) for ip in m["ips"]][:60], "n_ips": n, "key": "out:plain", "base": "out:plain", "t": t, "last": last,
+            "open": False, "closed": False, "level": "low", "title": "猜密碼的程式，沒有做別的", "result": "只碰到誘餌，沒有碰到你家。不用處理。",
+            "risk": {"score": LOW_SCORE, "level": "low", "word": "低", "why": [{"pts": LOW_SCORE, "text": "只碰到誘餌，沒有碰到你家真的東西"}]},
+            "an": {"stage": stage, "reached": [s <= stage for s in range(6)], "goal": tactics.PLAIN[stage], "intent": [], "own": [], "tech": [], "actor": None, "blocked": sum(m["an"]["blocked"] for m in ms), "linked": [], "research": False},
+            "steps": [_step(t, "誘餌", text, end=last)]}
+
+
+LOW_SCORE = risk.LOW
+RECENT = 3 * 86400
+
+
+def _analyse(m: dict[str, Any], src: dict[str, Any], now: float) -> None:
+    """外面來的一件事：做到哪一步、手法、目的（tactics），加上風險（risk）。"""
+    ips, an_of, days = m["ips"], src.get("an") or {}, src.get("days") or {}
+    knock = src["knock"]
+    parts = [an_of.get(ip) or tactics.analyze({**tactics.empty(), "knocks": (knock.get(ip) or {}).get("ports", 0)}) for ip in ips]
+    an = tactics.merge(parts)
+    actors = [a for a in ((src.get("actor") or {}).get(ip) for ip in ips) if a]
+    actor = next((a for a in actors if a["type"] in ("person", "agent", "hybrid") and a["sure"] != "low"), None) or next((a for a in actors if a["type"] == "batch"), None)
+    blocked = [ip for ip in ips if (src.get("blocked") or (lambda _ip: None))(ip)]
+    linked = sorted({ln["name"] for ln in src["links"] if ln["ip"] in ips})
+    research = bool(ips) and all(ip in (src.get("research") or ()) for ip in ips) and an["stage"] <= tactics.TRY and not an["real"]
+    real_ips = sum(1 for s in m["steps"] if s.get("sign") == "ips" and s["level"] != "low")
+    own = src.get("own") or {}
+    last = max(s.get("end") or s["t"] for s in m["steps"])
+    m["risk"] = risk.outside(an, {"days": len(set().union(*(days.get(ip) or set() for ip in ips))), "quiet_days": int((now - last) // 86400), "ips": len(ips), "actor": actor, "blocked": len(blocked) == len(ips), "research": research,
+                                  "linked": linked, "real_ips": real_ips, "own": own})
+    goal = "、".join(tactics.INTENT[k] for k in an["intent"][:2]) or ("研究單位的普查" if research else tactics.PLAIN[an["stage"]])
+    m["an"] = {"stage": an["stage"], "reached": an["reached"], "goal": goal, "intent": [tactics.INTENT[k] for k in an["intent"]], "own": [own.get(k, k) for k in an["own"]],
+               "tech": [{k: t[k] for k in ("id", "stage", "text", "n")} for t in an["tech"][:8]], "actor": actor, "blocked": len(blocked), "linked": linked, "research": research, "real": an["real"]}
 
 
 def _words(m: dict[str, Any], src: dict[str, Any]) -> tuple[str, str]:
     st = m["steps"]
     main = max(st, key=lambda s: (not s["done"], LEVEL[s["level"]], s["by"] in ("誘餌", "入口"), len(s["text"])))
+    if m["side"] == "out" and m.get("an"):
+        an = m["an"]
+        head = f"{an['goal']}，做到「{tactics.STAGES[an['stage']]}」"
+        end = "路由器已經封鎖。" if an["blocked"] >= len(m["ips"]) else ""
+        if an["linked"]:
+            return head, f"家裡的 {'、'.join(an['linked'])} 連過這個來源：先把那台斷網，再查它裝了什麼。"
+        if m["open"]:
+            return head, end + ("打的是你家有的設備：確認它是最新版、沒有開給外面。" if an["own"] else "還沒進來，但比一般掃描認真，看一下經過。")
+        if an["research"]:
+            return head, "公開的研究單位在看網路上有哪些設備，不是攻擊。"
+        real = an["real"] or any(x.get("sign") == "ips" and x["level"] != "low" for x in st)  # 碰過真的東西（不是誘餌）
+        return head, end + ("只碰到誘餌，沒有碰到你家。不用處理。" if not real else "誘餌和真的入口都試過，都沒有進來。不用處理。" if an["stage"] >= tactics.LOOK else "沒有進來。不用處理。")
     if m["side"] == "out":
         door = any(s["by"] == "入口" for s in st)
         decoy = any(s["by"] in ("誘餌",) or "打的是誘餌" in s["text"] for s in st)

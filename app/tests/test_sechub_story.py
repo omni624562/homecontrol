@@ -61,7 +61,8 @@ def test_same_neighbourhood_is_one_and_far_apart_is_two():
     assert len(st.build(src(decoy={BAD: v(NOW - 9000), BAD2: v(NOW - 5000)}), [], NOW)) == 1
     m, = st.build(src(decoy={BAD: v(NOW - 9000), BAD2: v(NOW - 5000)}), [], NOW)
     assert "2 個 IP" in m["who"]
-    assert len(st.build(src(findings=[ips(t=NOW - 10 * 86400), ips(t=NOW - 3600)]), [], NOW)) == 2
+    m, = st.build(src(findings=[ips(t=NOW - 10 * 86400), ips(t=NOW - 3600)]), [], NOW)  # 同一個來源隔很久又來：還是同一件，看得到前後
+    assert len(m["steps"]) == 2
 
 
 def test_plain_scans_are_left_out():
