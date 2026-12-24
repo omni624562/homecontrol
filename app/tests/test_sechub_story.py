@@ -190,3 +190,16 @@ def test_same_machine_two_names():
     assert m["who"] == "ERIC筆電" and [x["text"] for x in m["steps"]] == ["ERIC筆電 多開了埠", "多了"]
     assert m["steps"][0]["ref"]["title"] == "NAN LAPTOP 多開了埠"  # 回去標的時候要用原本的
     assert not st.build(s, [["in:NAN LAPTOP", NOW - 5000, NOW - 100]], NOW)[0]["open"]
+
+
+def test_closing_clears_the_devices_page_too(live):
+    """在「事件」結案：機器的習慣那一筆也記成正常（家庭中控的名字和回報的名字不一樣也認得）。"""
+    now = time.time()
+    live.habits.s["events"] = [{"id": "a", "t": round(now - 100), "what": "site", "names": ["nvidia jetson"], "macs": ["x"], "site": "github.com"},
+                               {"id": "b", "t": round(now - 100), "what": "site", "names": ["別台"], "macs": ["y"], "site": "x.example"}]
+    live.machines.alias = lambda: {"nvidia jetson": "Jetson"}
+    c = client(live)
+    m = next(m for m in c.get("/api/stories").json()["stories"] if m["who"] == "Jetson")
+    assert m["open"]
+    c.post("/api/stories/close", json={"key": m["key"], "on": True})
+    assert [e.get("ok") for e in live.habits.s["events"]] == [True, None]

@@ -41,11 +41,12 @@ def hb(tmp_path):
     return h
 
 
+WEEK = LEARN_S + 3600  # 學完的那一週之前
 BASE = {"10.0.2.119": {"tplinkcloud.com": (100, 0), "ntp.org": (3, 0)}, "10.0.2.128": {"tplinkcloud.com": (100, 0)}, "10.0.2.87": {"tplinkcloud.com": (90, 0)}, "10.0.2.111": {"secret-site.com": (9, 0)}}
 
 
 def test_new_place_is_reported_once(hb):
-    assert hb.feed(T, d=BASE) == ([], [])  # 第一次：都當作平常
+    assert hb.feed(T - WEEK, d=BASE) == ([], [])  # 第一次：都當作平常
     now = {**BASE, "10.0.2.119": {**BASE["10.0.2.119"], "evil.example": (62, 0)}}
     ev, notes = hb.feed(T + 3600, d=now)
     assert len(notes) == 1 and notes[0][2] == "high" and "廚燈" in notes[0][0] and "evil.example" in notes[0][1] and "62 次" in notes[0][1] and "美國" in notes[0][1]
@@ -53,13 +54,33 @@ def test_new_place_is_reported_once(hb):
     assert hb.feed(T + 7200, d={"10.0.2.119": {"other.example": (1, 0)}}) == ([], [])  # 同一份整理不重複看
 
 
+def test_first_week_only_learns(hb):
+    """學習的那一週：每天才連一次的更新伺服器不算新的地方，學起來；之後才提醒。"""
+    assert hb.feed(T, d=BASE) == ([], [])
+    daily = {**BASE, "10.0.2.119": {**BASE["10.0.2.119"], "update.example": (2, 0)}}
+    assert hb.feed(T + 86400, d=daily) == ([], []) and hb.feed(T + LEARN_S - 60, d={**daily, "10.0.2.128": {"late.example": (1, 0)}}) == ([], [])
+    st = hb.status(DEVS, T + 86400)
+    assert st["learning"] == 3 and st["learn_until"] == T + LEARN_S  # 只算有在學的那幾台，沒資料的不算
+    assert "update.example" in next(m for m in st["machines"] if m["mac"] == P1)["sites"]
+    ev, _ = hb.feed(T + LEARN_S + 60, d={**daily, "10.0.2.119": {**daily["10.0.2.119"], "evil.example": (3, 0)}})
+    assert [e["site"] for e in ev] == ["evil.example"]  # 學過的 update.example 不再提
+    assert hb.status(DEVS, T + LEARN_S + 60)["learn_until"] is None
+
+
+def test_close_in_events_marks_them_normal(hb):
+    hb.feed(T - WEEK, d=BASE)
+    ev, _ = hb.feed(T, d={**BASE, "10.0.2.119": {**BASE["10.0.2.119"], "a.example": (1, 0)}})
+    assert hb.ack_range({"別台"}, T - 9, T + 9) == 0 and hb.ack_range({"廚燈"}, T + 1, T + 9) == 0
+    assert hb.ack_range({"廚燈", "x"}, T - 9, T + 9) == 1 and hb.s["events"][0]["ok"] and hb.ack_range({"廚燈"}, T - 9, T + 9) == 0
+
+
 def test_root_lookup_is_not_a_site(hb):
-    hb.feed(T, d=BASE)
+    hb.feed(T - WEEK, d=BASE)
     assert hb.feed(T + 3600, d={**BASE, "10.0.2.119": {**BASE["10.0.2.119"], "": (1, 0)}}) == ([], [])
 
 
 def test_same_company_and_personal_are_quiet(hb, tmp_path):
-    hb.feed(T, d=BASE)
+    hb.feed(T - WEEK, d=BASE)
     ev, _ = hb.feed(T + 3600, d={**BASE, "10.0.2.128": {"tplinkra.com": (5, 0)}, "10.0.2.111": {"new-private-site.com": (99, 0)}})
     assert not ev
     text = (tmp_path / "habits.json").read_text()
@@ -67,7 +88,7 @@ def test_same_company_and_personal_are_quiet(hb, tmp_path):
 
 
 def test_many_at_once_is_one_note(hb):
-    hb.feed(T, d=BASE)
+    hb.feed(T - WEEK, d=BASE)
     new = {ip: {**v, "fw.example": (2, 0)} for ip, v in BASE.items()}
     ev, notes = hb.feed(T + 3600, d=new)
     assert len(ev) == 1 and len(notes) == 1 and "廠商更新" in notes[0][1] and len(ev[0]["macs"]) == 3
@@ -180,7 +201,7 @@ def test_core_sites_only_static_ips(sec, monkeypatch):  # noqa: F811
     flows = {"at": 1, "devices": {"10.0.2.119": {"top": [["tplinkcloud.com", 5, 0, None]]}, "10.0.2.87": {"top": [["phone-had-this-ip.com", 5, 0, None]]}}, "macs": MACS}
     real = sec.app.call
     monkeypatch.setattr(sec.bridge, "call", lambda m, p, b=None, timeout=15: json.loads(json.dumps(flows)) if p == "flows" else real(m, p, b, timeout))
-    asyncio.run(sec.habits_sites(T))
+    asyncio.run(sec.habits_sites(T - WEEK))
     assert "phone-had" not in json.dumps(sec.habits.s)
     flows.update(at=2)
     flows["devices"]["10.0.2.119"]["top"].append(["evil.example", 3, 0, None])

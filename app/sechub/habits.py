@@ -1,8 +1,9 @@
 """機器的習慣：插座、攝影機、NAS… 平常只連固定幾個地方，連到新的地方就提醒。
 
 只看「機器」。手機、筆電、平板、電視不看：家人上什麼網站是隱私，而且連到新網站本來就正常。
-- 查了哪些網址：樹莓派 AdGuard 的紀錄（家庭中控每小時整理）。一開始就有 7 天的歷史，拿來當「平常」
-- 直接連哪裡、用哪個埠、傳出多少：路由器的連線表，每 5 分鐘看一次。沒有歷史，先學 7 天
+- 查了哪些網址：樹莓派 AdGuard 的紀錄（家庭中控每小時整理）。每台先學 7 天：這一週看到的都當作平常，不通知
+  （原本以為一開始就有 7 天的歷史，其實只有最近查過的；一天才連一次的更新伺服器就被當成新的地方）
+- 直接連哪裡、用哪個埠、傳出多少：路由器的連線表，每 5 分鐘看一次。沒有歷史，也先學 7 天
 - 不用學就能判斷的：機器往外連挖礦、IRC、Telnet、寄信這類的埠，馬上緊急通知
 同一家公司的新網址不提醒（廠商自己換網址很常見）；好幾台一起連到同一個新地方合成一則（多半是韌體更新）。
 """
@@ -92,7 +93,7 @@ class Habits:
 
     # ---- 查了哪些網址 ----
     def sites(self, flows: dict[str, Any], macs: dict[str, str], devs: list[dict[str, Any]], company: Callable[[str], str], country: Callable[[str], str | None], now: float) -> list[dict[str, Any]]:
-        """AdGuard 的整理（IP → 查過的網域）→ 新的事件。每台第一次出現時，看到的都當作平常。"""
+        """AdGuard 的整理（IP → 查過的網域）→ 新的事件。每台從第一次出現起學 7 天，這段時間看到的都當作平常。"""
         if not flows.get("devices") or flows.get("at", 0) <= self.s["flows_at"]:
             return []
         self.s["flows_at"] = flows["at"]
@@ -110,16 +111,14 @@ class Habits:
         new: dict[str, list[tuple[str, list[Any]]]] = {}
         for mac, got in seen.items():
             d = self._dev(mac, ms[mac], now)
-            if not d["since"]:
-                d["since"] = round(now)
-                d["sites"] = {s: round(now) for s in got}
-                continue
+            d["since"] = d["since"] or round(now)
+            learning = now - d["since"] < LEARN_S
             known = {company(s) for s in d["sites"]}
             for site, v in got.items():
                 if site in d["sites"]:
                     continue
                 d["sites"][site] = round(now)
-                if company(site) not in known:
+                if not learning and company(site) not in known:
                     new.setdefault(site, []).append((mac, v))
         out = []
         for site, who in new.items():
@@ -202,6 +201,15 @@ class Habits:
             self.save()
         return bool(e)
 
+    def ack_range(self, names: set[str], a: float, b: float) -> int:
+        """在「事件」整件結案：這幾台那段時間的一起記成正常。"""
+        hit = [e for e in self.s["events"] if not e.get("ok") and a <= e["t"] <= b and names & set(e["names"])]
+        for e in hit:
+            e["ok"] = True
+        if hit:
+            self.save()
+        return len(hit)
+
     def watch(self, mac: str, on: bool) -> None:
         """不要看這台（或恢復）。不看的時候連以前學到的也刪掉。"""
         self.s["off"] = [m for m in self.s["off"] if m != mac] + ([] if on else [mac])
@@ -211,14 +219,16 @@ class Habits:
 
     def status(self, devs: list[dict[str, Any]], now: float | None = None) -> dict[str, Any]:
         now = now or time.time()
-        rows = []
+        rows, ends = [], []
         for mac, m in self.machines(devs).items():
             d = self.s["dev"].get(mac) or {}
+            mine = [d[k] + LEARN_S for k in ("since", "flow_since") if d.get(k) and now - d[k] < LEARN_S]  # 這台還在學到什麼時候
+            ends += mine
             up = list((d.get("up") or {}).values())
             rows.append({"mac": mac, "name": m["name"], "kind": m["machine"], "label": KINDS[m["machine"]], "sites": sorted(d.get("sites") or {}),
                          "orgs": sorted({k.split("|")[0] for k in d.get("orgs") or {} if not k.startswith("!")}), "up_day": round(sum(up) / len(up) / 1048576, 1) if up else None,
-                         "learned": bool(d.get("since"))})
+                         "learned": bool(d.get("since")) and not mine, "learning": bool(mine)})
         order = list(KINDS)
-        first = min((d["flow_since"] for d in self.s["dev"].values() if d.get("flow_since")), default=None)
         return {"machines": sorted(rows, key=lambda r: (order.index(r["kind"]), r["name"])), "off": [{"mac": m, "name": next((d["name"] for d in devs if d.get("mac") == m), m)} for m in self.s["off"]],
-                "events": list(reversed(self.s["events"]))[:50], "learn_until": first + LEARN_S if first and now - first < LEARN_S else None}
+                "events": list(reversed(self.s["events"]))[:50], "learn_until": max(ends, default=None),
+                "learning": sum(1 for r in rows if r["learning"])}

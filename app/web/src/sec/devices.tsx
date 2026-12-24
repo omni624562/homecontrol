@@ -17,7 +17,7 @@ import { hhmm } from "@/sec/time";
 
 interface Machine { mac: string; name: string; kind: string; label: string; sites: string[]; orgs: string[]; up_day: number | null; learned: boolean }
 interface Ev { id: string; t: number; what: "site" | "org" | "port" | "upload"; names: string[]; ok?: boolean; site?: string; org?: string; country?: string | null; ip?: string; port?: number; why?: string; n?: number; blocked?: boolean; mb?: number; usual?: number }
-interface Habits { machines: Machine[]; off: { mac: string; name: string }[]; events: Ev[]; learn_until: number | null }
+interface Habits { machines: Machine[]; off: { mac: string; name: string }[]; events: Ev[]; learn_until: number | null; learning: number }
 interface Where { name: string; ver: string | null; state: "fixed" | "open" | "unknown" | "other"; need: string | null }
 interface Host { name: string; model: string | null; text: string | null; src: "auto" | "typed" | null; t: number | null; mac: string | null; new: { text: string; n: number; hot: string[] } | null }
 interface Vuln { id: string; gear: string; model: string | null; product: string; name: string; desc: string; added: string; ransom: boolean; done: boolean; where?: Where[] }
@@ -61,7 +61,7 @@ function HabitsCard() {
           </li>
         )} />
       ) : <p className="px-5 py-4 text-sm text-muted-foreground">沒有。每台機器都只連平常那幾個地方。</p>}
-      {d.learn_until && <p className="border-t px-5 py-3 text-sm text-muted-foreground">查過的網址已經學會了；直接連哪裡、傳多少資料還在學，到 {hhmm(d.learn_until)}。挖礦、後門這類的埠現在就會通知。</p>}
+      {d.learn_until && <p className="border-t px-5 py-3 text-sm text-muted-foreground">{d.learning} 台還在學平常連哪裡，到 {hhmm(d.learn_until)}。這段時間連到新的地方只記在下面，不通知；挖礦、後門這類的埠，和封鎖清單上的位址，現在就會通知。</p>}
       <details className="group border-t">
         <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 text-sm font-medium hover:bg-muted/60 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />每台平常連哪裡</summary>
         <ul className="divide-y border-t">
