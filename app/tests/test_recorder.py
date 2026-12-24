@@ -839,6 +839,7 @@ def test_door_visit_logged_and_pickable(app_module, monkeypatch):
     # 沒選過：第 3 次照樣通知，而且不多記一筆
     hub.repeats = __import__("sys").modules["plughub.reid"].Repeats()
     n = len(hub.face_log.items)
+    sent.clear()  # 半夜到早上 8 點跑的時候，上面那一段可能已經通知過一次（t0 算的是 UTC 的一天，不是「今天」）
     visit(4), visit(5), visit(6)
     assert len(sent) == 1 and len(hub.face_log.items) == n + 3 and hub.face_log.items[-1]["kind"] == "stranger"
     # 一直沒靠近家門：記下來，但不吵

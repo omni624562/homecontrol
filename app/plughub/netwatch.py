@@ -266,7 +266,7 @@ def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host
                f"下載 {d}、上傳 {speed.get('up')} Mbps（{datetime.fromtimestamp(speed['t']):%m/%d}）" + ("，比平常慢很多" if d < 300 else "")))
     for f in ag_flags:
         add(_c(f"ag_{f['ip']}", "quality", f"DNS 查詢暴增：{f['name']}", "warn",
-               f"{f['day']} 查了 {f['q']} 次，平常一天大約 {f['usual']} 次", kind="adguard"))
+               f"{f['day']} 查了 {f['q']} 次，" + (f"平常一天大約 {f['usual']} 次" if f["usual"] is not None else "還沒有它平常的紀錄，但比家裡任何一台平常都多很多"), kind="adguard"))
     for d in dhcp or []:
         add(_c(f"dhcploop_{d['mac']}", "quality", f"一直重複要位址：{d['name']}", "warn",
                f"最近半小時跟路由器要了 {d['n']} 次位址，正常連上一次就夠。常見原因是這台電腦上的虛擬機（例如 Hyper-V）"
@@ -311,10 +311,17 @@ def _host_common(who: str, h: dict[str, Any], baseline: dict[str, Any]) -> list[
     return out
 
 
+AG_OWN = 3  # 這台自己要有這麼多天的紀錄，才知道它平常查多少
+AG_NEW_MIN = 20000  # 還不知道平常多少的裝置：一天查超過這麼多次（而且比家裡任何一台平常的 4 倍還多）還是要講
+
+
 def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today: date,
              macs: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """昨天（完整的一天）查詢量是「這台自己」前 7 天中位數 4 倍以上、而且超過 2000 次的裝置。
-    - 這台自己有查詢的日子不到 3 天的不判斷：沒有紀錄不等於「平常 0 次」（新裝置、偶爾才在家的電腦，一出現就會像暴增）
+    """昨天（完整的一天）查詢量是「這台自己」平常的 4 倍以上、而且超過 2000 次的裝置。
+    - 平常＝這台自己最近 7 個「有查詢」的日子的中位數，在留著的 21 天裡找（一星期只在家兩天的電腦，也看得到它平常多少）
+    - 這台自己有查詢的日子不到 3 天：不拿自己比（沒有紀錄不等於「平常 0 次」，新裝置一出現就會像暴增）。
+      但量大到超過 AG_NEW_MIN、而且比家裡任何一台平常的 4 倍還多，還是要講（usual 是 None）：
+      不然從第一天就很誇張的裝置永遠不會被講，三天後它自己的「平常」就是那個誇張的數字
     - 照裝置算：同一台的好幾個 IP（macs：IP → 裝置）加起來，不然換 IP 的電腦「平常」會算得太低
     - 被 AdGuard 擋掉的不算：被封鎖上網的插座一直重試雲端，是我們自己擋的，不是暴增
     - 連 3 天都這麼高就當成新的正常，不再講"""
@@ -331,26 +338,32 @@ def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today
         return (today - timedelta(days=i)).isoformat()
 
     y = day(1)
-    have = [day(i) for i in range(2, 9) if day(i) in days]
-    if len(have) < 3 or y not in days:
+    have = sorted(d for d in days if d < y)
+    if len(have) < AG_OWN or y not in days:
         return []
     dev = {d: per_dev(d) for d in [y, *have]}
     first_ip = {}
     for ip in sorted(days[y], key=lambda ip: -days[y][ip][0]):
         first_ip.setdefault(macs.get(ip) or ip, ip)
+
+    def usual_of(k: str) -> float | None:
+        own = [dev[d][k] for d in have if k in dev[d]][-7:]
+        return statistics.median(own) if len(own) >= AG_OWN else None
+
+    top = max((u for u in (usual_of(k) for d in have[-7:] for k in dev[d]) if u is not None), default=0)
     out = []
     for k, q in dev[y].items():
-        own = [dev[d][k] for d in have if k in dev[d]]
-        if len(own) < 3:
-            continue
-        usual = statistics.median(own)
-        high = lambda v: v >= 2000 and v > 4 * max(usual, 100)  # noqa: E731
+        usual = usual_of(k)
+        if usual is None:
+            high = lambda v: v >= AG_NEW_MIN and v > 4 * max(top, 100)  # noqa: E731
+        else:
+            high = lambda v, u=usual: v >= 2000 and v > 4 * max(u, 100)  # noqa: E731
         if not high(q):
             continue
         if all(d in dev and high(dev[d].get(k, 0)) for d in (day(2), day(3))):
             continue  # 連 3 天了：新的正常
         ip = first_ip[k]
-        out.append({"ip": k, "name": names.get(ip) or ip, "day": y, "q": q, "usual": int(usual)})
+        out.append({"ip": k, "name": names.get(ip) or ip, "day": y, "q": q, "usual": int(usual) if usual is not None else None})
     return sorted(out, key=lambda x: -x["q"])[:5]
 
 

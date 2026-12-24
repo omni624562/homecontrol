@@ -59,6 +59,68 @@ HC_JET|2|       2      120 DROP       all  --  *      *       0.0.0.0/0         
     assert fw.parse_counts(out) == {"block_in": 17, "block_out": 3, "geo": 40, "jetson": 2}
 
 
+OK = "".join(f"{c}|ok|\n" for c in fw.COUNT_CHAINS)  # 四條鏈都讀到了
+
+
+def test_counts_add_up_between_rule_rebuilds():
+    """推清單會重建規則、累計數歸零：只在推完那一刻讀的話永遠是 0。要把每次讀到的增加量記下來。"""
+    s: dict = {}
+    t0 = time.mktime((2026, 12, 24, 10, 5, 0, 0, 0, -1))
+    assert fw.count_sum(s, t0) is None  # 還沒開始記：不是「擋下 0 次」
+    fw.count_add(s, {"block_in": 500, "geo": 7}, t0)  # 第一次：只記起點
+    assert fw.count_sum(s, t0) == {"block_in": 0, "block_out": 0, "geo": 0, "jetson": 0} and s["count_since"] == round(t0)
+    fw.count_add(s, {"block_in": 560, "geo": 9, "block_out": 1}, t0 + 600)
+    assert fw.count_sum(s, t0 + 600) == {"block_in": 60, "block_out": 1, "geo": 2, "jetson": 0}
+    fw.count_add(s, {"block_in": 12}, t0 + 1200)  # 規則重建過：從 0 數起
+    assert fw.count_sum(s, t0 + 1200)["block_in"] == 72
+    assert not fw.count_read(s, "", t0 + 1800) and s["count_last"]["block_in"] == 12  # 沒讀到東西：不動，不能當成 0
+    line = "HC_IN|40|      40     2400 DROP       all  --  ppp0   *       0.0.0.0/0            0.0.0.0/0            match-set hc_block src\n"
+    assert fw.count_read(s, line + OK, t0 + 2400)
+    assert fw.count_sum(s, t0 + 2400)["block_in"] == 100 and fw.count_hours(s, t0 + 2400) == 0.7
+    for h in range(1, fw.COUNT_KEEP + 5):
+        fw.count_add(s, {"block_in": 40 + h}, t0 + 2400 + h * 3600)
+    end = t0 + 2400 + (fw.COUNT_KEEP + 4) * 3600
+    assert len(s["count_hours"]) == fw.COUNT_KEEP and fw.count_sum(s, end)["block_in"] == 24 and fw.count_hours(s, end) == 24
+
+
+def test_counts_burst_right_after_rebuild_is_not_undercounted():
+    """規則重建後馬上暴增、衝過舊的累計數：只看「自己有沒有變小」會以為沒重建、只記差額。四個是一起重建的，有一個變小就全部從 0 算。"""
+    s: dict = {}
+    t0 = time.mktime((2026, 12, 24, 10, 5, 0, 0, 0, -1))
+    fw.count_add(s, {"block_in": 5000, "geo": 300, "block_out": 2}, t0)
+    fw.count_add(s, {"block_in": 5200, "geo": 4, "block_out": 0}, t0 + 600)  # geo、block_out 變小＝重建過；block_in 重建後衝到 5200
+    assert fw.count_sum(s, t0 + 600) == {"block_in": 5200, "block_out": 0, "geo": 4, "jetson": 0}
+
+
+def test_counts_partial_read_is_ignored():
+    """只讀到一部分（一條鏈被鎖住、正在重建）：數字會變小，看起來像歸零，接著整段被重複算。少一條就整次不算。"""
+    s: dict = {}
+    t0 = time.mktime((2026, 12, 24, 10, 5, 0, 0, 0, -1))
+    row = lambda c, n: f"{c}|{n}|  {n}  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\n"  # noqa: E731
+    assert fw.count_read(s, row("HC_FWD", 15) + row("HC_IN", 5000) + OK, t0)
+    part = row("HC_FWD", 20) + "HC_FWD|ok|\nHC_JET|ok|\nHC_OUT|ok|\n"  # HC_IN 沒讀到
+    assert not fw.count_read(s, part, t0 + 600) and s["count_last"]["block_in"] == 5015
+    assert fw.count_read(s, row("HC_FWD", 20) + row("HC_IN", 5035) + OK, t0 + 1200)
+    assert fw.count_sum(s, t0 + 1200) == {"block_in": 40, "block_out": 0, "geo": 0, "jetson": 0}
+    assert "iptables -w" in fw.COUNT_CMD and "|ok|" in fw.COUNT_CMD
+
+
+def test_counts_gap_and_stale():
+    """讀不到路由器的時候：過期的數字不能當成「最近 24 小時擋下 0 次」；恢復以後，空檔那幾天多出來的不能全算在最後一小時。"""
+    s: dict = {}
+    t0 = time.mktime((2026, 12, 20, 10, 5, 0, 0, 0, -1))
+    fw.count_add(s, {"block_in": 100}, t0)
+    fw.count_add(s, {"block_in": 160}, t0 + 600)
+    assert fw.count_sum(s, t0 + 600)["block_in"] == 60
+    assert fw.count_sum(s, t0 + 3 * 3600) is None and fw.count_sum(s, t0 + 30 * 3600) is None  # 2 小時沒讀到新的：不知道，不是 0
+    fw.count_add(s, {"block_in": 15160}, t0 + 600 + 72 * 3600)  # 停了 3 天才又讀到：這 3 天一共多 15000
+    day = fw.count_sum(s, t0 + 600 + 72 * 3600)["block_in"]
+    assert 4900 <= day <= 5300  # 大約三分之一，不是 15000
+    assert sum(h.get("block_in", 0) for h in s["count_hours"].values()) == 15060  # 分攤以後總數不變
+    fw.count_start(s, "", t0 + 80 * 3600)  # 推完清單但沒讀完整：規則確定重建過，從 0 起算
+    assert s["count_last"] == dict.fromkeys(fw.COUNT_KINDS, 0)
+
+
 def test_can_block_guards():
     fam = ["61.10.20.30"]
     assert fw.can_block("45.61.187.99", fam)

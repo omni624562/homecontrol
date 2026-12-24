@@ -197,6 +197,81 @@ def test_push_needs_family_list(sec, monkeypatch):
     assert len(sec.cmds) == n and "家人" in sec.fw.s["error"]
 
 
+def test_block_counts_are_read_all_day_not_only_after_push(sec, monkeypatch):
+    """擋下幾次：每 10 分鐘讀一次、推清單前後各讀一次。以前只在推完（規則剛重建、累計數剛歸零）那一刻讀，畫面永遠是 0。"""
+    from plughub import routerfw
+
+    monkeypatch.setattr(sec.fw, "fetch", lambda now: None)
+    ok = "".join(f"{c}|ok|\n" for c in routerfw.COUNT_CHAINS)
+    line = lambda n: f"HC_IN|{n}|  {n}  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\n" + ok  # noqa: E731
+    outs: list[str] = []
+
+    async def run_cmd(cmd, timeout=30, data=None):
+        sec.cmds.append((cmd, data))
+        return outs.pop(0)
+    monkeypatch.setattr(sec, "run_cmd", run_cmd)
+    now = time.time()
+    c = client(sec)
+    assert c.get("/api/routerfw").json()["counts"] is None  # 還沒讀過：不是 0
+    outs[:] = [line(100)]
+    asyncio.run(sec.fw_count(now - 1200))  # 起點
+    outs[:] = [line(130)]
+    asyncio.run(sec.fw_count(now - 600))
+    assert c.get("/api/routerfw").json()["counts"]["block_in"] == 30
+    outs[:] = [line(150) + routerfw.COUNT_MARK + "\n" + line(0)]  # 推清單：重建前 150（又多 20），重建後歸零
+    asyncio.run(sec.fw_push())
+    cmd = sec.cmds[-1][0]
+    assert cmd.count("HC_FWD HC_IN") == 2 and cmd.index("HC_FWD HC_IN") < cmd.index(routerfw.COUNT_MARK) < cmd.index("tw.txt")
+    assert sec.fw.s["error"] is None and sec.fw.s["count_last"]["block_in"] == 0 and c.get("/api/routerfw").json()["counts"]["block_in"] == 50
+    outs[:] = [line(7)]
+    asyncio.run(sec.fw_count(now))
+    outs[:] = [""]  # 路由器沒回東西：不動
+    asyncio.run(sec.fw_count(now))
+    outs[:] = ["HC_IN|9|  9  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\nHC_IN|ok|\n"]  # 只讀到一條鏈：也不動
+    asyncio.run(sec.fw_count(now))
+    d = c.get("/api/routerfw").json()
+    assert d["counts"] == {"block_in": 57, "block_out": 0, "geo": 0, "jetson": 0} and d["counts_since"] == round(now - 1200)
+    got = client(sec, ip="127.0.0.1", token=None).get("/api/bridge/fw", headers={HEADER: KEY}).json()
+    assert got["counts"]["block_in"] == 57 and got["counts_hours"] == 0.3
+    sec.fw.s["count_at"] = now - 3 * 3600  # 好幾個小時沒讀到路由器：給「不知道」，不是舊的數字
+    assert c.get("/api/routerfw").json()["counts"] is None
+
+
+def test_block_count_read_and_push_do_not_interleave(sec, monkeypatch):
+    """每 10 分鐘那次讀數還沒回來，剛好按了「現在更新」：兩邊的結果先後顛倒的話，同一段會被算兩次。一次只能做一個。"""
+    from plughub import routerfw
+
+    monkeypatch.setattr(sec.fw, "fetch", lambda now: None)
+    ok = "".join(f"{c}|ok|\n" for c in routerfw.COUNT_CHAINS)
+    line = lambda n: f"HC_IN|{n}|  {n}  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\n" + ok  # noqa: E731
+    now = time.time()
+    routerfw.count_add(sec.fw.s, {"block_in": 100}, now - 600)
+    order: list[str] = []
+
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def run_cmd(cmd, timeout=30, data=None):
+            if data is None:
+                order.append("read>")
+                await gate.wait()
+                order.append("read<")
+                return line(130)
+            order.append("push")
+            return line(150) + routerfw.COUNT_MARK + "\n" + line(0)
+        monkeypatch.setattr(sec, "run_cmd", run_cmd)
+        a = asyncio.create_task(sec.fw_count(now))
+        await asyncio.sleep(0.01)
+        b = asyncio.create_task(sec.fw_push())
+        await asyncio.sleep(0.3)
+        assert order == ["read>"]  # 推清單在等，沒有插進來
+        gate.set()
+        await asyncio.gather(a, b)
+    asyncio.run(scenario())
+    assert order == ["read>", "read<", "push"] and sec.fw.s["error"] is None
+    assert routerfw.count_sum(sec.fw.s, time.time())["block_in"] == 50  # 100→130→150：一共多 50，不是 180
+
+
 def test_outbound_hit_notifies_device(sec, monkeypatch):
     now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
     ln = "Dec 21 {} kernel: {} IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:{}:08:00 SRC={} DST=6.6.6.6 LEN=60 PROTO={} SPT=1 DPT={} W"
