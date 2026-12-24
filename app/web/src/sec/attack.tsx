@@ -17,7 +17,16 @@ const BAR = ["bg-sky-500", "bg-sky-500", "bg-amber-500", "bg-orange-500", "bg-re
 
 export function AttackAnalysis({ compact }: { compact?: boolean }) {
   const [d, setD] = useState<Data | null>(null);
-  useEffect(() => { api<Data>("GET", "/api/analysis?days=7").then(setD).catch(() => {}); }, []);
+  const [err, setErr] = useState("");
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let live = true;
+    let again: number | undefined;
+    api<Data>("GET", "/api/analysis").then((v) => { if (live) { setD(v); setErr(""); } })
+      .catch((e) => { if (live) { setErr((e as Error).message || "讀不到"); again = window.setTimeout(() => setN((x) => x + 1), 30000); } });
+    return () => { live = false; window.clearTimeout(again); };
+  }, [n]);
+  if (!d && err) return <Card title="攻擊做到哪一步"><p className="px-5 py-4 text-sm text-muted-foreground">現在讀不到（{err}），30 秒後自己再試一次。<button type="button" className="ml-2 text-primary hover:underline" onClick={() => setN((x) => x + 1)}>現在再試</button></p></Card>;
   if (!d) return <div className="h-48 animate-pulse rounded-xl bg-muted" />;
   const top = Math.log10(Math.max(10, ...d.funnel.map((f) => f.ips)) + 1);
   const width = (n: number) => (n ? `${Math.max(3, (Math.log10(n + 1) / top) * 100)}%` : "0%");  // 數字差幾千倍：用對數才看得到後面幾步

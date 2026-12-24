@@ -54,11 +54,13 @@ def aimed_at_decoy(f: dict[str, Any], src: dict[str, Any]) -> str | None:
     if f.get("kind") != "router" or "對樹莓派的攻擊" not in (f.get("title") or ""):
         return None
     ip = next(iter(outside_ips(f.get("detail") or "")), None)
-    d = src["decoy"].get(ip or "")
+    if not ip or ip in src["door"]:  # 同一個來源也碰過真的 App：路由器擋下的那一次不能算成「只是在打誘餌」（紀錄裡看不出它打的是哪個埠）
+        return None
+    d = src["decoy"].get(ip)
     if d and d["first"] - NEAR <= f["t"] and f["t"] - 2 * 3600 <= d["last"] + NEAR:
         return ip
-    ports = ((src["knock"].get(ip or "") or {}).get("days") or {}).get(time.strftime("%Y-%m-%d", time.localtime(f["t"])))
-    return ip if ports and set(ports) <= DECOY_PORTS and ip not in src["door"] else None
+    ports = ((src["knock"].get(ip) or {}).get("days") or {}).get(time.strftime("%Y-%m-%d", time.localtime(f["t"])))
+    return ip if ports and set(ports) <= DECOY_PORTS else None
 
 
 def _who(name: str) -> str:
@@ -86,7 +88,8 @@ def _finding(f: dict[str, Any], src: dict[str, Any]) -> dict[str, Any]:
     hit = aimed_at_decoy(f, src)
     level = "low" if hit or m in ("false", "drill", "mine") or f.get("bg") else f.get("sev") or SEV.get(f["kind"], "low")
     note = {"real": "（你標成真的）", "false": "（你標成誤報）", "drill": "（演習或自己的改動）", "mine": "（你說是你做的）"}.get(m or "", "") or ("（打的是誘餌）" if hit else "")
-    return _step(f["t"], "安全巡查", f["title"] + note, level, done=bool(m or hit or f.get("bg")), detail=(f.get("detail") or "")[:600], ref={"t": f["t"], "title": f["title"]}, sign=risk.finding_sign(f))
+    return _step(f["t"], "安全巡查", f["title"] + note, level, done=bool(m or hit or f.get("bg")), detail=(f.get("detail") or "")[:600], ref={"t": f["t"], "title": f["title"]}, sign=risk.finding_sign(f),
+                 **({"real": True} if m == "real" else {}), **({"decoy": True} if hit else {}))
 
 
 def _outside(ips: list[str], src: dict[str, Any]) -> list[dict[str, Any]]:
@@ -132,6 +135,10 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
 
     def name(n: str) -> str:
         return _who(alias.get(n, n))
+    # 「家裡的裝置連過這個來源」只算最近 DAYS 天、還沒確認過的：你說那台沒問題（那件事結案了）之後，不會因為同一個來源又來敲門就再拿出來加分
+    recent = [ln for ln in src["links"] if now - ln["t"] <= DAYS * 86400]
+    live = [ln for ln in recent if not ln.get("ok") and not any(base == f"in:{name(ln['name'])}" and a <= ln["t"] <= b for base, a, b in closed)]
+    src = {**src, "links": live}
     out_f: dict[str, list[dict[str, Any]]] = {}
     for f in src["findings"]:
         if f["kind"] in SKIP or (f.get("bg") and not aimed_at_decoy(f, src)) or now - f["t"] > DAYS * 86400:
@@ -148,9 +155,8 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
             ins.setdefault(name(who), []).append(s)
     for who, s in src["inside"]:
         ins.setdefault(name(who), []).append(s)
-    linked: set[str] = set()
-    for ln in src["links"]:
-        linked.add(ln["ip"])
+    linked = {ln["ip"] for ln in live}
+    for ln in recent:
         ins.setdefault(name(ln["name"]), []).append(_step(ln["t"], "串起來看", f"連到 {ln['ip']}（{ln['port']} 埠），這個 IP 攻擊過你家：{ln['did']}", "high", done=bool(ln.get("ok")), sign="link", ip=ln["ip"]))
 
     pick = set(out_f) | linked | {ip for ip, d in src["decoy"].items() if d["shells"] or d["relays"] or d["mcp"]} | (set(src["door"]) & set(src["decoy"])) \
@@ -193,19 +199,22 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
         if m["open"] and m["level"] == "low":
             m["level"] = "mid"  # 還要你看的，至少是「中」
         m["title"], m["result"] = _words(m, src)
-        m["steps"], m["n_ips"], m["ips"] = st[-30:], len(m["ips"]), m["ips"][:60]
+        m["steps"], m["n_ips"], m["all_ips"], m["ips"] = st[-30:], len(m["ips"]), m["ips"], m["ips"][:60]  # all_ips：完整的名單，只在這邊查「這個 IP 屬於哪一件」用，不送到畫面
         out.append(m)
     plain = [m for m in out if _plain(m)]
     if len(plain) >= 3:
         out = [m for m in out if not _plain(m)] + [_fold(plain)]
-    # 要看的照風險排；不用處理的，外面來的照做到哪一步排（最認真的在前）、家裡的照時間
-    return sorted(out, key=lambda m: (not m["open"], -m["risk"]["score"] if m["open"] else 0, -(m.get("an") or {}).get("stage", -1) if not m["open"] else 0, m["key"] == "out:plain", -m["last"]))
+    # 要看的照風險排；不用處理的：在你家真的東西上試過的排最前面，再來照做到哪一步排（最認真的在前）；家裡的照時間
+    return sorted(out, key=lambda m: (not m["open"], -m["risk"]["score"] if m["open"] else 0, not (m.get("an") or {}).get("engaged") if not m["open"] else 0,
+                                      -(m.get("an") or {}).get("stage", -1) if not m["open"] else 0, m["key"] == "out:plain", -m["last"]))
 
 
 def _plain(m: dict[str, Any]) -> bool:
-    """很普通的：猜密碼的程式進到假系統、什麼都沒做，也沒碰真的東西。太多了，合成一列。"""
+    """很普通的：猜密碼的程式進到假系統，最多看一下系統就走，沒碰真的東西。太多了，合成一列。
+    只收看得懂、而且只有誘餌和敲門紀錄的：打過對不上任何規則的指令、有安全巡查的紀錄（打誘餌被路由器擋下的除外）、你標成真的，都要自己一列。"""
     an = m.get("an")
-    return bool(an) and not m["open"] and not an["intent"] and an["stage"] <= tactics.LOOK and not an["real"] and not an["linked"] and not an["own"] and not m["closed"]
+    return (bool(an) and not m["open"] and not m["closed"] and not an["intent"] and an["stage"] <= tactics.LOOK and not an["real"] and not an["linked"] and not an["own"]
+            and not an["unknown"] and not any(s.get("real") for s in m["steps"]) and all(s["by"] in ("誘餌", "路由器", "資安中心") or s.get("decoy") for s in m["steps"]))
 
 
 def _fold(ms: list[dict[str, Any]]) -> dict[str, Any]:
@@ -213,12 +222,15 @@ def _fold(ms: list[dict[str, Any]]) -> dict[str, Any]:
     t, last = min(m["t"] for m in ms), max(m["last"] for m in ms)
     tries = sum(x["n"] for m in ms for x in m["an"]["tech"] if x["id"] == "guess")
     got = sum(1 for m in ms if m["an"]["stage"] >= tactics.LOOK)
-    text = f"一共猜了 {tries:,} 次密碼" + (f"，其中 {got} 組進到假系統，進去之後什麼都沒做" if got else "")
+    typed = any(m["an"]["cmds"] for m in ms)
+    text = f"一共猜了 {tries:,} 次密碼" + (f"，其中 {got} 組進到假系統，" + ("最多只看了一下是什麼系統就走了" if typed else "進去之後什麼都沒做") if got else "")
     stage = max(m["an"]["stage"] for m in ms)
-    return {"side": "out", "who": f"另外 {n} 個來源", "ips": [ip for m in sorted(ms, key=lambda m: -m["last"]) for ip in m["ips"]][:60], "n_ips": n, "key": "out:plain", "base": "out:plain", "t": t, "last": last,
+    ips = [ip for m in sorted(ms, key=lambda m: -m["last"]) for ip in m["all_ips"]]
+    return {"side": "out", "who": f"另外 {n} 個來源", "ips": ips[:60], "all_ips": ips, "n_ips": n, "key": "out:plain", "base": "out:plain", "t": t, "last": last,
             "open": False, "closed": False, "level": "low", "title": "猜密碼的程式，沒有做別的", "result": "只碰到誘餌，沒有碰到你家。不用處理。",
             "risk": {"score": LOW_SCORE, "level": "low", "word": "低", "why": [{"pts": LOW_SCORE, "text": "只碰到誘餌，沒有碰到你家真的東西"}]},
-            "an": {"stage": stage, "reached": [s <= stage for s in range(6)], "goal": tactics.PLAIN[stage], "intent": [], "own": [], "tech": [], "actor": None, "blocked": sum(m["an"]["blocked"] for m in ms), "linked": [], "research": False},
+            "an": {"stage": stage, "reached": [s <= stage for s in range(6)], "goal": tactics.PLAIN[stage], "intent": [], "own": [], "tech": [], "actor": None, "blocked": sum(m["an"]["blocked"] for m in ms), "linked": [],
+                   "research": False, "real": False, "engaged": False, "cmds": sum(m["an"]["cmds"] for m in ms), "unknown": 0},
             "steps": [_step(t, "誘餌", text, end=last)]}
 
 
@@ -236,15 +248,17 @@ def _analyse(m: dict[str, Any], src: dict[str, Any], now: float) -> None:
     actor = next((a for a in actors if a["type"] in ("person", "agent", "hybrid") and a["sure"] != "low"), None) or next((a for a in actors if a["type"] == "batch"), None)
     blocked = [ip for ip in ips if (src.get("blocked") or (lambda _ip: None))(ip)]
     linked = sorted({ln["name"] for ln in src["links"] if ln["ip"] in ips})
-    research = bool(ips) and all(ip in (src.get("research") or ()) for ip in ips) and an["stage"] <= tactics.TRY and not an["real"]
     real_ips = sum(1 for s in m["steps"] if s.get("sign") == "ips" and s["level"] != "low")
+    # 研究單位：照 IP 登記的單位判斷（自己在瀏覽器名稱寫 curl、scanner 的不算，那個誰都能寫）；而且只是看看、沒碰真的東西
+    research = bool(ips) and all(ip in (src.get("research") or ()) for ip in ips) and an["stage"] <= tactics.TRY and not an["real"] and not real_ips and not linked
     own = src.get("own") or {}
     last = max(s.get("end") or s["t"] for s in m["steps"])
     m["risk"] = risk.outside(an, {"days": len(set().union(*(days.get(ip) or set() for ip in ips))), "quiet_days": int((now - last) // 86400), "ips": len(ips), "actor": actor, "blocked": len(blocked) == len(ips), "research": research,
                                   "linked": linked, "real_ips": real_ips, "own": own})
     goal = "、".join(tactics.INTENT[k] for k in an["intent"][:2]) or ("研究單位的普查" if research else tactics.PLAIN[an["stage"]])
     m["an"] = {"stage": an["stage"], "reached": an["reached"], "goal": goal, "intent": [tactics.INTENT[k] for k in an["intent"]], "own": [own.get(k, k) for k in an["own"]],
-               "tech": [{k: t[k] for k in ("id", "stage", "text", "n")} for t in an["tech"][:8]], "actor": actor, "blocked": len(blocked), "linked": linked, "research": research, "real": an["real"]}
+               "tech": [{k: t[k] for k in ("id", "stage", "text", "n")} for t in an["tech"][:8]], "actor": actor, "blocked": len(blocked), "linked": linked, "research": research, "real": an["real"],
+               "engaged": bool(linked or real_ips or an["real_try"]), "cmds": an["cmds"], "unknown": an["unknown"]}
 
 
 def _words(m: dict[str, Any], src: dict[str, Any]) -> tuple[str, str]:
@@ -298,13 +312,13 @@ class Story:
         self.s["closed"] = [*keep, [m["base"], m["t"], m["last"]]] if on else keep
         self.save()
 
-    def link(self, rows: list[tuple[str, str, str, int, int, int]], bad: dict[str, str], devs: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+    def link(self, rows: list[tuple[str, str, str, int, int, int]], bad: dict[str, str], devs: list[dict[str, Any]], now: float, pi: Any = ()) -> list[dict[str, Any]]:
         """家裡的裝置主動連到攻擊過我們的 IP。只記對上的那一筆，其他連到哪裡都不留（手機、電腦也一樣）。
-        從誘餌的埠出去的不算（那是誘餌在回應攻擊者）；UDP 不算（點對點軟體什麼 IP 都會連）。"""
+        樹莓派（pi：它的 IP）從誘餌的埠出去的不算（那是誘餌在回應攻擊者）；別台用同一個埠號出去的照算。UDP 不算（點對點軟體什麼 IP 都會連）。"""
         by_ip = {d["ip"]: d for d in devs if d.get("ip")}
         out = []
         for proto, src, dst, sport, port, _sent in rows:
-            if proto != "tcp" or dst not in bad or sport in DECOY_PORTS:
+            if proto != "tcp" or dst not in bad or (sport in DECOY_PORTS and src in pi):
                 continue
             d = by_ip.get(src) or {"mac": src, "name": src}
             if any(x["mac"] == d["mac"] and x["ip"] == dst and now - x["t"] < LINK_GAP for x in self.s["links"]):

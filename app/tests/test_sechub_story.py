@@ -97,11 +97,15 @@ def test_link_only_keeps_matches(tmp_path):
     s = st.Story(tmp_path)
     devs = [{"mac": "AA", "name": "ERIC的手機", "ip": "10.0.2.5"}]
     rows = [("tcp", "10.0.2.5", "1.1.1.1", 5000, 443, 1), ("udp", "10.0.2.5", BAD, 5000, 6881, 1), ("tcp", "10.0.2.77", BAD, 12222, 40000, 1), ("tcp", "10.0.2.5", BAD, 5001, 443, 1)]
-    x, = s.link(rows, {BAD: "猜過密碼"}, devs, NOW)
+    pi = {"10.0.2.77"}
+    x, = s.link(rows, {BAD: "猜過密碼"}, devs, NOW, pi)
     assert (x["name"], x["ip"], x["port"]) == ("ERIC的手機", BAD, 443)
-    assert not s.link(rows, {BAD: "猜過密碼"}, devs, NOW + 600)  # 同一對一星期講一次
+    assert not s.link(rows, {BAD: "猜過密碼"}, devs, NOW + 600, pi)  # 同一對一星期講一次
     assert "1.1.1.1" not in (tmp_path / "story.json").read_text()
-    assert s.link([("tcp", "10.0.2.77", BAD, 50000, 4444, 1)], {BAD: "x"}, devs, NOW)  # 樹莓派自己往外連：要算
+    assert s.link([("tcp", "10.0.2.77", BAD, 50000, 4444, 1)], {BAD: "x"}, devs, NOW, pi)  # 樹莓派自己往外連：要算
+    # 別台裝置故意用誘餌的埠號當來源埠：不能因此躲掉（只有樹莓派從那幾個埠出去才是誘餌在回應）
+    y, = s.link([("tcp", "10.0.2.9", BAD, 12222, 443, 1)], {BAD: "x"}, devs, NOW, pi)
+    assert y["name"] == "10.0.2.9"
     ms = st.build(src(links=s.s["links"], decoy={BAD: visitor(NOW - 100, NOW - 50, logins=9)}), [], NOW)
     assert ms[0]["open"] and ms[0]["level"] == "high" and {m["side"] for m in ms} == {"in", "out"}
 
@@ -134,7 +138,8 @@ def test_explain_tells_the_app_once(live):
     assert live.explain_decoy(now) == 0
     with live.intel._lock:
         live.intel.db.execute("INSERT INTO knock (day, ip, port) VALUES (?, ?, 18080)", (day(now - 600), BAD))
-    assert live.explain_decoy(now) == 1 and live.posted[0]["title"] == IPS and "誘餌" in live.posted[0]["text"]
+    later = now + 400  # 整理好的資料會留幾分鐘：過了才看得到新的敲門紀錄
+    assert live.explain_decoy(later) == 1 and live.posted[0]["title"] == IPS and "誘餌" in live.posted[0]["text"]
 
 
 async def _flows(core, text):

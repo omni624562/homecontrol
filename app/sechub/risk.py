@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from . import tactics
@@ -28,17 +29,25 @@ SIGNS: dict[str, tuple[int, str]] = {
 }
 MACHINE = {"miner": "miner", "threat": "threat", "admins": "account", "users": "account", "keys": "key", "av_off": "av_off", "av_old": "stale", "fw_off": "fw_off", "busy": "busy",
            "silent": "silent", "checkup": "risky_on", "auto": "autostart", "ports": "new_port", "containers": "autostart", "updates": "stale", "secup": "stale", "rdp": "note"}
-# 重要的東西：名字裡有這些字的
-ASSETS = (("樹莓派", 10, "這台管全家的電器和攝影機"), ("路由器", 10, "全家的網路都經過它"), ("RT-", 10, "全家的網路都經過它"), ("NAS", 8, "放著重要的檔案"), ("Synology", 8, "放著重要的檔案"),
-          ("攝影機", 6, "看得到家裡的畫面"), ("Foscam", 6, "看得到家裡的畫面"), ("LAPTOP", 6, "裡面有帳號和個人資料"), ("筆電", 6, "裡面有帳號和個人資料"), ("jetson", 6, "負責攝影機的辨識和錄影"))
+# 重要的東西：名字像這樣的（要是完整的字：「Smart-TV」裡的 rt-、「Jonas iPhone」裡的 nas 不算）
+ASSETS = tuple((re.compile(rx, re.I), pts, text) for rx, pts, text in (
+    (r"樹莓派|raspberry", 10, "這台管全家的電器和攝影機"), (r"路由器|(?<![a-z])(RT|GT|TUF|ZenWiFi)-?[a-z]{1,3}\d", 10, "全家的網路都經過它"),
+    (r"(?<![a-z])NAS(?![a-z])|Synology|DiskStation", 8, "放著重要的檔案"), (r"攝影機|Foscam|(?<![a-z])(web)?cam(era)?(?![a-z])", 6, "看得到家裡的畫面"),
+    (r"LAPTOP|DESKTOP|筆電|電腦", 6, "裡面有帳號和個人資料"), (r"jetson", 6, "負責攝影機的辨識和錄影")))
 
 
 def level(score: int) -> tuple[str, str]:
     return next((k, word) for k, least, word in LEVELS if score >= least)
 
 
-def _out(score: float, why: list[dict[str, Any]]) -> dict[str, Any]:
-    n = max(0, min(100, round(score)))
+def _out(why: list[dict[str, Any]]) -> dict[str, Any]:
+    """分數就是每一條理由加起來（畫面上列的跟總分對得起來）；超過 100、低於 0 的那一段也列成一條。"""
+    n = sum(w["pts"] for w in why)
+    if n > 100:
+        why.append({"pts": 100 - n, "text": "最高 100 分"})
+    elif n < 0:
+        why.append({"pts": -n, "text": "最低 0 分"})
+    n = max(0, min(100, n))
     k, word = level(n)
     return {"score": n, "level": k, "word": word, "why": why}
 
@@ -61,48 +70,67 @@ def finding_sign(f: dict[str, Any]) -> str:
 
 
 def outside(an: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
-    """外面來的一件事。an：tactics.merge 的分析；f：{"days", "quiet_days"（幾天沒再來）, "ips", "actor", "blocked", "research", "linked": [裝置], "real_ips": n（路由器在真的裝置前面擋下）, "own": {代號: 名稱}}。"""
+    """外面來的一件事。an：tactics.merge 的分析；f：{"days", "quiet_days"（幾天沒再來）, "ips", "actor", "blocked", "research", "linked": [裝置], "real_ips": n（路由器在真的裝置前面擋下）, "own": {代號: 名稱}}。
+    分兩邊算：
+    - 在誘餌做的（做到哪一步、找你家有的那種設備、好幾天都回來、像真人、換很多 IP）
+    - 碰到你家真的東西（在真的入口試東西、拿假密碼回來用、路由器在真的裝置前面擋下、家裡的裝置連過它）
+    沒有在真的東西上試過的（只碰誘餌，或在真的入口只看了一眼）：誘餌那一邊算一半，而且最多到「低」，不會請你處理。
+    在真的東西上試過的：兩邊都照算。"""
     why: list[dict[str, Any]] = []
 
-    def add(pts: float, text: str) -> None:
-        if round(pts):
-            why.append({"pts": round(pts), "text": text})
-    s = an["stage"]
+    def add(pts: int, text: str) -> None:
+        if pts:
+            why.append({"pts": int(pts), "text": text})
+    name = lambda k: f["own"].get(k, k)  # noqa: E731
+    s, own_real, linked = an["stage"], set(an.get("own_real") or ()), f.get("linked") or []
+    canary = any(t["id"] == "canary" for t in an["tech"])
+    engaged = bool(linked or canary or an["real_try"] or f.get("real_ips"))
     add(STAGE_PTS[s], f"做到第 {s + 1} 步「{tactics.STAGES[s]}」")
     for own in an["own"]:
-        add(20, f"打的是你家有的設備：{f['own'].get(own, own)}")
-    if any(t["id"] == "canary" for t in an["tech"]):
-        add(35, "拿陷阱裡的假密碼回來用，有人在看結果")
-    elif an["real_try"]:
-        add(15, "在你家真的入口也試了（都擋在門外）")
-    elif an["real"]:
-        add(5, "看了一下你家真的入口")
-    if f.get("real_ips"):
-        add(15, "路由器在真的裝置前面擋下它的攻擊")
+        if own not in own_real:
+            add(20, f"找的是你家有的那種設備：{name(own)}")
+    if an.get("own_hit") and not own_real:
+        add(10, "而且網址裡直接帶著攻擊指令")
     if f.get("days", 0) >= 3:
         add(10, f"{f['days']} 天都回來")
     if (f.get("actor") or {}).get("type") in ("person", "agent", "hybrid") and f["actor"].get("sure") != "low":
         add(10, {"person": "像真人在操作，不是亂掃的程式", "agent": "像 AI 在操作，會看回應再決定下一步", "hybrid": "程式加 AI 在操作，會看回應再決定下一步"}[f["actor"]["type"]])
     if f.get("ips", 1) >= 5:
         add(5, f"同一套工具換了 {f['ips']} 個 IP")
-    score = sum(w["pts"] for w in why)
-    for dev in f.get("linked") or []:
+    decoy = sum(w["pts"] for w in why)
+    if canary:
+        add(35, "拿陷阱裡的假密碼回來用，有人在看結果")
+    elif an["real_try"]:
+        add(15, "在你家真的入口也試了（都擋在門外）")
+    elif an["real"]:
+        add(5, "看了一下你家真的入口")
+    for own in sorted(own_real):
+        add(20, f"在你家真的入口找你家有的設備：{name(own)}")
+    if an.get("own_hit") and own_real:
+        add(10, "而且網址裡直接帶著攻擊指令")
+    if f.get("real_ips"):
+        add(15, "路由器在真的裝置前面擋下它的攻擊")
+    for dev in linked:
         add(50, f"家裡的 {dev} 連過這個來源")
-        score += 50
-    if not f.get("linked"):
-        if f.get("research"):
-            add(-score + 3, "公開的研究單位在普查，不是攻擊")
-            score = 3
-        elif not an["real"] and not f.get("real_ips") and score > 0:
-            cut = score / 2
-            add(-cut, "只碰到誘餌，沒有碰到你家真的東西")
+    score = sum(w["pts"] for w in why)
+    if linked:
+        return _out(why)
+    if f.get("research") and not engaged:
+        add(3 - score, "公開的研究單位在普查，不是攻擊")
+        return _out(why)
+    if not engaged:
+        cut = decoy // 2
+        add(-cut, "只在誘餌做的，在你家真的入口只看了一眼" if an["real"] else "只碰到誘餌，沒有碰到你家真的東西")
+        score -= cut
+        if score >= MID:
+            add(MID - 1 - score, "沒有在你家真的東西上試過：最多算「低」")
+            score = MID - 1
+    for cut, text in ((10 if f.get("blocked") else 0, "路由器已經封鎖它"), (10 if f.get("quiet_days", 0) >= 7 else 0, f"已經 {f.get('quiet_days', 0)} 天沒再來")):
+        cut = min(cut, max(0, score - LOW))  # 做過事的至少留在「低」，不會扣到變成「記錄」
+        if cut:
+            add(-cut, text)
             score -= cut
-        for cut, text in ((10 if f.get("blocked") else 0, "路由器已經封鎖它"), (10 if f.get("quiet_days", 0) >= 7 else 0, f"已經 {f.get('quiet_days', 0)} 天沒再來")):
-            cut = min(cut, max(0, score - LOW))  # 做過事的至少留在「低」，不會扣到變成「記錄」
-            if cut:
-                add(-cut, text)
-                score -= cut
-    return _out(score, why)
+    return _out(why)
 
 
 def inside(who: str, steps: list[dict[str, Any]], weak: list[str]) -> dict[str, Any]:
@@ -110,7 +138,7 @@ def inside(who: str, steps: list[dict[str, Any]], weak: list[str]) -> dict[str, 
     why: list[dict[str, Any]] = []
     rows = sorted(((SIGNS.get(s.get("sign") or "other", SIGNS["other"]), s) for s in steps), key=lambda x: -x[0][0])
     if not rows:
-        return _out(0, [])
+        return _out([])
     (top, _kind), first = rows[0]
     why.append({"pts": top, "text": first["text"][:60]})
     more = min(20, round(sum(p for (p, _k), _s in rows[1:]) * 0.3))
@@ -119,9 +147,9 @@ def inside(who: str, steps: list[dict[str, Any]], weak: list[str]) -> dict[str, 
     kinds = {k for (p, k), _s in rows if p >= 12}
     if len(kinds) >= 2:
         why.append({"pts": 15, "text": f"{'、'.join(sorted(kinds))}這 {len(kinds)} 種不同的偵測都指向這一台"})
-    asset = next(((pts, text) for word, pts, text in ASSETS if word.lower() in who.lower()), None)
+    asset = next(((pts, text) for rx, pts, text in ASSETS if rx.search(who)), None)
     if asset and top >= 20:
         why.append({"pts": asset[0], "text": asset[1]})
     if weak and top >= 20:
         why.append({"pts": 8, "text": f"它本來就有弱點：{weak[0][:30]}"})
-    return _out(sum(w["pts"] for w in why), why)
+    return _out(why)

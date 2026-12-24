@@ -276,13 +276,16 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             got = await asyncio.to_thread(core.stories, None, True)
         except (BridgeError, ValueError) as err:
             raise HTTPException(503, f"現在串不起來：{err}") from err
-        return {"stories": got[:80], "days": 14}
+        # 要看的全部給；不用處理的，外面來的和家裡的各自有上限（以前合在一起只給前 80 件，外面的一多，家裡的就整批被擠掉）
+        rest = [m for m in got if not m["open"]]
+        show = [m for m in got if m["open"]] + [m for m in rest if m["side"] == "out"][:60] + [m for m in rest if m["side"] == "in"][:40]
+        return {"stories": [{k: v for k, v in m.items() if k != "all_ips"} for m in show], "days": 14}
 
     @app.get("/api/analysis")
-    async def analysis(days: int = 7) -> dict[str, Any]:
-        """攻擊分析：這幾天外面的來源做到哪一步、用了哪些手法、想做什麼。"""
+    async def analysis() -> dict[str, Any]:
+        """攻擊分析：最近 14 天（跟「事件」同一段時間）外面的來源做到哪一步、用了哪些手法、想做什麼。"""
         try:
-            return await asyncio.to_thread(core.attack_summary, time.time(), 1 if days <= 1 else 7 if days <= 7 else 14)
+            return await asyncio.to_thread(core.attack_summary, time.time())
         except (BridgeError, ValueError) as err:
             raise HTTPException(503, f"現在分析不了：{err}") from err
 
@@ -297,7 +300,10 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
                     raise HTTPException(400, "要給一個 IP") from err
                 if not a.is_global:
                     raise HTTPException(400, "這是家裡的位址，請點裝置的名字")
-                return await asyncio.to_thread(core.entity_ip, str(a), time.time())
+                got = await asyncio.to_thread(core.entity_ip, str(a), time.time())
+                if got is None:
+                    raise HTTPException(400, "這是家人用過的位址（或家裡自己的對外 IP），不會當成外面的來源來看")
+                return got
             got = await asyncio.to_thread(core.entity_dev, str(dev or "")[:60], time.time())
         except (BridgeError, ValueError) as err:
             raise HTTPException(503, f"現在讀不到：{err}") from err
