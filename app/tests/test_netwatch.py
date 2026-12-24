@@ -110,6 +110,16 @@ def test_ag_flags():
     assert [x["ip"] for x in f] == ["10.0.2.5"]
     assert f[0]["name"] == "客廳插座" and f[0]["usual"] == 790  # 被擋的不算
     assert nw.ag_flags({"2026-12-09": days["2026-12-09"]}, {}, today) == []  # 歷史不夠
+    # 新裝置、偶爾才在家的電腦：自己的紀錄不到 3 天，不能說它「平常 0 次」
+    days["2026-12-09"]["10.0.2.9"] = [6000, 0]
+    days["2026-12-08"]["10.0.2.9"] = [5000, 0]
+    assert [x["ip"] for x in nw.ag_flags(days, {}, today)] == ["10.0.2.5"]
+    for i in (3, 5, 7):  # 一週在家 3 天、每次都查這麼多：這就是它平常的量
+        days[f"2026-12-0{i}"]["10.0.2.8"] = [5000, 0]
+    days["2026-12-09"]["10.0.2.8"] = [5200, 0]
+    assert [x["ip"] for x in nw.ag_flags(days, {}, today)] == ["10.0.2.5"]
+    days["2026-12-09"]["10.0.2.8"] = [30000, 0]
+    assert [x["ip"] for x in nw.ag_flags(days, {}, today)] == ["10.0.2.8", "10.0.2.5"]
 
 
 def test_ag_flags_rules():
