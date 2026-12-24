@@ -313,7 +313,8 @@ def _host_common(who: str, h: dict[str, Any], baseline: dict[str, Any]) -> list[
 
 def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today: date,
              macs: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """昨天（完整的一天）查詢量是前 7 天中位數 4 倍以上、而且超過 2000 次的裝置。歷史不到 3 天的不判斷。
+    """昨天（完整的一天）查詢量是「這台自己」前 7 天中位數 4 倍以上、而且超過 2000 次的裝置。
+    - 這台自己有查詢的日子不到 3 天的不判斷：沒有紀錄不等於「平常 0 次」（新裝置、偶爾才在家的電腦，一出現就會像暴增）
     - 照裝置算：同一台的好幾個 IP（macs：IP → 裝置）加起來，不然換 IP 的電腦「平常」會算得太低
     - 被 AdGuard 擋掉的不算：被封鎖上網的插座一直重試雲端，是我們自己擋的，不是暴增
     - 連 3 天都這麼高就當成新的正常，不再講"""
@@ -339,7 +340,10 @@ def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today
         first_ip.setdefault(macs.get(ip) or ip, ip)
     out = []
     for k, q in dev[y].items():
-        usual = statistics.median([dev[d].get(k, 0) for d in have])
+        own = [dev[d][k] for d in have if k in dev[d]]
+        if len(own) < 3:
+            continue
+        usual = statistics.median(own)
         high = lambda v: v >= 2000 and v > 4 * max(usual, 100)  # noqa: E731
         if not high(q):
             continue

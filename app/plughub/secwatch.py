@@ -364,13 +364,16 @@ def pc_rekey(s: dict[str, Any], ident: Any) -> bool:
 
 
 def pc_spikes(days: dict[str, dict[str, int]], today: str) -> list[tuple[str, int, float]]:
-    """今天比前 7 天中位數多 PC_TIMES 倍（而且超過 PC_MIN）的：(key, 今天, 平常)。要有 3 天以上的紀錄才判斷。"""
+    """今天比「這台自己」前 7 天的中位數多 PC_TIMES 倍（而且超過 PC_MIN）的：(key, 今天, 平常)。
+    這台自己要有 3 天以上的紀錄才判斷：沒有紀錄不等於「平常 0 次」，是還不知道它平常多少
+    （剛加進封鎖名單的、路由器換了寫法的，第一天都會像突然暴增）。有紀錄而且是 0 的才算 0。"""
     prev = [days[d] for d in sorted(days) if d < today][-7:]
-    if len(prev) < 3:
-        return []
     out = []
     for k, n in (days.get(today) or {}).items():
-        usual = statistics.median(p.get(k, 0) for p in prev)
+        own = [p[k] for p in prev if k in p]
+        if len(own) < 3:
+            continue
+        usual = statistics.median(own)
         if n >= PC_MIN and n >= PC_TIMES * max(usual, 1):
             out.append((k, n, usual))
     return out

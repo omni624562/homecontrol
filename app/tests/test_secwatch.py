@@ -50,6 +50,10 @@ def test_pcontrols_counts_and_spikes():
     days = {"2026-12-01": {"a": 40}, "2026-12-02": {"a": 50}, "2026-12-03": {"a": 60}, "2026-12-04": {"a": 900, "b": 100}}
     assert sw.pc_spikes(days, "2026-12-04") == [("a", 900, 50)]
     assert sw.pc_spikes({"2026-12-03": {"a": 1}, "2026-12-04": {"a": 900}}, "2026-12-04") == []  # 紀錄不夠
+    days = {"2026-12-01": {"a": 40}, "2026-12-02": {"a": 50}, "2026-12-03": {"a": 60, "c": 0}, "2026-12-04": {"a": 55, "b": 5000, "c": 5000}}
+    assert sw.pc_spikes(days, "2026-12-04") == []  # b 今天才加進名單、c 自己只有 1 天的紀錄：還不知道平常多少，不是「平常 0 次」
+    days = {"2026-12-01": {"c": 0}, "2026-12-02": {"c": 0}, "2026-12-03": {"c": 0}, "2026-12-04": {"c": 370}}
+    assert sw.pc_spikes(days, "2026-12-04") == [("c", 370, 0)]  # 自己有 3 天都是 0，今天 370：這才是真的變多
 
 
 def test_pcontrols_same_device_by_ip_or_mac():
@@ -70,7 +74,7 @@ def test_pcontrols_same_device_by_ip_or_mac():
     old = {"days": {f"2026-12-{d:02d}": {"10.0.2.88": 4500} for d in range(10, 17)}}
     old["days"]["2026-12-16"]["68:ff:7b:91:ca:b6"] = 150
     old["days"]["2026-12-17"] = {"10.0.2.88": 0, "68:ff:7b:91:ca:b6": 370}
-    assert sw.pc_spikes(old["days"], "2026-12-17") == [("68:ff:7b:91:ca:b6", 370, 0)]  # 分開記就會誤報
+    assert sw.pc_spikes(old["days"], "2026-12-17") == []  # 還沒合併：MAC 那一條自己只有 1 天的紀錄，不能說它平常 0 次
     assert sw.pc_rekey(old, ident) and not sw.pc_rekey(old, ident)
     assert old["days"]["2026-12-16"] == {"68:ff:7b:91:ca:b6": 4650} and sw.pc_spikes(old["days"], "2026-12-17") == []
 
