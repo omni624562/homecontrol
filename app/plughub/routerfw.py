@@ -377,7 +377,8 @@ class RouterFw:
 
     def status(self) -> dict[str, Any]:
         return {"tw": len(self.s["tw"]), "tw_at": self.s["tw_at"] or None, "spam": len(self.s["spam"]), "spam_at": self.s["spam_at"] or None,
-                "pushed_at": self.s["pushed_at"] or None, "error": self.s["error"], "counts": self.s["counts"],
+                "pushed_at": self.s["pushed_at"] or None, "error": self.s["error"],
+                "counts": count_sum(self.s, time.time()), "counts_since": self.s.get("count_since"),
                 "ai_block": [{"ip": ip, **v} for ip, v in sorted(self.s["ai_block"].items(), key=lambda kv: -kv[1]["t"])], "ai_allow": sorted(self.s["ai_allow"]),
                 "feeds": {k: {"n": len((self.s.get("feeds") or {}).get(k, {}).get("ips", [])), "at": (self.s.get("feeds") or {}).get(k, {}).get("at"), "label": FEEDS[k][1]} for k in FEEDS},
                 "nets24": self.s.get("nets24") or [],
@@ -390,8 +391,11 @@ PUSH_CMD = (f"mkdir -p {DIR} && : > {DIR}/tw.txt.tmp && : > {DIR}/block.txt.tmp 
             f"awk -v a={DIR}/tw.txt.tmp -v b={DIR}/block.txt.tmp 'BEGIN{{f=a}} /^--$/{{f=b; next}} /^[0-9]/{{print > f}}' && "
             f"mv {DIR}/tw.txt.tmp {DIR}/tw.txt && mv {DIR}/block.txt.tmp {DIR}/block.txt && "
             f"{{ [ -x {SCRIPT} ] && sh {SCRIPT} >/dev/null 2>&1; true; }}; ")
-# 擋下幾次：HC_FWD／HC_IN／HC_JET 裡 DROP 規則的封包數
-COUNT_CMD = "for c in HC_FWD HC_IN HC_JET HC_OUT; do iptables -L $c -v -n -x 2>/dev/null | awk -v c=$c '$3==\"DROP\"{print c\"|\"$1\"|\"$0}'; done"
+# 擋下幾次：HC_FWD／HC_IN／HC_JET 裡 DROP 規則的封包數（路由器從上次重建規則累計到現在）
+COUNT_CMD = "for c in HC_FWD HC_IN HC_JET HC_OUT; do iptables -L $c -v -n -x 2>/dev/null </dev/null | awk -v c=$c '$3==\"DROP\"{print c\"|\"$1\"|\"$0}'; done"
+COUNT_MARK = "==HC=="  # 推清單時前、後各讀一次計數，中間用這一行分開
+COUNT_KINDS = ("block_in", "block_out", "geo", "jetson")
+COUNT_KEEP = 8 * 24  # 一小時一格，留 8 天
 
 
 def parse_counts(text: str) -> dict[str, int]:
@@ -412,4 +416,43 @@ def parse_counts(text: str) -> dict[str, int]:
             out["block_out"] += n
         elif "hc_block" in rule:
             out["block_in"] += n
+    return out
+
+
+def count_add(s: dict[str, Any], counts: dict[str, int], now: float) -> None:
+    """路由器的累計封包數 → 這一小時多擋了幾個（s["count_hours"]）。
+    推清單會重建規則、累計數歸零，所以不能只在推完那一刻讀（永遠是 0）：平常每 10 分鐘讀一次，把增加的量記下來。
+    累計數變小＝規則重建過，從 0 數起；第一次讀只記起點。"""
+    last = s.get("count_last")
+    hours = s.setdefault("count_hours", {})
+    cur = hours.setdefault(time.strftime("%Y-%m-%d %H", time.localtime(now)), {})
+    for k in COUNT_KINDS:
+        v = int(counts.get(k) or 0)
+        if last is not None:
+            prev = int(last.get(k) or 0)
+            cur[k] = cur.get(k, 0) + (v - prev if v >= prev else v)
+    s["count_last"] = {k: int(counts.get(k) or 0) for k in COUNT_KINDS}
+    s.setdefault("count_since", round(now))
+    for h in sorted(hours)[:-COUNT_KEEP]:
+        del hours[h]
+
+
+def count_read(s: dict[str, Any], text: str, now: float) -> bool:
+    """COUNT_CMD 的輸出 → 記下來。沒讀到東西（路由器沒回、規則正在重建）就不動：當成 0 的話，下一次會把整段重複算一次。"""
+    if "|" not in text:
+        return False
+    count_add(s, parse_counts(text), now)
+    return True
+
+
+def count_sum(s: dict[str, Any], now: float, hours: int = 24) -> dict[str, int] | None:
+    """最近幾小時擋下的封包數（含現在這一小時）。還沒開始記就回 None，不是 0。"""
+    if not s.get("count_since"):
+        return None
+    first = time.strftime("%Y-%m-%d %H", time.localtime(now - hours * 3600))
+    out = dict.fromkeys(COUNT_KINDS, 0)
+    for h, d in (s.get("count_hours") or {}).items():
+        if h > first:
+            for k in COUNT_KINDS:
+                out[k] += d.get(k, 0)
     return out

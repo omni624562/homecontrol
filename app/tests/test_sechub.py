@@ -197,6 +197,41 @@ def test_push_needs_family_list(sec, monkeypatch):
     assert len(sec.cmds) == n and "家人" in sec.fw.s["error"]
 
 
+def test_block_counts_are_read_all_day_not_only_after_push(sec, monkeypatch):
+    """擋下幾次：每 10 分鐘讀一次、推清單前後各讀一次。以前只在推完（規則剛重建、累計數剛歸零）那一刻讀，畫面永遠是 0。"""
+    from plughub import routerfw
+
+    monkeypatch.setattr(sec.fw, "fetch", lambda now: None)
+    line = lambda n: f"HC_IN|{n}|  {n}  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\n"  # noqa: E731
+    outs: list[str] = []
+
+    async def run_cmd(cmd, timeout=30, data=None):
+        sec.cmds.append((cmd, data))
+        return outs.pop(0)
+    monkeypatch.setattr(sec, "run_cmd", run_cmd)
+    now = time.time()
+    c = client(sec)
+    assert c.get("/api/routerfw").json()["counts"] is None  # 還沒讀過：不是 0
+    outs[:] = [line(100)]
+    asyncio.run(sec.fw_count(now - 1200))  # 起點
+    outs[:] = [line(130)]
+    asyncio.run(sec.fw_count(now - 600))
+    assert c.get("/api/routerfw").json()["counts"]["block_in"] == 30
+    outs[:] = [line(150) + routerfw.COUNT_MARK + "\n" + line(0)]  # 推清單：重建前 150（又多 20），重建後歸零
+    asyncio.run(sec.fw_push())
+    cmd = sec.cmds[-1][0]
+    assert cmd.count("HC_FWD HC_IN") == 2 and cmd.index("HC_FWD HC_IN") < cmd.index(routerfw.COUNT_MARK) < cmd.index("tw.txt")
+    assert sec.fw.s["error"] is None and sec.fw.s["count_last"]["block_in"] == 0 and c.get("/api/routerfw").json()["counts"]["block_in"] == 50
+    outs[:] = [line(7)]
+    asyncio.run(sec.fw_count(now))
+    outs[:] = [""]  # 路由器沒回東西：不動
+    asyncio.run(sec.fw_count(now))
+    d = c.get("/api/routerfw").json()
+    assert d["counts"] == {"block_in": 57, "block_out": 0, "geo": 0, "jetson": 0} and d["counts_since"] == round(now - 1200)
+    got = client(sec, ip="127.0.0.1", token=None).get("/api/bridge/fw", headers={HEADER: KEY}).json()
+    assert got["counts"]["block_in"] == 57 and got["counts_since"] == d["counts_since"]
+
+
 def test_outbound_hit_notifies_device(sec, monkeypatch):
     now = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
     ln = "Dec 21 {} kernel: {} IN=br0 OUT=ppp0 MAC=60:cf:84:41:27:d0:{}:08:00 SRC={} DST=6.6.6.6 LEN=60 PROTO={} SPT=1 DPT={} W"

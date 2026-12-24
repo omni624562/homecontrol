@@ -59,6 +59,26 @@ HC_JET|2|       2      120 DROP       all  --  *      *       0.0.0.0/0         
     assert fw.parse_counts(out) == {"block_in": 17, "block_out": 3, "geo": 40, "jetson": 2}
 
 
+def test_counts_add_up_between_rule_rebuilds():
+    """推清單會重建規則、累計數歸零：只在推完那一刻讀的話永遠是 0。要把每次讀到的增加量記下來。"""
+    s: dict = {}
+    t0 = time.mktime((2026, 12, 24, 10, 5, 0, 0, 0, -1))
+    assert fw.count_sum(s, t0) is None  # 還沒開始記：不是「擋下 0 次」
+    fw.count_add(s, {"block_in": 500, "geo": 7}, t0)  # 第一次：只記起點
+    assert fw.count_sum(s, t0) == {"block_in": 0, "block_out": 0, "geo": 0, "jetson": 0} and s["count_since"] == round(t0)
+    fw.count_add(s, {"block_in": 560, "geo": 9, "block_out": 1}, t0 + 600)
+    assert fw.count_sum(s, t0 + 600) == {"block_in": 60, "block_out": 1, "geo": 2, "jetson": 0}
+    fw.count_add(s, {"block_in": 12}, t0 + 1200)  # 規則重建過：從 0 數起
+    assert fw.count_sum(s, t0 + 1200)["block_in"] == 72
+    assert not fw.count_read(s, "", t0 + 1800) and s["count_last"]["block_in"] == 12  # 沒讀到東西：不動，不能當成 0
+    assert fw.count_read(s, "HC_IN|40|      40     2400 DROP       all  --  ppp0   *       0.0.0.0/0            0.0.0.0/0            match-set hc_block src", t0 + 2400)
+    assert fw.count_sum(s, t0 + 2400)["block_in"] == 100
+    assert fw.count_sum(s, t0 + 25 * 3600)["block_in"] == 0 and fw.count_sum(s, t0 + 25 * 3600, hours=48)["block_in"] == 100  # 只算最近 24 小時
+    for h in range(1, fw.COUNT_KEEP + 5):
+        fw.count_add(s, {"block_in": 40 + h}, t0 + 2400 + h * 3600)
+    assert len(s["count_hours"]) == fw.COUNT_KEEP and fw.count_sum(s, t0 + 2400 + (fw.COUNT_KEEP + 4) * 3600)["block_in"] == 24
+
+
 def test_can_block_guards():
     fam = ["61.10.20.30"]
     assert fw.can_block("45.61.187.99", fam)

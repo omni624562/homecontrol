@@ -144,13 +144,26 @@ class Core:
             await asyncio.to_thread(self.fw.fetch, now)
             attack = [ip for ip in self.ctx.get("attack") or [] if ip not in self.ours()]
             tw, block = await asyncio.to_thread(self.fw.lists, self.family(), attack)
-            out = await self.run_cmd(routerfwmod.PUSH_CMD + routerfwmod.COUNT_CMD, timeout=90, data=self.fw.push_input(tw, block))
-            self.fw.s.update(pushed_at=round(now), error=None, counts=routerfwmod.parse_counts(out), n_tw=len(tw), n_block=len(block), n_attack=len(attack))
+            # 推清單會重建規則、擋下的累計數歸零：重建前先讀一次（不然上次讀到現在的會漏掉），重建後再讀一次當新的起點
+            out = await self.run_cmd(routerfwmod.COUNT_CMD + f"; echo '{routerfwmod.COUNT_MARK}'; " + routerfwmod.PUSH_CMD + routerfwmod.COUNT_CMD,
+                                     timeout=90, data=self.fw.push_input(tw, block))
+            before, _mark, after = out.partition(routerfwmod.COUNT_MARK)
+            routerfwmod.count_read(self.fw.s, before, now)
+            if "|" in after:
+                self.fw.s["count_last"] = routerfwmod.parse_counts(after)
+            self.fw.s.update(pushed_at=round(now), error=None, n_tw=len(tw), n_block=len(block), n_attack=len(attack))
         except Exception as err:  # noqa: BLE001
             self.fw.s["error"] = str(err)[:200]
             _LOGGER.warning("更新路由器防禦清單失敗：%s", err)
         finally:
             self.fw.busy = False
+            self.fw.save()
+
+    async def fw_count(self, now: float) -> None:
+        """每 10 分鐘讀一次路由器擋下的封包數，記成每小時多了幾個。畫面和每天總結看的是最近 24 小時。"""
+        if self.fw.busy:  # 正在推清單：那邊自己會讀
+            return
+        if routerfwmod.count_read(self.fw.s, await self.run_cmd(routerfwmod.COUNT_CMD), now):
             self.fw.save()
 
     async def block(self, net: str, why: str) -> None:
@@ -898,6 +911,7 @@ class Core:
         await step("誘餌", 300, lambda: asyncio.to_thread(self.intel.ingest_decoy))
         if self.router:
             await step("擋下的連線", 60, lambda: self.fw_watch_once(now))
+            await step("擋下幾次", 600, lambda: self.fw_count(now))
             await step("敲門紀錄", intelmod.KNOCK_EVERY, knocks)
             await step("機器連到哪裡", 300, lambda: self.habits_flows(now))
             await step("機器查的網址", 600, lambda: self.habits_sites(now))
