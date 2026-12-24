@@ -102,13 +102,21 @@ def attackers(rows: Iterable[tuple[str, str, str | None]], keep: Callable[[str],
     return sorted(out)
 
 
+_NOT_HOST = [ipaddress.IPv4Network(n) for n in ("224.0.0.0/4", "240.0.0.0/4", "192.88.99.0/24")]  # 群播、保留的、已經停用的轉接位址：不是外面的一台主機
+
+
+def _host(a: ipaddress.IPv4Address) -> bool:
+    """外面的一台主機用的位址（公開、不是群播或保留的）。"""
+    return a.is_global and not a.is_multicast and not any(a in n for n in _NOT_HOST)
+
+
 def can_block(ip: str, family_ips: Iterable[str], extra: Iterable[str] = ()) -> bool:
     """這個 IP 可不可以自動封：公開的 IPv4、不是家人用過的（同一個 /24 也不行）、不是公共 DNS、不在 extra（家裡的對外 IP、標過「是家人」的）。"""
     try:
         a = ipaddress.IPv4Address(ip)
     except ValueError:
         return False
-    if not a.is_global or ip in set(extra) or any(a in n for n in NEVER):
+    if not _host(a) or ip in set(extra) or any(a in n for n in NEVER):
         return False
     for f in family_ips:
         try:
@@ -199,7 +207,7 @@ def check_net(net: str, family_ips: Iterable[str], extra: Iterable[str] = ()) ->
         raise ValueError("要寫成 IP 或網段，例如 43.224.224.0/22") from err
     if n.prefixlen < 16:
         raise ValueError("一次最多封一個 /16（6 萬多個位址），太大可能擋到正常的網站")
-    if not n.network_address.is_global or not n.broadcast_address.is_global:
+    if not _host(n.network_address) or not _host(n.broadcast_address):
         raise ValueError("這不是外面的公開位址")
     if any(n.overlaps(x) for x in NEVER):
         raise ValueError("這段包含常用的公共 DNS，不能封")

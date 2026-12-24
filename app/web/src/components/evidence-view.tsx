@@ -21,6 +21,7 @@ export function EvidenceView() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [d, setD] = useState<Data | null>(null);
+  const [asked, setAsked] = useState(0);
   const qs = useCallback(() => {
     const p = new URLSearchParams();
     if (ip.trim()) p.set("ip", ip.trim());
@@ -31,8 +32,20 @@ export function EvidenceView() {
   const load = useCallback(() => api<Data>("GET", `/api/evidence?${qs()}`).then(setD).catch(() => {}), [qs]);
   useEffect(() => {
     void load();
-    // 只在第一次載入；之後按「查」才重查
+    // 第一次載入、或已經在這一頁時別的地方要求查某個 IP；其他時候按「查」才重查
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
+  useEffect(() => {
+    // 人已經在這一頁：網址沒變，不會重新載入，所以另外聽這個事件
+    const on = (e: Event) => {
+      try { sessionStorage.removeItem("evidence-ip"); } catch { /* 無痕模式 */ }
+      setIp(String((e as CustomEvent<string>).detail || ""));
+      setFrom("");
+      setTo("");
+      setAsked((n) => n + 1);
+    };
+    window.addEventListener("evidence-ip", on);
+    return () => window.removeEventListener("evidence-ip", on);
   }, []);
   if (!d) return <div className="h-24 animate-pulse rounded-xl bg-muted" />;
 

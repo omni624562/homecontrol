@@ -96,7 +96,7 @@ export function Dev({ name, className }: { name: string; className?: string }) {
 }
 
 interface IpData {
-  kind: "ip"; ip: string; country: string | null; city: string | null; org: string | null; tags: string[]; blocked: string | null; can_block: boolean; research: boolean;
+  kind: "ip"; ip: string; country: string | null; city: string | null; org: string | null; tags: string[]; blocked: string | null; can_block: boolean; block_note?: string | null; research: boolean; tool?: boolean;
   actor: { type: string; sure: string; why: string[] } | null; days: number; last: number | null; an: { stage: number; reached: boolean[]; intent: string[]; tech: Tech[] };
   knock: number[]; pairs: string[]; door: { n: number; paths: string[] } | null; stories: StoryRef[]; peers: string[]; linked: string[];
 }
@@ -154,20 +154,25 @@ function IpBody({ d, go, reload }: { d: IpData; go: (hash: string) => void; relo
       setBusy(false);
     }
   };
-  const evidence = () => { try { sessionStorage.setItem("evidence-ip", d.ip); } catch { /* 無痕模式 */ } go("#vault"); };
+  const evidence = () => {
+    try { sessionStorage.setItem("evidence-ip", d.ip); } catch { /* 無痕模式 */ }
+    go("#vault");
+    window.dispatchEvent(new CustomEvent("evidence-ip", { detail: d.ip }));  // 已經在「證據」那一頁時，網址不會變：直接叫它查
+  };
   const who = d.actor && ACTOR[d.actor.type];
   return (
     <div className="space-y-5">
       <div className="space-y-2">
         <p className="flex flex-wrap gap-1.5 text-xs">
-          {d.research && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-blue-800 dark:bg-blue-500/15 dark:text-blue-200">自稱是掃描工具</span>}
+          {d.research && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-blue-800 dark:bg-blue-500/15 dark:text-blue-200">登記是研究單位</span>}
+          {d.tool && <span className="rounded-full bg-muted px-2 py-0.5" title="它在瀏覽器名稱裡自己寫的，誰都能寫：只當參考，不拿來判斷是不是攻擊">自稱是掃描工具</span>}
           {who && <span className="rounded-full bg-muted px-2 py-0.5">{who}</span>}
           {d.an.intent.map((x) => <span key={x} className="rounded-full bg-muted px-2 py-0.5">{x}</span>)}
           {d.days > 1 && <span className="rounded-full bg-muted px-2 py-0.5">{d.days} 天都來過</span>}
         </p>
         {d.blocked ? <p className="flex items-start gap-2 text-sm"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />路由器已經封鎖它：{d.blocked}。誘餌還是會讓它進來，才看得到它想做什麼。</p>
           : d.can_block ? <div className="flex flex-wrap items-center gap-3 text-sm"><span className="min-w-0 flex-1 basis-40 text-muted-foreground">路由器還沒封鎖它。</span><Button size="sm" variant="outline" disabled={busy} onClick={block}><Ban />封鎖這個 IP</Button></div>
-            : <p className="text-sm text-muted-foreground">路由器沒有封鎖它（這個位址不能從這裡封：是公共服務、家人用過的，或還沒設定路由器）。</p>}
+            : <p className="text-sm text-muted-foreground">{d.block_note ? `路由器沒有封鎖它。${d.block_note}` : "路由器沒有封鎖它（這個位址不能從這裡封：是公共服務、家人用過的，或還沒設定路由器）。"}</p>}
       </div>
       <Part title="做到哪一步"><Stages reached={d.an.reached} /></Part>
       <Part title="用了什麼手法"><TechList tech={d.an.tech} eg /></Part>
@@ -220,7 +225,7 @@ function DevBody({ d, go }: { d: DevData; go: (hash: string) => void }) {
           </ul>
         </Part>
       )}
-      {d.personal && <p className="text-sm text-muted-foreground">這是個人的裝置：不看它上什麼網站（隱私）。只有連到攻擊過你家的 IP、或碰了誘餌才會記。</p>}
+      {d.personal && <p className="text-sm text-muted-foreground">這是個人的裝置：不看它平常上什麼網站、連去哪裡（隱私）。只有三種情況會記下那一筆：連到攻擊過你家的 IP、想連封鎖清單上的位址、碰了家裡的誘餌。</p>}
       <Button size="sm" variant="outline" onClick={() => go("#inside")}>到「家裡的裝置」看全部</Button>
     </div>
   );

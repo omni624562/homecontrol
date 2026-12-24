@@ -30,6 +30,7 @@ from . import attacker
 _LOGGER = logging.getLogger(__name__)
 
 KEEP_DAYS = 90
+LAN_DAYS = 14  # 家裡的位址連過誘餌的整理：留這麼多天
 # 敲門紀錄，和家裡裝置正在用的 UDP 埠（點對點連線：對方的封包可能比家裡先到，看起來像敲門，不算）
 KNOCK_CMD = ("ipset list hc_knock 2>/dev/null | grep -E '^[0-9]'; echo --; "
              "grep -o 'udp .*src=10\\.[0-9.]* dst=[0-9.]* sport=[0-9]*' /proc/net/nf_conntrack 2>/dev/null | sed 's/.*sport=//' | sort -u")
@@ -82,8 +83,21 @@ def _public(ip: Any) -> bool:
         return False
 
 
-def read_new(path: Path, state: dict[str, Any]) -> list[dict[str, Any]]:
-    """從上次讀到的地方接著讀誘餌的紀錄（檔案被換掉＝從頭讀）。state 存 {ino, pos}。"""
+_DOCKER = ipaddress.IPv4Network("172.16.0.0/12")  # Docker 的虛擬網路：從樹莓派自己連誘餌，看起來會是這裡的位址
+
+
+def _lan(ip: Any) -> bool:
+    """家裡網路上的另一台裝置（不是外面、不是樹莓派自己經過 Docker 或本機位址）。"""
+    try:
+        a = ipaddress.IPv4Address(str(ip))
+    except ValueError:
+        return False
+    return a.is_private and not a.is_loopback and not a.is_link_local and a not in _DOCKER
+
+
+def read_new(path: Path, state: dict[str, Any], lan: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """從上次讀到的地方接著讀誘餌的紀錄（檔案被換掉＝從頭讀）。state 存 {ino, pos}。
+    lan：家裡的位址連誘餌的那幾筆放進這裡（不算外面的攻擊，但正常的裝置不會去連那幾個埠，資安中心要知道）。"""
     try:
         st = path.stat()
     except FileNotFoundError:
@@ -102,6 +116,8 @@ def read_new(path: Path, state: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         if isinstance(ev, dict) and _public(ev.get("ip")):  # 家裡、內部的位址（自己測試）不算
             out.append(ev)
+        elif lan is not None and isinstance(ev, dict) and _lan(ev.get("ip")):
+            lan.append(ev)
     state["pos"] += end
     return out
 
@@ -140,6 +156,7 @@ class Intel:
             CREATE TABLE IF NOT EXISTS knock (day TEXT, ip TEXT, proto TEXT, port INTEGER, pkts INTEGER, PRIMARY KEY (day, ip, proto, port));
             CREATE TABLE IF NOT EXISTS decoy (t REAL, ip TEXT, svc TEXT, kind TEXT, usr TEXT, pw TEXT, path TEXT, method TEXT, ua TEXT, fp TEXT, ver TEXT, body TEXT);
             CREATE INDEX IF NOT EXISTS decoy_t ON decoy (t);
+            CREATE INDEX IF NOT EXISTS decoy_ip ON decoy (ip, kind);
             CREATE INDEX IF NOT EXISTS knock_day ON knock (day);
         """)
 
@@ -160,8 +177,10 @@ class Intel:
         return len(rows)
 
     def ingest_decoy(self) -> list[dict[str, Any]]:
-        evs = [e for e in read_new(self.decoy_file, self.s.setdefault("decoy_pos", {}))
+        lan: list[dict[str, Any]] = []
+        evs = [e for e in read_new(self.decoy_file, self.s.setdefault("decoy_pos", {}), lan)
                if not (str(e.get("path") or "").startswith("/drill-") and str(e["ip"]).startswith(("10.", "172.", "192.168.", "127.")))]  # 資安中心每月演習敲的
+        self.lan_add(lan)
         if evs:
             with self._lock:
                 self.db.executemany("INSERT INTO decoy VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [
@@ -171,6 +190,22 @@ class Intel:
                 self.db.commit()
         self.save()
         return evs
+
+    def lan_add(self, evs: list[dict[str, Any]], now: float | None = None) -> None:
+        """家裡的位址連過誘餌：每個位址留一筆整理過的（第一次、最後一次、猜了幾次密碼、進去幾次、打了幾個指令、要了幾次網頁）。留 LAN_DAYS 天。
+        只留次數，打的字、帳號密碼不留（那可能是家人自己在試）。"""
+        now = now or time.time()
+        lan = self.s.setdefault("lan", {})
+        for e in evs:
+            if str(e.get("path") or "").startswith("/drill-"):
+                continue
+            t = float(e.get("t") or now)
+            d = lan.setdefault(str(e["ip"]), {"first": t, "last": t, "logins": 0, "shells": 0, "cmds": 0, "reqs": 0, "conns": 0})
+            d["first"], d["last"] = min(d["first"], t), max(d["last"], t)
+            k = {"login": "logins", "shell": "shells", "cmd": "cmds", "request": "reqs", "raw": "reqs"}.get(str(e.get("kind")), "conns")
+            d[k] += 1
+        for ip in [ip for ip, d in lan.items() if now - d["last"] > LAN_DAYS * 86400]:
+            del lan[ip]
 
     def prune(self, now: float) -> None:
         cut = now - KEEP_DAYS * 86400

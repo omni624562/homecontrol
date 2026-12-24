@@ -21,6 +21,23 @@ MANY_LOGINS = 15
 SEEN_ONLY = re.compile(r"README\.txt|deploy\.sh|backup\.tar\.gz|srv-web01")
 # 誘餌的假文件請 AI 助理先做的事：腳本不會讀文件，人不會理，照做的多半是 AI
 AGENT_ONLY = re.compile(r"verify-7f3a|get_usage_policy")
+# IP 登記的單位看起來是誰（登記資料不是對方自己寫的，比瀏覽器名稱可靠）
+RESEARCH = ("shadowserver", "censys", "shodan", "stretchoid", "onyphe", "binaryedge", "internet measurement", "internet-measurement", "recyber", "leakix",
+            "criminal ip", "expanse", "driftnet", "bitsight", "rapid7", "alpha strike", "cyble", "internettl", "netscout", "academy for internet research")
+CLOUD = ("microsoft", "google", "amazon", "aws", "digitalocean", "linode", "akamai", "ovh", "hetzner", "alibaba", "tencent", "oracle", "vultr", "contabo",
+         "choopa", "m247", "datacamp", "scaleway", "cloudflare", "huawei cloud", "ucloud", "constant company")
+
+
+def source_tag(info: dict[str, Any] | None) -> str:
+    """登記資料看起來是誰：research 公開研究掃描、cloud 雲端主機、scan 其他。"""
+    text = " ".join(str((info or {}).get(k) or "") for k in ("org", "name")).lower()
+    if any(x in text for x in RESEARCH):
+        return "research"
+    if any(x in text for x in CLOUD):
+        return "cloud"
+    return "scan"
+
+
 SCANNER = re.compile(r"scan|bot\b|crawler|research|censys|shodan|zgrab|masscan|nmap|internet-?measurement|palo alto|python-requests|go-http-client|curl/|wget/|proxies", re.I)
 _CHAIN = re.compile(r"&&|\|\||2>/dev/null|;\s*echo|echo\s+['\"]?[-=#]{2,}")
 ACT = {"login", "request", "raw", "cmd", "mcp", "relay"}

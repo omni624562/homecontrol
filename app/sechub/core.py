@@ -11,6 +11,7 @@ import logging
 import os
 import platform
 import shutil
+import socket
 import threading
 import time
 from collections import Counter
@@ -38,8 +39,22 @@ _LOGGER = logging.getLogger(__name__)
 
 FW_EVERY = 6 * 3600
 INTEL_WEEKDAY, INTEL_HOUR = 0, 9  # 每週一早上 9 點多寫週報
+DOOR_PATHS = 300  # 一個來源在真的入口要過的網址，最多記這麼多種
 JET_QUIET = {("UDP", 123)}  # Jetson 對時被擋是正常的（DNS 已經導到樹莓派），不通知
 MOVE = ("intel.db", "intel.json", "routerfw.json", "router_known_hosts", "secrets.json")
+
+
+def _my_ip() -> str | None:
+    """這台樹莓派在家裡網路的位址。不會真的送封包：只是問系統「往家裡出去會用哪個位址」。"""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            return str(s.getsockname()[0])
+    except OSError:
+        return None
+
+
+MY_IP = _my_ip()
 
 
 def import_old(data_dir: Path, shared: Path, wait: float = 120) -> bool:
@@ -85,6 +100,9 @@ class Core:
         self.router_key = router_key
         self.started = time.time()
         self._an: tuple[float, dict[str, Any]] = (0.0, {})
+        self._an_ttl = 60.0
+        self._src: tuple[float, dict[str, Any]] = (0.0, {})
+        self._sw: dict[str, Any] = {}  # 家庭中控上次給的安全巡查紀錄：它暫時連不上的時候先用這一份
         self._cnt = asyncio.Lock()  # 讀路由器「擋下幾次」一次只做一個
         self.nvd_gap = 7.0
 
@@ -161,6 +179,7 @@ class Core:
         finally:
             self.fw.busy = False
             self.fw.save()
+            self._stale()
 
     async def fw_count(self, now: float) -> None:
         """每 10 分鐘讀一次路由器擋下的封包數，記成每小時多了幾個。畫面和每天總結看的是最近 24 小時。"""
@@ -174,18 +193,21 @@ class Core:
         net = routerfwmod.check_net(net, self.family(), self.ours())
         self.fw.manual_add(net, why or "自己加的", time.time())
         self.note("封鎖", net=net, why=why)
+        self._stale()
         await self._quick(routerfwmod.quick_net_cmd(net, True))
 
     async def unblock_net(self, net: str) -> bool:
         if not self.fw.manual_del(net):
             return False
         self.note("解除封鎖", net=net)
+        self._stale()
         await self._quick(routerfwmod.quick_net_cmd(net, False))
         return True
 
     async def allow(self, ip: str) -> None:
         self.fw.ai_del(ip, time.time())
         self.note("不要封", net=ip)
+        self._stale()
         await self._quick(routerfwmod.quick_cmd(ip, False))
 
     async def ai_block(self, ip: str, why: str) -> dict[str, Any] | None:
@@ -195,6 +217,7 @@ class Core:
         if not self.router or not routerfwmod.can_block(ip, self.family(), self.ours()) or not self.fw.ai_add(ip, why, now):
             return None
         self.note("Claude 判定後自動封鎖", net=ip, why=why)
+        self._stale()
         await self._quick(routerfwmod.quick_cmd(ip, True))
         _LOGGER.info("Claude 判定是真的攻擊，路由器封鎖 %s（%s）", ip, why)
         return {"ip": ip, "t": round(now), "days": routerfwmod.AI_DAYS}
@@ -280,7 +303,7 @@ class Core:
         bad = await asyncio.to_thread(self.attackers, now)
         devs = self.ctx.get("devs") or []
         kinds = self.habits.machines(devs)
-        for x in self.story.link(rows, bad, devs, now):
+        for x in self.story.link(rows, bad, devs, now, self.pi_ips()):
             await asyncio.to_thread(self.vault.add, [{"src": "串起來看", **x}])
             _LOGGER.warning("%s 連到攻擊過我們的 %s", x["name"], x["ip"])
             await asyncio.to_thread(self.bridge.notify, f"{x['name']} 連到攻擊過你家的 IP", f"{x['name']} 主動連到 {x['ip']}（{x['port']} 埠）。這個 IP {x['did']}。"
@@ -327,18 +350,29 @@ class Core:
     def close_story(self, m: dict[str, Any], on: bool, now: float) -> None:
         """整件結案（或重新打開）。結案時，別的頁面上同一件事也一起記成處理好了。"""
         self.story.close(m, on, now)
+        self._stale()
         if m["side"] == "in" and on:
             names = {m["who"], *(k for k, v in self.machines.alias().items() if v == m["who"])}  # 同一台在家庭中控的名字
             self.machines.ack_range(m["who"], m["t"], m["last"])
             self.habits.ack_range(names, m["t"], m["last"])
 
     # ---- 事件（串起來看）----
-    def attackers(self, now: float, days: int = storymod.DAYS) -> dict[str, str]:
-        """真的動手過的外面 IP → 做了什麼（只是敲門、看一眼的不算：雲端主機的 IP 常換人用）。"""
+    def _stale(self) -> None:
+        """封鎖清單、結案有變：下次看的時候馬上重新整理（不等快取過期，不然剛按完「封鎖」畫面還說沒封）。"""
+        self._src, self._story = (0.0, {}), (0.0, [])
+
+    def pi_ips(self) -> set[str]:
+        return {ip for ip, n in (self.ctx.get("ips") or {}).items() if n == "樹莓派自己"}
+
+    def attackers(self, now: float) -> dict[str, str]:
+        """真的動手過的外面 IP → 做了什麼（tactics.acted：進過假系統、送過攻擊指令、想當跳板、在真的登入流程裡試過、猜過 3 次以上密碼…）。
+        只是敲門、看一眼的不算：雲端主機的 IP 常換人用。"""
+        src = self.story_sources(now)
         out = {}
-        for ip, d in self._decoy_by_ip(now - days * 86400).items():
-            if d["logins"] >= 3 or d["shells"]:
-                out[ip] = f"在誘餌猜過 {d['logins']} 次密碼" + (f"、進過假系統 {d['shells']} 次" if d["shells"] else "")
+        for ip, an in src["an"].items():
+            did = tactics.acted(an, (src["acts"].get(ip) or {}).get("logins", 0))
+            if did:
+                out[ip] = did
         for ip in self.ctx.get("attack") or []:
             out.setdefault(ip, "對家裡的 App 發動過攻擊")
         return {ip: t for ip, t in out.items() if ip not in self.skip()}
@@ -351,16 +385,25 @@ class Core:
 
     # ---- 攻擊分析、風險（tactics.py、risk.py）----
     def analysis(self, now: float) -> dict[str, Any]:
-        """最近 14 天，外面每個來源在誘餌做過的事（5 分鐘整理一次）：{"acts", "actor", "days", "research", "last", "blocked"}。"""
-        if now - self._an[0] < 300 and self._an[1]:
+        """最近 14 天，外面每個來源在誘餌做過的事、敲過路由器的哪些埠：{"acts", "an", "actor", "days", "research", "tools", "last", "knock"}。
+        整理一次留 1～5 分鐘（資料越多、整理越久，就留越久）。真的入口（App）記到的不在這裡，每次看事件的時候才加進去（story_sources），才不會慢半拍。"""
+        if self._an[1] and 0 <= now - self._an[0] < self._an_ttl:
             return self._an[1]
+        began = time.time()
         since, skip = now - storymod.DAYS * 86400, self.skip()
         with self.intel._lock:
             rows = self.intel.db.execute("SELECT t, ip, kind, body, method, ua, path FROM decoy WHERE t >= ? AND kind IN ('login','shell','cmd','request','raw','relay','mcp') ORDER BY t", (since,)).fetchall()
+            kn = self.intel.db.execute("SELECT DISTINCT ip, day, port FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchall()
+        knock: dict[str, dict[str, Any]] = {}
+        for ip, day, port in kn:
+            if ip not in skip:
+                knock.setdefault(ip, {"days": {}})["days"].setdefault(day, set()).add(port)
+        for k in knock.values():
+            k["ports"], k["first"] = len(set().union(*k["days"].values())), time.mktime(time.strptime(min(k["days"]), "%Y-%m-%d"))
         acts: dict[str, dict[str, Any]] = {}
         days: dict[str, set[int]] = {}
         last: dict[str, float] = {}
-        research: set[str] = set()
+        tools: set[str] = set()
         evs = []
         for t, ip, kind, body, method, ua, path in rows:
             if ip in skip:
@@ -373,44 +416,69 @@ class Core:
             elif kind == "shell":
                 a["shells"] += 1
             elif kind == "cmd" and body:
-                a["cmds"][body[:300]] += 1
+                a["cmds"][body[:tactics.CMD_LEN]] += 1
             elif kind in ("request", "raw"):
                 if path or method:
                     a["paths"][(method or "", (path or "")[:200])] += 1
                 if ua and attacker.SCANNER.search(ua):
-                    research.add(ip)
+                    tools.add(ip)  # 自己在瀏覽器名稱寫 curl、scanner…：只是它自己說的，誰都能寫，不拿來判斷是不是攻擊
             elif kind == "relay" and body:
                 a["relays"][body[:80]] += 1
             elif kind == "mcp":
                 a["calls"] += 1
                 a["tools"] += (method or "").startswith("tools/call")
             evs.append((ip, {"t": t, "kind": kind, "body": body, "method": method, "ua": ua}))
+        for ip, a in acts.items():
+            if ip in knock:
+                a["knocks"] = knock[ip]["ports"]
+                days[ip] |= {int((time.mktime(time.strptime(d, "%Y-%m-%d")) + 8 * 3600) // 86400) for d in knock[ip]["days"]}
+        self._fresh_geo()
+        research = {ip for ip in acts if attacker.source_tag(self.asn.lookup(ip)) == "research"}  # 照 IP 登記的單位（Censys、Shodan、Shadowserver…），不是照它自己怎麼說
+        self._an = (now, {"acts": acts, "an": {ip: tactics.analyze(a) for ip, a in acts.items()}, "actor": attacker.label(evs), "days": days, "research": research, "tools": tools, "last": last, "knock": knock})
+        self._an_ttl = min(300.0, max(60.0, 30 * (time.time() - began)))
+        return self._an[1]
+
+    def blocked_fn(self) -> Callable[[str], str | None]:
+        """路由器現在有沒有封這個來源；有的話回傳是哪一份清單。照真的送到路由器的那份清單算（routerfw.lists）：
+        過期的、家人用過的那一段、你說「不要封」的都不在裡面；還沒設定路由器就是都沒封。"""
+        if not self.router:
+            return lambda _ip: None
         s = self.fw.s
-        nets = [(ipaddress.IPv4Network(n, strict=False), why) for group, why in ((s.get("manual") or {}, "你自己封鎖的網段"), (s.get("nets24") or [], "好幾個攻擊者來自的整段"), (s.get("spam") or [], "Spamhaus（犯罪集團控制的網段）"))
-                for n in group]
-        listed = {ip: routerfwmod.FEEDS[k][1] for k in reversed(list(routerfwmod.FEEDS)) for ip in (s.get("feeds") or {}).get(k, {}).get("ips", [])}
-        listed.update({ip: "掉進陷阱的攻擊者" for ip in self.ctx.get("attack") or []})
-        listed.update({ip: "Claude 判定在攻擊家裡的來源" for ip in s.get("ai_block") or {}})
-        allow = set(s.get("ai_allow") or [])
+        attack = [ip for ip in self.ctx.get("attack") or [] if ip not in self.ours()]
+        _tw, block = self.fw.lists(self.family(), attack)
+        manual, n24 = set(s.get("manual") or {}), set(s.get("nets24") or [])
+        feeds = {ip: routerfwmod.FEEDS[k][1] for k in reversed(list(routerfwmod.FEEDS)) for ip in (s.get("feeds") or {}).get(k, {}).get("ips", [])}
+        ai, trap = set(s.get("ai_block") or {}), set(attack)
+        ips: dict[str, str] = {}
+        nets: dict[int, list[tuple[ipaddress.IPv4Network, str]]] = {}
+        for x in block:
+            if x in manual:
+                why = "你自己封鎖的網段"
+            elif "/" in x:
+                why = "好幾個攻擊者來自的整段" if x in n24 else "Spamhaus（犯罪集團控制的網段）"
+            else:
+                why = "Claude 判定在攻擊家裡的來源" if x in ai else "掉進陷阱的攻擊者" if x in trap else feeds.get(x, "封鎖清單")
+            if "/" in x:
+                n = ipaddress.IPv4Network(x, strict=False)
+                nets.setdefault(int(n.network_address) >> 24 if n.prefixlen >= 8 else -1, []).append((n, why))  # 照第一段分開放：一個 IP 只要比同一段開頭的
+            else:
+                ips[x] = why
         memo: dict[str, str | None] = {}
 
         def blocked(ip: str) -> str | None:
-            """路由器現在有沒有封這個來源；有的話回傳是哪一份清單（跟 routerfw.which 同一套說法，清單先整理好才快）。"""
             if ip not in memo:
                 try:
                     a = ipaddress.IPv4Address(ip)
-                    memo[ip] = None if ip in allow else next((why for n, why in nets if a in n), None) or listed.get(ip)
+                    memo[ip] = ips.get(ip) or next((why for n, why in [*nets.get(int(a) >> 24, ()), *nets.get(-1, ())] if a in n), None)
                 except ValueError:
                     memo[ip] = None
             return memo[ip]
-        self._an = (now, {"acts": acts, "actor": attacker.label(evs), "days": days, "research": research, "last": last, "blocked": blocked})
-        return self._an[1]
+        return blocked
 
-    def attack_summary(self, now: float, days: int = 7) -> dict[str, Any]:
-        """這幾天外面的來源：每一步有幾個做過、用了哪些手法、想做什麼。"""
-        src, since = self.story_sources(now), now - days * 86400
-        last = self.analysis(now)["last"]
-        ips = [ip for ip in src["an"] if last.get(ip, 0) >= since]
+    def attack_summary(self, now: float) -> dict[str, Any]:
+        """最近 14 天（跟「事件」同一段時間）外面的來源：每一步有幾個做過、用了哪些手法、想做什麼。"""
+        src, since = self.story_sources(now), now - storymod.DAYS * 86400
+        ips = list(src["an"])
         with self.intel._lock:
             knocked = self.intel.db.execute("SELECT COUNT(DISTINCT ip) FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchone()[0]
         tech: dict[str, dict[str, Any]] = {}
@@ -425,39 +493,47 @@ class Core:
                 x["top"].append((t["n"], ip))
         for x in tech.values():
             x["top"] = [ip for _n, ip in sorted(x["top"], reverse=True)[:6]]
-        return {"days": days, "sources": len(ips), "funnel": tactics.funnel([src["an"][ip] for ip in ips], knocked),
+        return {"days": storymod.DAYS, "sources": len(ips), "funnel": tactics.funnel([src["an"][ip] for ip in ips], knocked),
                 "tech": sorted(tech.values(), key=lambda x: (-x["stage"], -x["ips"])),
                 "goal": [{"label": tactics.INTENT[k] if k else "只是掃描、猜密碼", "ips": n} for k, n in goal.most_common()], "stages": tactics.STAGES}
 
-    def entity_ip(self, ip: str, now: float) -> dict[str, Any]:
-        """一個外面的來源：是誰、做過什麼、封了沒、跟哪些事有關。"""
+    def entity_ip(self, ip: str, now: float) -> dict[str, Any] | None:
+        """一個外面的來源：是誰、做過什麼、封了沒、跟哪些事有關。家人用過的位址、家裡自己的對外 IP 不看（回 None）：
+        別的頁面都把它們排除在外，這裡也不能把家人在誘餌或入口打過的字秀出來。"""
+        if ip in self.skip():
+            return None
         src, base = self.story_sources(now), self.analysis(now)
         an = src["an"].get(ip) or tactics.analyze({**tactics.empty(), "knocks": (src["knock"].get(ip) or {}).get("ports", 0)})
         self._fresh_geo()
         geo, org = self.geo.lookup(ip) or {}, self.asn.lookup(ip) or {}
-        mine = [m for m in self.stories(now) if ip in m.get("ips", ())]
+        mine = [m for m in self.stories(now) if ip in m.get("all_ips", ())]
+        since = now - storymod.DAYS * 86400
         with self.intel._lock:
-            ports = [r[0] for r in self.intel.db.execute("SELECT DISTINCT port FROM knock WHERE ip = ? AND day >= ? ORDER BY port LIMIT 40", (ip, time.strftime("%Y-%m-%d", time.localtime(now - storymod.DAYS * 86400))))]
-            pairs = [f"{u or ''} / {p or ''}" for u, p in self.intel.db.execute("SELECT usr, pw FROM decoy WHERE ip = ? AND kind = 'login' GROUP BY usr, pw ORDER BY COUNT(*) DESC LIMIT 5", (ip,))]
+            ports = [r[0] for r in self.intel.db.execute("SELECT DISTINCT port FROM knock WHERE ip = ? AND day >= ? ORDER BY port LIMIT 40", (ip, time.strftime("%Y-%m-%d", time.localtime(since))))]
+            pairs = [f"{u or ''} / {p or ''}" for u, p in self.intel.db.execute("SELECT usr, pw FROM decoy WHERE ip = ? AND kind = 'login' AND t >= ? GROUP BY usr, pw ORDER BY COUNT(*) DESC LIMIT 5", (ip, since))]
         door = src["door"].get(ip)
+        seen = ip in src["decoy"] or bool(door)  # 真的連上來過（誘餌或入口有紀錄）。只有敲門紀錄的，來源位址可以假造：不提供一鍵封鎖，免得被人騙去封掉正常的網站
+        can = bool(self.router) and routerfwmod.can_block(ip, self.family(), self.ours())
         return {"kind": "ip", "ip": ip, "country": COUNTRY.get(geo.get("country"), geo.get("country")), "city": geo.get("city"), "org": org.get("org"),
-                "tags": [routerfwmod.FEEDS[k][1] if k in routerfwmod.FEEDS else "Claude 判定" for k in self._tags()(ip)], "blocked": base["blocked"](ip),
-                "can_block": bool(self.router) and routerfwmod.can_block(ip, self.family(), self.ours()), "actor": base["actor"].get(ip), "days": len(base["days"].get(ip) or ()),
-                "last": base["last"].get(ip), "research": ip in base["research"],
+                "tags": [routerfwmod.FEEDS[k][1] if k in routerfwmod.FEEDS else "Claude 判定" for k in self._tags()(ip)], "blocked": src["blocked"](ip),
+                "can_block": can and seen, "block_note": "只有敲門的紀錄（來源位址可以假造），不提供一鍵封鎖；確定要封的話到「自動防禦」自己加。" if can and not seen else None,
+                "actor": base["actor"].get(ip), "days": len(src["days"].get(ip) or ()),
+                "last": src["last"].get(ip), "research": ip in base["research"], "tool": ip in base["tools"],
                 "an": {"stage": an["stage"], "reached": an["reached"], "intent": [tactics.INTENT[k] for k in an["intent"]], "tech": [{k: t[k] for k in ("id", "stage", "text", "n", "eg")} for t in an["tech"]]},
                 "knock": ports, "pairs": pairs, "door": {"n": sum(door["kinds"].values()), "paths": door["paths"][:6]} if door else None,
                 "stories": [{k: m[k] for k in ("key", "who", "title", "open", "last", "n_ips")} | {"word": m["risk"]["word"], "score": m["risk"]["score"]} for m in mine],
-                "peers": [x for m in mine for x in m["ips"] if x != ip][:12], "linked": sorted({ln["name"] for ln in src["links"] if ln["ip"] == ip})}
+                "peers": [x for m in mine if m["key"] != "out:plain" for x in m["all_ips"] if x != ip][:12],  # 「另外 N 個來源」那一列只是合在一起顯示，不是同一夥
+                "linked": sorted({ln["name"] for ln in src["links"] if ln["ip"] == ip and now - ln["t"] <= storymod.DAYS * 86400})}
 
     def entity_dev(self, name: str, now: float) -> dict[str, Any] | None:
-        """家裡的一台裝置：跟它有關的事、弱點、版本、平常的習慣，放在一起看。"""
+        """家裡的一台裝置：跟它有關的事、弱點、版本、平常的習慣，放在一起看。名字要完全一樣（不是「裡面有這幾個字」就算）。"""
         alias = self.machines.alias()
         names = {name, *(k for k, v in alias.items() if v == name)}
         dev = next((d for d in self.ctx.get("devs") or [] if d.get("name") in names or storymod._who(d.get("name") or "") == name), None)
         machine = next((m for m in self.machines.status(now) if m["name"] == name), None)
         mine = [m for m in self.stories(now) if m["side"] == "in" and m["who"] == name]
         kev = self.kev_status()
-        host = [h for h in kev["hosts"] if h["name"] == name or (h.get("model") and (h["model"] in name or (name == "路由器" and h["model"].startswith(("RT-", "GT-", "TUF")))))
+        host = [h for h in kev["hosts"] if h["name"] == name or (h.get("model") and (h["model"] in name.split() or (name == "路由器" and h["model"].startswith(("RT-", "GT-", "TUF")))))
                 or (dev and h.get("mac") and h.get("mac") == dev.get("mac"))]
         if not dev and not machine and not mine and not host:
             return None
@@ -494,15 +570,13 @@ class Core:
                     out.setdefault(w["name"], []).append(f"{i['id']} 還沒修")
         return out
 
-    def story_sources(self, now: float) -> dict[str, Any]:
+    def story_sources(self, now: float, fresh: bool = False) -> dict[str, Any]:
+        """事件要用的全部材料。留 60 秒（點 IP、點裝置的面板共用這一份，不用每點一次重讀一次）；fresh：現在就重讀。"""
+        if not fresh and self._src[1] and 0 <= now - self._src[0] < 60:
+            return self._src[1]
         since = now - storymod.DAYS * 86400
-        with self.intel._lock:
-            kn = self.intel.db.execute("SELECT DISTINCT ip, day, port FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchall()
-        knock: dict[str, dict[str, Any]] = {}
-        for ip, day, port in kn:
-            knock.setdefault(ip, {"days": {}})["days"].setdefault(day, set()).add(port)
-        for k in knock.values():
-            k["ports"], k["first"] = len(set().union(*k["days"].values())), time.mktime(time.strptime(min(k["days"]), "%Y-%m-%d"))
+        base = self.analysis(now)
+        knock = base["knock"]
         door: dict[str, dict[str, Any]] = {}
         blocks, skip = [], self.skip()
         for r in self.vault.rows(("入口", "資安中心"), since):
@@ -513,10 +587,11 @@ class Core:
                 continue
             if r.get("device") or r["kind"] == "login" or r["ip"] in skip:
                 continue
-            d = door.setdefault(r["ip"], {"first": r["t"], "last": r["t"], "kinds": Counter(), "paths": []})
+            d = door.setdefault(r["ip"], {"first": r["t"], "last": r["t"], "kinds": Counter(), "paths": [], "days": set()})
             d["first"], d["last"] = min(d["first"], r["t"]), max(d["last"], r["t"])
             d["kinds"][r["kind"]] += 1
-            if r.get("path") and len(d["paths"]) < 8 and r["path"] not in d["paths"]:
+            d["days"].add(int((r["t"] + 8 * 3600) // 86400))
+            if r.get("path") and len(d["paths"]) < DOOR_PATHS and r["path"] not in d["paths"]:  # 每一種網址都要看：只看前幾種的話，先丟幾個普通的網址就能把後面的攻擊藏起來
                 d["paths"].append(r["path"])
         inside: list[tuple[str, dict[str, Any]]] = []
         st = storymod._step
@@ -524,6 +599,14 @@ class Core:
             what = f"想登入假的 NAS {d['logins']} 次" if d["logins"] else f"碰了假的 NAS（{'、'.join(PORTS.get(p['port'], str(p['port'])) for p in d['ports'][:4])}）"
             sign = "lure_login" if d["logins"] else "lure_scan" if len(d["ports"]) >= MANY_PORTS else "lure_touch"
             inside.append((d["name"], st(d["first"], "家裡的誘餌", what, "high" if d["logins"] or len(d["ports"]) >= MANY_PORTS else "mid", done=d["quiet"] and not d["logins"], end=d["last"], sign=sign)))
+        names_ip, me = self.ctx.get("ips") or {}, self.pi_ips() | ({MY_IP} if MY_IP else set())
+        for ip, d in (self.intel.s.get("lan") or {}).items():  # 家裡的裝置去碰樹莓派上給外面攻擊者的誘餌：正常的裝置不會連那幾個埠
+            if ip in me or d["last"] < since:
+                continue
+            did = "、".join(x for x in (f"猜了 {d['logins']} 次密碼" if d["logins"] else "", f"進到假系統 {d['shells']} 次" if d["shells"] else "", f"打了 {d['cmds']} 個指令" if d["cmds"] else "",
+                                        f"要了 {d['reqs']} 次網頁" if d["reqs"] else "") if x) or f"連了 {d['conns']} 次"
+            hard = bool(d["logins"] or d["shells"] or d["cmds"])
+            inside.append((names_ip.get(ip) or ip, st(d["first"], "誘餌", f"從家裡連到樹莓派上的誘餌（給外面攻擊者的假系統）：{did}", "high" if hard else "mid", end=d["last"], sign="lure_login" if hard else "lure_scan", ip=ip)))
         for e in self.habits.s["events"]:
             text = {"site": f"第一次連到 {e.get('site')}", "org": f"第一次連到 {e.get('org')}（{e.get('port')} 埠）", "port": f"往外連 {e.get('ip')} 的 {e.get('port')} 埠：{e.get('why')}",
                     "upload": f"一天往外傳了 {e.get('mb')} MB，平常最多 {e.get('usual')} MB"}[e["what"]]
@@ -538,29 +621,32 @@ class Core:
             inside.append((n, st(min(h["t"] for h in hs), "路由器", f"想連{'封鎖清單裡的' if what == 'out' else '不准的埠：'} {dst}，擋下 {len(hs)} 次", "mid", done=all(h["dst"] in allow for h in hs), end=max(h["t"] for h in hs), sign="block_out" if what == "out" else "jet_port")))
         for n, e in self.machines.events(since):
             inside.append((n, st(e["t"], "電腦回報", e["text"] + ("（已經好了）" if e.get("gone") else ""), e["level"], done=bool(e.get("ok") or e.get("gone")), sign=risk.machine_sign(e))))
-        code, raw = self.bridge.raw("GET", "/api/secwatch", None, 30)
-        sw = json.loads(raw) if code == 200 else {}
-        base = self.analysis(now)
-        if "an" not in base:  # 跟著上面那份一起留 5 分鐘：入口（真的 App）和敲門記到的也算進去
-            acts = dict(base["acts"])
-            for ip, d in door.items():
-                acts[ip] = {**(acts.get(ip) or tactics.empty()), "door": d["kinds"], "door_paths": d["paths"]}
-                base["last"][ip] = max(base["last"].get(ip, 0), d["last"])
-            for ip in acts:
-                if ip in knock:
-                    acts[ip] = {**acts[ip], "knocks": knock[ip]["ports"]}
-            base["all"], base["an"] = acts, {ip: tactics.analyze(a) for ip, a in acts.items()}
-        acts = base["all"]
-        return {"alias": self.machines.alias(), "findings": [*(sw.get("findings") or []), *(sw.get("background") or [])], "decoy": {ip: d for ip, d in self._decoy_by_ip(since).items() if ip not in skip}, "door": door,
-                "knock": {ip: k for ip, k in knock.items() if ip not in skip}, "blocks": blocks, "inside": inside, "links": self.story.s["links"],
-                "acts": acts, "an": base["an"], "actor": base["actor"], "days": base["days"], "research": base["research"], "blocked": base["blocked"],
-                "own": self.own_gear(), "weak": self.weak_spots(now),
-                "names": sorted({d["name"] for d in self.ctx.get("devs") or [] if d.get("name")}, key=len, reverse=True)}
+        try:  # 家庭中控暫時連不上：先用上次拿到的那一份，事件和分析照樣看得到（不然整頁都是錯誤）
+            code, raw = self.bridge.raw("GET", "/api/secwatch", None, 30)
+            sw = json.loads(raw) if code == 200 else None
+        except (BridgeError, ValueError, OSError):
+            sw = None
+        if isinstance(sw, dict):
+            self._sw = sw
+        sw = self._sw
+        # 真的入口（App）記到的每次都重新加進去，不跟誘餌那一份一起留好幾分鐘：有人拿陷阱裡的假密碼回來用，不能慢半拍才看到
+        acts, an, last, days = dict(base["acts"]), dict(base["an"]), dict(base["last"]), dict(base["days"])
+        for ip, d in door.items():
+            acts[ip] = {**(acts.get(ip) or {**tactics.empty(), "knocks": (knock.get(ip) or {}).get("ports", 0)}), "door": d["kinds"], "door_paths": d["paths"]}
+            an[ip] = tactics.analyze(acts[ip])
+            last[ip], days[ip] = max(last.get(ip, 0), d["last"]), (days.get(ip) or set()) | d["days"]
+        self._src = (now, {"alias": self.machines.alias(), "findings": [*(sw.get("findings") or []), *(sw.get("background") or [])],
+                           "decoy": {ip: d for ip, d in self._decoy_by_ip(since).items() if ip not in skip}, "door": door,
+                           "knock": knock, "blocks": blocks, "inside": inside, "links": self.story.s["links"],
+                           "acts": acts, "an": an, "actor": base["actor"], "days": days, "last": last, "research": base["research"], "tools": base["tools"], "blocked": self.blocked_fn(),
+                           "own": self.own_gear(), "weak": self.weak_spots(now),
+                           "names": sorted({d["name"] for d in self.ctx.get("devs") or [] if d.get("name")}, key=len, reverse=True)})
+        return self._src[1]
 
     def stories(self, now: float | None = None, fresh: bool = False) -> list[dict[str, Any]]:
         now = now or time.time()
-        if fresh or now - self._story[0] > 60:
-            self._story = (now, storymod.build(self.story_sources(now), self.story.s["closed"], now))
+        if fresh or not 0 <= now - self._story[0] <= 60:
+            self._story = (now, storymod.build(self.story_sources(now, fresh), self.story.s["closed"], now))
         return self._story[1]
 
     def explain_decoy(self, now: float) -> int:

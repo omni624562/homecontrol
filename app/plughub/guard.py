@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from .attacker import CLOUD, RESEARCH, source_tag  # noqa: F401  搬到 attacker.py（資安中心也要用，它的映像檔裡沒有這個檔案）；這裡留著原本的名字
+
 _LOGGER = logging.getLogger(__name__)
 
 WINDOW = 600
@@ -61,11 +63,6 @@ _CAT_AI = ("/mcp", "/api/mcp", "/sse", "/v1/models", "/v1/chat", "/api/tags", "/
 _CAT_WEB = ("/wp-", "/wordpress", "/.env", "/.git", "/.aws", "/.ssh", "/phpmyadmin", "/pma", "/vendor/", "/xmlrpc", "/admin", "/config", "/backup", "/actuator",
             "/solr", "/console", "/telescope", "/_profiler", "/server-status", "/.ds_store", "/debug")
 # 來源是誰：公開的資安研究掃描、雲端主機（名稱小寫比對）
-RESEARCH = ("shadowserver", "censys", "shodan", "stretchoid", "onyphe", "binaryedge", "internet measurement", "internet-measurement", "recyber", "leakix",
-            "criminal ip", "expanse", "driftnet", "bitsight", "rapid7", "alpha strike", "cyble", "internettl", "netscout", "academy for internet research")
-CLOUD = ("microsoft", "google", "amazon", "aws", "digitalocean", "linode", "akamai", "ovh", "hetzner", "alibaba", "tencent", "oracle", "vultr", "contabo",
-         "choopa", "m247", "datacamp", "scaleway", "cloudflare", "huawei cloud", "ucloud", "constant company")
-
 KIND_TEXT = {"bait": "踩到誘餌網址", "unknown": "沒有通行證", "probe": "亂猜網址", "denied": "裝置沒被核准", "passkey": "指紋驗證失敗", "proof": "不是原本的瀏覽器",
              "code": "驗證碼不對", "link": "連結無效", "ban": "封鎖", "login": "按指紋登入",
              "trap": "掉進陷阱", "peek": "沒登入想拿 App 內部程式", "trip": "碰了絆線", "cred": "在陷阱裡試帳號密碼", "canary": "拿陷阱的假密碼回來用"}
@@ -150,16 +147,6 @@ def path_cat(path: str | None, kind: str = "") -> str:
     if any(p.startswith(x) for x in _CAT_WEB) or p.split("?")[0].endswith(BAIT_END):
         return "web"
     return "look"
-
-
-def source_tag(info: dict[str, Any] | None) -> str:
-    """登記資料看起來是誰：research 公開研究掃描、cloud 雲端主機、scan 其他。"""
-    text = " ".join(str((info or {}).get(k) or "") for k in ("org", "name")).lower()
-    if any(x in text for x in RESEARCH):
-        return "research"
-    if any(x in text for x in CLOUD):
-        return "cloud"
-    return "scan"
 
 
 def _day(t: float) -> str:
