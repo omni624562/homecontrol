@@ -313,6 +313,7 @@ def _host_common(who: str, h: dict[str, Any], baseline: dict[str, Any]) -> list[
 
 AG_OWN = 3  # 這台自己要有這麼多天的紀錄，才知道它平常查多少
 AG_NEW_MIN = 20000  # 還不知道平常多少的裝置：一天查超過這麼多次（而且比家裡任何一台平常的 4 倍還多）還是要講
+VPN = "10.16."  # 從外面用 VPN 連回家的裝置拿到的位址
 
 
 def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today: date,
@@ -323,6 +324,8 @@ def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today
       但量大到超過 AG_NEW_MIN、而且比家裡任何一台平常的 4 倍還多，還是要講（usual 是 None）：
       不然從第一天就很誇張的裝置永遠不會被講，三天後它自己的「平常」就是那個誇張的數字
     - 照裝置算：同一台的好幾個 IP（macs：IP → 裝置）加起來，不然換 IP 的電腦「平常」會算得太低
+    - 從外面用 VPN 連回家的裝置：那天查幾次看的是「連了多久」（只連一下是幾百次，連一整天就是幾千次），
+      不是它在做什麼。所以要超過 AG_NEW_MIN 才講，不是 2000（一直連著的那台還是照它自己平常的量比）
     - 被 AdGuard 擋掉的不算：被封鎖上網的插座一直重試雲端，是我們自己擋的，不是暴增
     - 連 3 天都這麼高就當成新的正常，不再講"""
     macs = macs or {}
@@ -354,16 +357,18 @@ def ag_flags(days: dict[str, dict[str, list[int]]], names: dict[str, str], today
     out = []
     for k, q in dev[y].items():
         usual = usual_of(k)
+        floor = AG_NEW_MIN if k.startswith(VPN) else 2000
         if usual is None:
             high = lambda v: v >= AG_NEW_MIN and v > 4 * max(top, 100)  # noqa: E731
         else:
-            high = lambda v, u=usual: v >= 2000 and v > 4 * max(u, 100)  # noqa: E731
+            high = lambda v, u=usual, f=floor: v >= f and v > 4 * max(u, 100)  # noqa: E731
         if not high(q):
             continue
         if all(d in dev and high(dev[d].get(k, 0)) for d in (day(2), day(3))):
             continue  # 連 3 天了：新的正常
         ip = first_ip[k]
-        out.append({"ip": k, "name": names.get(ip) or ip, "day": y, "q": q, "usual": int(usual) if usual is not None else None})
+        name = names.get(ip) or (f"VPN 連進來的裝置（{ip}）" if ip.startswith(VPN) else ip)
+        out.append({"ip": k, "name": name, "day": y, "q": q, "usual": int(usual) if usual is not None else None})
     return sorted(out, key=lambda x: -x["q"])[:5]
 
 
@@ -784,7 +789,7 @@ class NetWatch:
             "speed": self.s["speed"][-12:],
             "speed_busy": self.speed_busy,
             "adguard": {
-                "today": [{"ip": ip, "name": names.get(ip) or ("VPN 連進來的裝置" if ip.startswith("10.16.") else ip), "q": q, "blocked": b} for ip, q, b in ag_today[:20]],
+                "today": [{"ip": ip, "name": names.get(ip) or ("VPN 連進來的裝置" if ip.startswith(VPN) else ip), "q": q, "blocked": b} for ip, q, b in ag_today[:20]],
                 "daily": [{"day": d, "q": sum(v[0] for v in days[d].values()), "blocked": sum(v[1] for v in days[d].values())} for d in sorted(days)[-14:]],
                 "top_blocked": (host.get("adguard") or {}).get("top_blocked_today") or [],
                 "since": (host.get("adguard") or {}).get("since"),

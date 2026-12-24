@@ -140,6 +140,30 @@ def test_ag_flags_device_home_two_days_a_week():
     assert [(x["ip"], x["usual"]) for x in nw.ag_flags(days, {}, today)] == [("10.0.2.30", 300)]
 
 
+def test_ag_flags_vpn_device_follows_connection_time():
+    """從外面用 VPN 連回家的手機：那天查幾次看的是連了多久。以前都只連一下（幾百次），有一天連了一整天（兩千多次），不是暴增。
+    2026-12-24 真的發生過：手機 08:15 連到 17:58，查了 2349 次，被說成「平常 174 次」的暴增。"""
+    today = date(2026, 12, 25)
+    days = {(today - timedelta(days=i)).isoformat(): {"10.0.2.5": [5800, 0], "10.16.0.2": [5800, 300]} for i in range(1, 22)}
+    for i, q in ((21, 3), (20, 1), (15, 31), (13, 431), (12, 183), (11, 383), (3, 953)):
+        days[(today - timedelta(days=i)).isoformat()]["10.16.0.3"] = [q, 0]
+    y = (today - timedelta(days=1)).isoformat()
+    days[y]["10.16.0.3"] = [2524, 175]
+    assert nw.ag_flags(days, {}, today) == []
+    days[y]["10.16.0.3"] = [26000, 0]  # 真的很誇張還是要講，名字看得出是 VPN 進來的
+    f = nw.ag_flags(days, {}, today)
+    assert [(x["ip"], x["usual"]) for x in f] == [("10.16.0.3", 183)] and f[0]["name"] == "VPN 連進來的裝置（10.16.0.3）"
+    days[y]["10.16.0.3"] = [2524, 175]
+    days[y]["10.16.0.2"] = [30000, 300]  # 一直連著的那台（公司的電腦）：照它自己平常的量比
+    assert [(x["ip"], x["usual"]) for x in nw.ag_flags(days, {"10.16.0.2": "公司的電腦"}, today)] == [("10.16.0.2", 5500)]
+    days[y]["10.0.2.5"] = [26000, 0]  # 家裡的裝置：規則沒有變
+    assert "10.0.2.5" in [x["ip"] for x in nw.ag_flags(days, {}, today)]
+    days[y]["10.0.2.5"], days[y]["10.0.2.7"] = [5800, 0], [2500, 0]
+    for i in range(2, 9):
+        days[(today - timedelta(days=i)).isoformat()]["10.0.2.7"] = [60, 0]
+    assert [x["ip"] for x in nw.ag_flags(days, {}, today)] == ["10.16.0.2", "10.0.2.7"]  # 家裡的插座從 60 次變 2500 次：照舊要講
+
+
 def test_ag_flags_rules():
     today = date(2026, 12, 10)
     def mk(last3):
