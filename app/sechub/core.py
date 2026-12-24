@@ -85,6 +85,7 @@ class Core:
         self.router_key = router_key
         self.started = time.time()
         self._an: tuple[float, dict[str, Any]] = (0.0, {})
+        self._cnt = asyncio.Lock()  # 讀路由器「擋下幾次」一次只做一個
         self.nvd_gap = 7.0
 
     # ---- 家裡的狀況（家庭中控給的）----
@@ -144,13 +145,15 @@ class Core:
             await asyncio.to_thread(self.fw.fetch, now)
             attack = [ip for ip in self.ctx.get("attack") or [] if ip not in self.ours()]
             tw, block = await asyncio.to_thread(self.fw.lists, self.family(), attack)
-            # 推清單會重建規則、擋下的累計數歸零：重建前先讀一次（不然上次讀到現在的會漏掉），重建後再讀一次當新的起點
-            out = await self.run_cmd(routerfwmod.COUNT_CMD + f"; echo '{routerfwmod.COUNT_MARK}'; " + routerfwmod.PUSH_CMD + routerfwmod.COUNT_CMD,
-                                     timeout=90, data=self.fw.push_input(tw, block))
-            before, _mark, after = out.partition(routerfwmod.COUNT_MARK)
-            routerfwmod.count_read(self.fw.s, before, now)
-            if "|" in after:
-                self.fw.s["count_last"] = routerfwmod.parse_counts(after)
+            # 推清單會重建規則、擋下的累計數歸零：重建前先讀一次（不然上次讀到現在的會漏掉），重建後再讀一次當新的起點。
+            # 跟每 10 分鐘那次讀數不能交錯（兩邊的結果先後顛倒的話，同一段會被算兩次），所以用同一把鎖
+            async with self._cnt:
+                out = await self.run_cmd(routerfwmod.COUNT_CMD + f"; echo '{routerfwmod.COUNT_MARK}'; " + routerfwmod.PUSH_CMD + routerfwmod.COUNT_CMD,
+                                         timeout=90, data=self.fw.push_input(tw, block))
+                before, _mark, after = out.partition(routerfwmod.COUNT_MARK)
+                at = time.time()
+                routerfwmod.count_read(self.fw.s, before, at)
+                routerfwmod.count_start(self.fw.s, after, at)
             self.fw.s.update(pushed_at=round(now), error=None, n_tw=len(tw), n_block=len(block), n_attack=len(attack))
         except Exception as err:  # noqa: BLE001
             self.fw.s["error"] = str(err)[:200]
@@ -161,10 +164,11 @@ class Core:
 
     async def fw_count(self, now: float) -> None:
         """每 10 分鐘讀一次路由器擋下的封包數，記成每小時多了幾個。畫面和每天總結看的是最近 24 小時。"""
-        if self.fw.busy:  # 正在推清單：那邊自己會讀
-            return
-        if routerfwmod.count_read(self.fw.s, await self.run_cmd(routerfwmod.COUNT_CMD), now):
-            self.fw.save()
+        async with self._cnt:
+            if self.fw.busy:  # 正在推清單：那邊自己會讀
+                return
+            if routerfwmod.count_read(self.fw.s, await self.run_cmd(routerfwmod.COUNT_CMD), now):
+                self.fw.save()
 
     async def block(self, net: str, why: str) -> None:
         net = routerfwmod.check_net(net, self.family(), self.ours())
@@ -870,7 +874,7 @@ class Core:
         if last and last.get("notify") and now - last["t"] < 86400:
             alerts.append({"tab": "intel", "text": last["notify_text"]})
         return {"now": round(now), "parts": parts, "alerts": alerts, "ips": st["ips"], "decoy_ips": st["decoy_ips"], "logins": st["logins"], "shells": st["shells"], "commands": st["commands"][:5],
-                "who": who, "blocked": (fw["counts"] or {}).get("block_in", 0) + (fw["counts"] or {}).get("block_out", 0), "last": {"t": last["t"], "summary": last["summary"]} if last else None}
+                "who": who, "blocked": None if fw["counts"] is None else fw["counts"].get("block_in", 0) + fw["counts"].get("block_out", 0), "last": {"t": last["t"], "summary": last["summary"]} if last else None}
 
     # ---- 排程 ----
     async def tick(self, now: float, at: dict[str, float]) -> None:

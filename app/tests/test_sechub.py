@@ -202,7 +202,8 @@ def test_block_counts_are_read_all_day_not_only_after_push(sec, monkeypatch):
     from plughub import routerfw
 
     monkeypatch.setattr(sec.fw, "fetch", lambda now: None)
-    line = lambda n: f"HC_IN|{n}|  {n}  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\n"  # noqa: E731
+    ok = "".join(f"{c}|ok|\n" for c in routerfw.COUNT_CHAINS)
+    line = lambda n: f"HC_IN|{n}|  {n}  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\n" + ok  # noqa: E731
     outs: list[str] = []
 
     async def run_cmd(cmd, timeout=30, data=None):
@@ -226,10 +227,49 @@ def test_block_counts_are_read_all_day_not_only_after_push(sec, monkeypatch):
     asyncio.run(sec.fw_count(now))
     outs[:] = [""]  # 路由器沒回東西：不動
     asyncio.run(sec.fw_count(now))
+    outs[:] = ["HC_IN|9|  9  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\nHC_IN|ok|\n"]  # 只讀到一條鏈：也不動
+    asyncio.run(sec.fw_count(now))
     d = c.get("/api/routerfw").json()
     assert d["counts"] == {"block_in": 57, "block_out": 0, "geo": 0, "jetson": 0} and d["counts_since"] == round(now - 1200)
     got = client(sec, ip="127.0.0.1", token=None).get("/api/bridge/fw", headers={HEADER: KEY}).json()
-    assert got["counts"]["block_in"] == 57 and got["counts_since"] == d["counts_since"]
+    assert got["counts"]["block_in"] == 57 and got["counts_hours"] == 0.3
+    sec.fw.s["count_at"] = now - 3 * 3600  # 好幾個小時沒讀到路由器：給「不知道」，不是舊的數字
+    assert c.get("/api/routerfw").json()["counts"] is None
+
+
+def test_block_count_read_and_push_do_not_interleave(sec, monkeypatch):
+    """每 10 分鐘那次讀數還沒回來，剛好按了「現在更新」：兩邊的結果先後顛倒的話，同一段會被算兩次。一次只能做一個。"""
+    from plughub import routerfw
+
+    monkeypatch.setattr(sec.fw, "fetch", lambda now: None)
+    ok = "".join(f"{c}|ok|\n" for c in routerfw.COUNT_CHAINS)
+    line = lambda n: f"HC_IN|{n}|  {n}  99 DROP  all  --  ppp0  *  0.0.0.0/0  0.0.0.0/0  match-set hc_block src\n" + ok  # noqa: E731
+    now = time.time()
+    routerfw.count_add(sec.fw.s, {"block_in": 100}, now - 600)
+    order: list[str] = []
+
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def run_cmd(cmd, timeout=30, data=None):
+            if data is None:
+                order.append("read>")
+                await gate.wait()
+                order.append("read<")
+                return line(130)
+            order.append("push")
+            return line(150) + routerfw.COUNT_MARK + "\n" + line(0)
+        monkeypatch.setattr(sec, "run_cmd", run_cmd)
+        a = asyncio.create_task(sec.fw_count(now))
+        await asyncio.sleep(0.01)
+        b = asyncio.create_task(sec.fw_push())
+        await asyncio.sleep(0.3)
+        assert order == ["read>"]  # 推清單在等，沒有插進來
+        gate.set()
+        await asyncio.gather(a, b)
+    asyncio.run(scenario())
+    assert order == ["read>", "read<", "push"] and sec.fw.s["error"] is None
+    assert routerfw.count_sum(sec.fw.s, time.time())["block_in"] == 50  # 100→130→150：一共多 50，不是 180
 
 
 def test_outbound_hit_notifies_device(sec, monkeypatch):

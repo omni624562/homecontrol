@@ -9,7 +9,7 @@ import { Ip } from "@/sec/entity";
 interface Fw {
   tw: number; tw_at: number | null; spam: number; pushed_at: number | null; error: string | null;
   counts: { block_in?: number; block_out?: number; geo?: number; jetson?: number } | null;
-  counts_since?: number | null;
+  counts_since?: number | null; counts_at?: number | null; counts_hours?: number | null;
   n_tw?: number | null; n_block?: number | null; n_attack?: number | null;
   ai_block: { ip: string; t: number; why: string }[]; ai_allow: string[]; manual?: { net: string; t: number; why: string }[];
   feeds?: Record<string, { n: number; at: number | null; label: string }>; nets24?: string[];
@@ -57,7 +57,7 @@ export function RouterFw() {
           ))}
         </ul>
         <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">
-          <span className="min-w-0 flex-1">清單 {when(d.pushed_at)} 送到路由器，每 6 小時一次。擋下的數字是最近 24 小時的封包數，每 10 分鐘更新{!d.counts ? "；還沒讀到第一次" : d.counts_since && Date.now() / 1000 - d.counts_since < 86400 ? `；${when(d.counts_since)} 才開始記，還沒滿一天` : ""}。</span>
+          <span className="min-w-0 flex-1">清單 {when(d.pushed_at)} 送到路由器，每 6 小時一次。擋下的數字是最近 24 小時的封包數，每 10 分鐘更新{!d.counts ? (d.counts_at ? `；${when(d.counts_at)} 之後就讀不到路由器，數字先不顯示（不代表沒有擋下東西）` : "；還沒讀到第一次") : (d.counts_hours ?? 24) < 24 ? `；${when(d.counts_since ?? null)} 才開始記，還沒滿一天` : ""}。</span>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Fw>("POST", "/api/routerfw/push"), "清單更新了")}>現在更新</Button>
         </div>
       </div>

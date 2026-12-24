@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 from plughub import netwatch as nw
@@ -120,6 +120,24 @@ def test_ag_flags():
     assert [x["ip"] for x in nw.ag_flags(days, {}, today)] == ["10.0.2.5"]
     days["2026-12-09"]["10.0.2.8"] = [30000, 0]
     assert [x["ip"] for x in nw.ag_flags(days, {}, today)] == ["10.0.2.8", "10.0.2.5"]
+    # 還不知道平常多少的新裝置：普通的量不講；誇張到比家裡任何一台平常的 4 倍還多，第一天就講（不然三天後那個量就變成它的「平常」）
+    days["2026-12-09"]["10.0.2.8"] = [5200, 0]
+    days["2026-12-09"]["10.0.2.9"] = [80000, 0]
+    del days["2026-12-08"]["10.0.2.9"]
+    f = nw.ag_flags(days, {}, today)
+    assert [(x["ip"], x["usual"]) for x in f] == [("10.0.2.9", None), ("10.0.2.5", 790)]
+    txt = nw.evaluate(router=None, node=None, host=None, now=0, wan_down=False, adguard_dns=None, certs={}, speed=None, baseline={}, ag_flags=f)
+    assert any("還沒有它平常的紀錄" in c["detail"] for c in txt if c["id"] == "ag_10.0.2.9")
+
+
+def test_ag_flags_device_home_two_days_a_week():
+    """一星期只在家兩天的電腦：最近 7 天裡它自己只有 2 天的紀錄，但留著的 21 天裡有 6 天，看得出它平常多少。"""
+    today = date(2026, 12, 22)
+    days = {(today - timedelta(days=i)).isoformat(): {"10.0.2.5": [800, 0]} for i in range(1, 22)}
+    for i in (2, 3, 9, 10, 16, 17):
+        days[(today - timedelta(days=i)).isoformat()]["10.0.2.30"] = [300, 0]
+    days[(today - timedelta(days=1)).isoformat()]["10.0.2.30"] = [60000, 0]
+    assert [(x["ip"], x["usual"]) for x in nw.ag_flags(days, {}, today)] == [("10.0.2.30", 300)]
 
 
 def test_ag_flags_rules():

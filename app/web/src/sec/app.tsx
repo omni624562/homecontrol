@@ -33,7 +33,7 @@ const readTab = (): Tab => { const h = location.hash.slice(1).split("/")[0]; ret
 interface Auth { paired: boolean; device: { name: string } | null; app_port: number }
 interface Part { key: string; label: string; ok: boolean; text: string; at?: number | null }
 interface Overview {
-  now: number; parts: Part[]; alerts: { tab: Tab; text: string; word?: string; level?: "high" | "mid" | "low"; why?: string | null; key?: string }[]; ips: number; decoy_ips: number; logins: number; shells: number; blocked: number;
+  now: number; parts: Part[]; alerts: { tab: Tab; text: string; word?: string; level?: "high" | "mid" | "low"; why?: string | null; key?: string }[]; ips: number; decoy_ips: number; logins: number; shells: number; blocked: number | null;
   commands: [string, number][]; who: Record<"batch" | "person" | "agent" | "hybrid" | "unknown", number>; last: { t: number; summary: string } | null;
 }
 

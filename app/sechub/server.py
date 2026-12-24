@@ -513,7 +513,7 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
     def bridge_fw(request: Request) -> dict[str, Any]:
         _only_app(request)
         st = core.fw.status()
-        return {"counts": st["counts"], "counts_since": st["counts_since"], "ai_block": core.fw.s["ai_block"]}
+        return {"counts": st["counts"], "counts_since": st["counts_since"], "counts_hours": st["counts_hours"], "ai_block": core.fw.s["ai_block"]}
 
     if web and web.is_dir():
         app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")

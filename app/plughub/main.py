@@ -494,7 +494,7 @@ async def _daily_run() -> dict[str, Any]:
     try:
         blocked = await asyncio.to_thread(sec.json, "GET", "/api/bridge/fw")
     except secbridgemod.SecDown:
-        blocked = {"counts": None, "counts_since": None, "ai_block": {}}
+        blocked = {"counts": None, "counts_hours": None, "ai_block": {}}
     week = [r for r in evidence.query(since=now - 7 * 86400, limit=20000) if r["kind"] != "login" and remotemod.is_outside(r["ip"]) and r["ip"] not in guard.mine and not r.get("device")]
     rows = [r for r in week if r["t"] >= now - 86400]
     per_day = Counter(time.strftime("%m/%d", time.localtime(r["t"])) for r in week)
@@ -504,8 +504,7 @@ async def _daily_run() -> dict[str, Any]:
         "per_day": dict(sorted(per_day.items())),
         "groups": notesmod.summarize(rows, guard.info.get, guardmod.source_tag)[:15],
         "records": sw.daily_records(now),
-        "router": {"blocked_packets_last_24h": blocked["counts"],
-                   "counting_since": time.strftime("%m/%d %H:%M", time.localtime(blocked["counts_since"])) if blocked.get("counts_since") else None,
+        "router": {"blocked_packets_last_24h": blocked["counts"], "hours_counted": blocked.get("counts_hours") if blocked["counts"] is not None else None,
                    "ips_30_days": sw._aip_stats().get("total")},
         "auto_blocked": [ip for ip, v in blocked["ai_block"].items() if v["t"] >= now - 86400],
         "yesterday": (sw.s.get("daily") or {}).get("text"),
