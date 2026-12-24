@@ -16,6 +16,7 @@ self.addEventListener("push", (e) => {
     self.registration.showNotification(d.title || "家庭中控", {
       body: d.body || "",
       tag: d.tag,
+      timestamp: d.t || Date.now(),
       renotify: !!d.tag, // 同一種通知再來一次也要響（例如重送驗證碼）
       // 資安中心的：盾牌圖示，狀態列的小圖示也不一樣
       icon: d.sec ? "/static/sec-192.png" : "/static/icon-192.png",

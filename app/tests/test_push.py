@@ -89,7 +89,7 @@ def mod(app_module, monkeypatch):
     monkeypatch.setattr(app_module.remote, "sync_host", lambda: "home.example.org")
     monkeypatch.setattr(app_module.hub.notifier, "send", lambda *a, **k: None)
     pushed = []
-    monkeypatch.setattr(app_module.push, "send", lambda sub, payload: pushed.append((sub["endpoint"], payload)))
+    monkeypatch.setattr(app_module.push, "send", lambda sub, payload, ttl=600: pushed.append((sub["endpoint"], payload)))
     app_module.pushed = pushed
     return app_module
 
@@ -171,7 +171,7 @@ def test_api_dead_subscription_is_dropped(mod, monkeypatch):
     home, out, dev = phone(mod)
     home.post("/api/push", json={"subscription": Browser().sub})
 
-    def gone(sub, payload):
+    def gone(sub, payload, ttl=600):
         raise mod.pushmod.Gone("這台的推播訂閱失效了，要重新打開")  # 要用 app 那一份模組的類別（測試會重新載入）
     monkeypatch.setattr(mod.push, "send", gone)
     assert out.post("/api/passkeys/push-code").status_code == 410
@@ -266,7 +266,7 @@ def test_dead_subscription_is_dropped_on_notify(mod, monkeypatch):
     home.post("/api/push", json={"subscription": Browser().sub})
     home.put("/api/push", json={"cats": ["urgent"]})
 
-    def gone(sub, payload):
+    def gone(sub, payload, ttl=600):
         raise mod.pushmod.Gone("失效")
     monkeypatch.setattr(mod.push, "send", gone)
     mod.hub.notifier.send("⚠️ 測試", "x", "urgent")
