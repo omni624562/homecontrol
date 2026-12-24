@@ -76,6 +76,10 @@ AIP_FIRST = 30 * 86400  # 第一次：最近 30 天只拿來算統計，不記�
 AIP_TYPES = {"1": "受感染裝置的連線", "2": "危險網站", "3": "外面的攻擊（雙向 IPS）"}
 AIP_MINER = re.compile(r"xmrig|monero|\bxmr|nicehash|minexmr|nanopool|2miners|c3pool|hashvault|moneroocean|supportxmr|coinhive|cryptonight|minergate", re.I)
 PC_TIMES, PC_MIN = 5, 200  # 今天比平常（前 7 天中位數）多 5 倍以上、而且超過 200 個封包
+PC_RECHECK = 3 * 86400  # 這幾天內記的「一直想上網」，數字合併以後回頭再看一次
+PC_FALSE = ("更正：這台每天被擋的次數跟平常一樣，沒有變多。路由器重開後，同一台從「用 IP 記」換成「用 MAC 記」，"
+            "計數器把它當成一台新的裝置，才以為平常是 0 次。已經改成兩種寫法合起來算。不用處理")
+PC_FALSE_DAILY = "（更正：裡面說的「家裡的裝置被擋很多次」是計數器的誤報，那台跟平常一樣。總結會重做一次。）"
 NIGHT_IN = (0, 5)
 NIGHT = (22, 6)
 OUT_GAP, PHONE_GAP, FACE_GAP = 1800, 900, 180
@@ -322,17 +326,41 @@ def parse_pcontrols(txt: str) -> dict[str, int]:
     return out
 
 
-def pc_add(s: dict[str, Any], counts: dict[str, int], today: str) -> None:
-    """把這次讀到的累計數，加成今天的增加量（路由器重開防火牆時累計會歸零：變小就當作從 0 開始）。"""
+def pc_add(s: dict[str, Any], counts: dict[str, int], today: str, ident: Any = None) -> None:
+    """把這次讀到的累計數，加成今天的增加量（路由器重開防火牆時累計會歸零：變小就當作從 0 開始）。
+    路由器每次重開防火牆，同一台有時寫成 IP 的規則、有時寫成 MAC 的規則（看當時它認不認得那台）。
+    last 照規則記（每條規則自己一個累計數），每天的數字照 ident(規則) 記在同一台底下，不然換個寫法就像多了一台「平常 0 次」的新裝置。"""
+    if not counts:  # 沒讀到東西：不要當成規則全部不見了
+        return
+    ident = ident or (lambda k: k)
     last = s.setdefault("last", {})
     day = s.setdefault("days", {}).setdefault(today, {})
+    known = {ident(k) for k in last}
+    for k in [k for k in last if k not in counts]:  # 規則不見了：它的累計數也沒了，下次再出現是從 0 開始
+        del last[k]
     for k, v in counts.items():
-        prev = last.get(k)
-        inc = v - prev if prev is not None and v >= prev else (v if prev is not None else 0)
-        day[k] = day.get(k, 0) + inc
+        prev, who = last.get(k), ident(k)
+        if prev is None:
+            inc = v if who in known else 0  # 認得的裝置換了寫法：新規則從 0 數起；真的第一次看到的只記起點
+        else:
+            inc = v - prev if v >= prev else v
+        day[who] = day.get(who, 0) + inc
         last[k] = v
     keep = sorted(s["days"])[-PC_KEEP_DAYS:]
     s["days"] = {d: s["days"][d] for d in keep}
+
+
+def pc_rekey(s: dict[str, Any], ident: Any) -> bool:
+    """以前照規則（IP 或 MAC）分開記的每天數字，合到同一台底下。有改到回 True。"""
+    changed = False
+    for d, day in (s.get("days") or {}).items():
+        new: dict[str, int] = {}
+        for k, n in day.items():
+            who = ident(k)
+            new[who] = new.get(who, 0) + n
+            changed = changed or who != k
+        s["days"][d] = new
+    return changed
 
 
 def pc_spikes(days: dict[str, dict[str, int]], today: str) -> list[tuple[str, int, float]]:
@@ -865,7 +893,9 @@ class SecWatch:
 
     def _dev_name(self, key: str) -> str:
         """被擋的裝置（IP 或 MAC）的名字：插座用 App 裡取的名字，其他用網路頁的名字或猜的。"""
-        plugs = [self.hub.name(p) for p in self.hub.plugs.values() if getattr(p, "host", None) == key]
+        mac = key.lower() if ":" in key else None
+        plugs = [self.hub.name(p) for p in self.hub.plugs.values()
+                 if getattr(p, "host", None) == key or (mac and (getattr(p, "device_key", None) or "").lower() == mac)]
         if plugs:
             return "、".join(dict.fromkeys(plugs))
         if ":" in key:
@@ -1016,12 +1046,64 @@ class SecWatch:
             return
         today = date.today().isoformat()
         pc = self.s["pc"]
-        pc_add(pc, counts, today)
+        pc_rekey(pc, self._pc_ident)
+        pc_add(pc, counts, today, self._pc_ident)
+        self._pc_recheck()
         for k, n, usual in pc_spikes(pc["days"], today):
             name = self._dev_name(k)
             self.add("callout", f"callout-{k}-{today}", f"{name} 今天一直想上網",
-                     f"被路由器擋掉 {n} 次，平常一天大約 {round(usual)} 次。可能是韌體在找雲端，也可能是被入侵在往外連", where=self.where(k))
+                     f"被路由器擋掉 {n} 次，平常一天大約 {round(usual)} 次。{self._pc_sites(k)}可能是韌體在找雲端，也可能是被入侵在往外連", where=self.where(k))
         self.save()
+
+    def _pc_ident(self, key: str) -> str:
+        """路由器的一條規則（IP 或 MAC）是哪一台：認得出來就用 MAC，同一台的兩種寫法才會算在一起。"""
+        if ":" in key:
+            return key.lower()
+        mac = next((p.device_key for p in self.hub.plugs.values() if getattr(p, "host", None) == key and getattr(p, "device_key", None)), None)
+        if not mac:
+            try:
+                mac = self.hub.netwatch.ip_macs(True).get(key)
+            except Exception:  # noqa: BLE001
+                mac = None
+        return mac.lower() if mac else key
+
+    def _pc_sites(self, key: str) -> str:
+        """插座最近最常查的網址（樹莓派的 DNS 紀錄），寫進紀錄裡，不用再另外查它想連去哪。
+        只寫插座的：手機、電腦查了什麼不放進紀錄。沒有資料就空字串。"""
+        from . import dnsflow  # noqa: PLC0415
+
+        ips = sorted({p.host for p in self.hub.plugs.values()
+                      if getattr(p, "host", None) and key in (p.host, (getattr(p, "device_key", None) or "").lower())})
+        if not ips:
+            return ""
+        devs = dnsflow.load(self.hub.store.dir).get("devices") or {}
+        top = next((devs[ip]["top"] for ip in ips if (devs.get(ip) or {}).get("top")), [])
+        sites = [str(t[0]) for t in top[:3] if t and t[0]]
+        return f"它最近最常找的網址：{'、'.join(sites)}。" if sites else ""
+
+    def _pc_recheck(self) -> None:
+        """每天的數字合到同一台以後，回頭看最近記的「一直想上網」：那一天其實沒有哪一台變多的，改成誤報、寫明原因（紀錄留著）。
+        用到它的每天總結加一句更正，當天的總結重做一次。家人標過的不動。"""
+        days = self.s["pc"].get("days") or {}
+        now, fixed = time.time(), set()
+        for f in self.s["findings"]:
+            if f["kind"] != "callout" or f.get("mark") or f["t"] < now - PC_RECHECK or f["title"].startswith("誤報："):
+                continue
+            day = date.fromtimestamp(f["t"]).isoformat()
+            if len([d for d in days if d < day]) < 3 or day not in days or pc_spikes(days, day):
+                continue
+            f["title"], f["detail"], f["bg"] = "誤報：" + f["title"], PC_FALSE, True
+            f["mark"] = {"v": "false", "by": "auto", "t": round(now)}
+            fixed.add(day)
+        if not fixed:
+            return
+        _LOGGER.info("安全巡查：%s 的「一直想上網」是計數器誤報，已更正", "、".join(sorted(fixed)))
+        for f in self.s["findings"]:
+            if f["kind"] == "daily" and date.fromtimestamp(f["t"]).isoformat() in fixed and PC_FALSE_DAILY not in f["detail"]:
+                f["detail"] += PC_FALSE_DAILY
+        daily = self.s.get("daily") or {}
+        if daily.get("day") in fixed and daily.get("day") == date.today().isoformat():
+            self.s["daily"] = {**daily, "day": None, "unusual": False, "text": "今天的總結根據的是一筆計數器誤報，已經更正；那台裝置跟平常一樣。"}
 
     async def _aiprot(self) -> None:
         """讀路由器 AiProtection 新擋下的事件 → 記到安全巡查（同一台同一天一筆；挖礦另外一筆、最嚴重）。"""
