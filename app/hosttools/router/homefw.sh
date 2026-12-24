@@ -8,7 +8,7 @@
 #   4. 敲門紀錄：外面每個新連線記進記憶體的 hc_knock（來源 IP、協定和埠、封包數；24 小時沒再來就消失），App 每 30 分鐘讀
 #      不寫系統紀錄（快閃記憶體），只在記憶體裡
 #   5. 誘餌（樹莓派的 DECOY 埠，外面的 22／23／8080 轉過去）不套封鎖清單：要讓已知的攻擊者也進得去，才收集得到
-#   6. 在家裡打開「家裡的網址:SECPORT」（資安中心）：轉到樹莓派。只限從家裡（br0）進來的；外面照樣連不到
+#   6. 在家裡打開「家裡的網址:SECPORT」（資安中心）：轉到樹莓派。只限從家裡和 VPN 進來的；外面照樣連不到
 #      外網重連時路由器會重建轉送規則，所以 nat-start 也會叫這支（homefw.sh nat，只做這一項）
 # 設定在 /jffs/homefw/conf；清單在 /jffs/homefw/tw.txt、block.txt。清單是空的那一項就不開（避免把家人擋在外面）。
 # 關掉：touch /jffs/homefw/off 再跑一次這支（或 rm /jffs/scripts/homefw.sh 後 service restart_firewall）
@@ -17,8 +17,9 @@ D=/jffs/homefw
 WAN=${WAN:-$(nvram get wan0_pppoe_ifname)}
 [ -n "$WAN" ] || WAN=$(nvram get wan0_ifname)
 
+NATIF="br0 tun2+"  # 家裡、連進家裡 VPN 伺服器的（tun21、tun22）；外面是 $WAN，永遠不在這裡
 nat() {
-  iptables -t nat -D PREROUTING -i br0 -j HC_NAT 2>/dev/null
+  for i in $NATIF; do iptables -t nat -D PREROUTING -i "$i" -j HC_NAT 2>/dev/null; done
   iptables -t nat -F HC_NAT 2>/dev/null; iptables -t nat -X HC_NAT 2>/dev/null
   [ -f $D/off ] && return
   ip=$(nvram get wan0_ipaddr)
@@ -26,7 +27,7 @@ nat() {
   [ -n "$PI" ] && [ -n "$SECPORT" ] || return
   iptables -t nat -N HC_NAT
   iptables -t nat -A HC_NAT -d "$ip" -p tcp --dport "$SECPORT" -j DNAT --to-destination "$PI:$SECPORT"
-  iptables -t nat -I PREROUTING 1 -i br0 -j HC_NAT
+  for i in $NATIF; do iptables -t nat -I PREROUTING 1 -i "$i" -j HC_NAT; done
 }
 nat
 [ "$1" = nat ] && exit 0
