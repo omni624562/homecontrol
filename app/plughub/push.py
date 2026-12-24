@@ -127,16 +127,16 @@ class Push:
         r, s = decode_dss_signature(self._private().sign(f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256())))
         return f"vapid t={head}.{claims}.{b64(r.to_bytes(32, 'big') + s.to_bytes(32, 'big'))}, k={self.public_key()}"
 
-    def request(self, sub: dict[str, Any], payload: dict[str, Any]) -> urllib.request.Request:
+    def request(self, sub: dict[str, Any], payload: dict[str, Any], ttl: int = TTL) -> urllib.request.Request:
         sub = clean(sub)
         body = encrypt(sub, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
         return urllib.request.Request(sub["endpoint"], data=body, method="POST", headers={
-            "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": str(TTL), "Urgency": "high",
+            "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": str(ttl), "Urgency": "high",
             "Authorization": self._vapid(sub["endpoint"])})
 
-    def send(self, sub: dict[str, Any], payload: dict[str, Any]) -> None:
-        """送一則推播（會連到外面，要在背景執行緒跑）。訂閱失效丟 Gone，其他失敗丟 PushError。"""
-        req = self.request(sub, payload)
+    def send(self, sub: dict[str, Any], payload: dict[str, Any], ttl: int = TTL) -> None:
+        """送一則推播（ttl：手機收不到時，推播伺服器幫忙留幾秒；會連到外面，要在背景執行緒跑）。訂閱失效丟 Gone，其他失敗丟 PushError。"""
+        req = self.request(sub, payload, ttl)
         try:
             urllib.request.urlopen(req, timeout=10).read()
         except urllib.error.HTTPError as err:

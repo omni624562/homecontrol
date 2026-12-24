@@ -21,7 +21,7 @@ def real(mod, monkeypatch):  # noqa: F811
 @pytest.fixture
 def phones(mod, monkeypatch, real):  # noqa: F811
     sent = []
-    monkeypatch.setattr(mod, "_push_one", lambda d, p: sent.append((d["name"], p)))
+    monkeypatch.setattr(mod, "_push_one", lambda d, p, ttl: sent.append((d["name"], {**p, "ttl": ttl})))
     monkeypatch.setattr(mod.auth, "devices", [{"id": n, "name": n, "hash": n, "push": {"x": 1}, "push_cats": c, "push_split": True} for n, c in (("爸爸", ["urgent", "other", "sec"]), ("媽媽", ["urgent", "other"]), ("平板", ["family"]))])
 
     def got():
@@ -76,3 +76,20 @@ def test_split_keeps_what_people_got(mod, monkeypatch):  # noqa: F811
     mod._split_sec()
     mod._split_sec()
     assert [d.get("push_cats") for d in ds] == [["urgent", "other", "sec"], ["family"], ["other"], None]
+
+
+def test_important_ones_wait_for_the_phone(mod, phones):  # noqa: F811
+    n = mod.hub.notifier
+    n.sec("x", "x")
+    n.send("⚠️ 關不掉！", "x", "urgent")
+    assert {p["ttl"] for _, p in phones()} == {86400}
+    n.send("垃圾車快到了", "x")
+    r = phones()
+    assert {p["ttl"] for _, p in r} == {7200} and abs(r[0][1]["t"] / 1000 - time.time()) < 5
+
+
+def test_codes_still_expire_quickly(tmp_path):
+    from plughub import push as pm
+    from tests.test_push import Browser
+    p, sub = pm.Push(tmp_path), Browser().sub
+    assert p.request(sub, {}).get_header("Ttl") == "600" and p.request(sub, {}, 86400).get_header("Ttl") == "86400"

@@ -1335,6 +1335,7 @@ PUSH_CATS: dict[str, tuple[str, str]] = {
     "sec": ("資安中心", "攻擊、可疑的裝置、網路監測：盾牌圖示，標題有「資安中心」。最緊急的，開著「緊急」也會收到"),
 }
 SEC_TABS = {"home", "story", "inside", "intel", "fw", "net", "vault", "drill"}
+PUSH_KEEP, PUSH_KEEP_LOW = 86400, 7200  # 手機在休眠、沒訊號時留多久：緊急和資安中心一天，其他（垃圾車、回家…）2 小時，太晚就沒意義。驗證碼照 push.TTL
 PUSH_NEED_VIEW = {"door"}  # 這幾類跟攝影機畫面有關：只有可以看攝影機的裝置才收
 
 
@@ -1347,9 +1348,9 @@ def push_cat(title: str, priority: str, cat: str | None) -> str | None:
     return cat if cat in PUSH_CATS else "other"  # 沒分類的（原本只送 LINE 的）都算「其他通知」
 
 
-def _push_one(device: dict[str, Any], payload: dict[str, Any]) -> None:
+def _push_one(device: dict[str, Any], payload: dict[str, Any], ttl: int) -> None:
     try:
-        push.send(device["push"], payload)
+        push.send(device["push"], payload, ttl)
     except pushmod.Gone:
         device.pop("push", None)  # 訂閱失效（清了瀏覽器資料、移除 App）：清掉，畫面上會顯示沒開
         auth.save()
@@ -1365,6 +1366,8 @@ def _push_fanout(title: str, message: str, priority: str, cat: str | None, link:
     viewers = set(hub.cameras.viewers)
     payload = {"title": title, "body": message[:300], "url": link or "/", "tag": f"{cat}:{title[:40]}",
                "actions": [{"action": "open", "title": "看錄影" if link and "/clip/" in link else "打開"}]}
+    payload["t"] = round(time.time() * 1000)  # 晚一點才到的，也看得出是什麼時候的事
+    ttl = PUSH_KEEP if cat in ("urgent", "sec") else PUSH_KEEP_LOW
     want = {cat}
     if cat == "sec":  # 點了開資安中心的那一頁；在外面打不開，就開家庭中控的說明頁
         payload.update(url="/#security", sec=f"#{link if link in SEC_TABS else 'story'}", actions=[{"action": "open", "title": "打開資安中心"}])
@@ -1374,7 +1377,7 @@ def _push_fanout(title: str, message: str, priority: str, cat: str | None, link:
             continue
         if cat in PUSH_NEED_VIEW and not (_same(d["id"]) & viewers):
             continue
-        threading.Thread(target=_push_one, args=(d, payload), daemon=True).start()
+        threading.Thread(target=_push_one, args=(d, payload, ttl), daemon=True).start()
 
 
 def _split_sec() -> None:
