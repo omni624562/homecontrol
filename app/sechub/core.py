@@ -305,6 +305,14 @@ class Core:
             await asyncio.to_thread(self.bridge.notify, "演習有沒過的", f"{'、'.join(bad)}。到資安中心「練習」看是哪裡。", "high", "drill")
         return r
 
+    def close_story(self, m: dict[str, Any], on: bool, now: float) -> None:
+        """整件結案（或重新打開）。結案時，別的頁面上同一件事也一起記成處理好了。"""
+        self.story.close(m, on, now)
+        if m["side"] == "in" and on:
+            names = {m["who"], *(k for k, v in self.machines.alias().items() if v == m["who"])}  # 同一台在家庭中控的名字
+            self.machines.ack_range(m["who"], m["t"], m["last"])
+            self.habits.ack_range(names, m["t"], m["last"])
+
     # ---- 事件（串起來看）----
     def attackers(self, now: float, days: int = storymod.DAYS) -> dict[str, str]:
         """真的動手過的外面 IP → 做了什麼（只是敲門、看一眼的不算：雲端主機的 IP 常換人用）。"""

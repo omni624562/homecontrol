@@ -288,9 +288,7 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             raise HTTPException(503, f"現在串不起來：{err}") from err
         if not m:
             raise HTTPException(404, "找不到這一件，重新整理再試")
-        core.story.close(m, bool(body.get("on", True)), time.time())
-        if m["side"] == "in" and body.get("on", True):
-            core.machines.ack_range(m["who"], m["t"], m["last"])
+        core.close_story(m, bool(body.get("on", True)), time.time())
         core.note("事件處理好了" if body.get("on", True) else "事件重新打開", key=key)
         return await stories()
 
