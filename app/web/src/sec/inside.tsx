@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Dev } from "@/sec/entity";
 import { hhmm } from "@/sec/time";
 
 // 家裡的誘餌（後端 sechub/inside.py、容器 lure）：假的 NAS，有人碰就知道是哪一台
@@ -50,7 +51,7 @@ export function InsideView() {
             {d.devices.map((x) => (
               <li key={x.who} className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3", x.logins > 0 && "bg-red-50 dark:bg-red-500/10")}>
                 <div className="min-w-0 flex-1 basis-60">
-                  <p className="font-medium">{x.name}{x.name !== x.ip && <span className="ml-2 font-mono text-[13px] font-normal text-muted-foreground">{x.ip}</span>}</p>
+                  <p className="font-medium"><Dev name={x.name} />{x.name !== x.ip && <span className="ml-2 font-mono text-[13px] font-normal text-muted-foreground">{x.ip}</span>}</p>
                   <p className="text-sm text-muted-foreground">{x.ports.map((p) => `${p.label || "埠"} ${p.port}`).join("、")}・{x.n} 次・最近 {hhmm(x.last)}</p>
                   {x.logins > 0 && <p className="text-sm font-semibold text-red-700 dark:text-red-400">想登入 {x.logins} 次{x.users.some(Boolean) && `，帳號：${x.users.filter(Boolean).join("、")}`}</p>}
                 </div>

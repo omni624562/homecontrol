@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { More, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Ip } from "@/sec/entity";
 
 // 安全頁 →「攻擊情報」：路由器的敲門紀錄＋誘餌（假的 SSH／Telnet／網頁），每週 Claude 寫一份報告（後端 plughub/intel.py）
 const GuardMap = lazy(() => import("@/components/guard-map"));
@@ -91,7 +92,7 @@ function WhoBox({ who }: { who: Who[] }) {
                 <ul className="divide-y border-t bg-muted/30">
                   {w.top.map((t) => (
                     <li key={t.ip} className="px-4 py-2.5 text-sm sm:px-5">
-                      <span className="font-mono text-[13px]">{t.ip}</span>
+                      <Ip ip={t.ip} />
                       <span className="ml-2 text-xs text-muted-foreground">{[SURE[t.sure] && `${SURE[t.sure]}${name}`, t.country, t.org].filter(Boolean).join("・")}</span>
                       <span className="block leading-relaxed">{t.why.join("；")}</span>
                     </li>
@@ -238,12 +239,12 @@ export function IntelView() {
           {s.top.length ? (
             <More items={s.top} n={5} what="個" render={(t) => (
               <li key={t.ip} className="flex items-center gap-3 px-4 py-2 text-sm sm:px-5">
-                <span className="min-w-0 flex-1"><span className="block font-mono text-[13px]">{t.ip}</span>
+                <span className="min-w-0 flex-1"><Ip ip={t.ip} className="block" />
                   <span className="block truncate text-xs text-muted-foreground">{[t.who && t.who !== "unknown" && `像${WHO[t.who][0]}`, t.country, t.org, ...t.tags.map((x) => TAG[x] || x)].filter(Boolean).join("・")}</span></span>
               </li>
             )} />
           ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">還沒有資料</p>}
-          {s.taiwan.length > 0 && <p className="border-t px-4 py-3 text-sm sm:px-5">台灣的來源：<span className="font-mono text-[13px]">{s.taiwan.slice(0, 6).join("、")}</span></p>}
+          {s.taiwan.length > 0 && <p className="border-t px-4 py-3 text-sm sm:px-5">台灣的來源：<span className="inline-flex flex-wrap gap-x-3">{s.taiwan.slice(0, 6).map((ip) => <Ip key={ip} ip={ip} />)}</span></p>}
         </Box>
       </div>
 

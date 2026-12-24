@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 
+from plughub import attacker
 from plughub import intel as intelmod
 from plughub import routerfw as routerfwmod
 from plughub.dnsflow import COUNTRY, classify
@@ -25,7 +26,7 @@ from plughub.geoip import Asn, Geo
 from . import habits as habitsmod
 from . import kev as kevmod
 from .bridge import Bridge, BridgeError
-from . import checkup
+from . import checkup, risk, tactics
 from . import versions as vermod
 from . import story as storymod
 from . import drill as drillmod
@@ -83,6 +84,7 @@ class Core:
         self._geo_at = time.time()
         self.router_key = router_key
         self.started = time.time()
+        self._an: tuple[float, dict[str, Any]] = (0.0, {})
         self.nvd_gap = 7.0
 
     # ---- 家裡的狀況（家庭中控給的）----
@@ -330,6 +332,151 @@ class Core:
                 SUM(kind='mcp' AND method LIKE 'tools/call%'), MIN(CASE WHEN kind IN ('shell','cmd') THEN t END) FROM decoy WHERE t >= ? GROUP BY ip""", (since,)).fetchall()
         return {r[0]: dict(zip(("first", "last", "logins", "shells", "cmds", "relays", "reqs", "mcp", "in"), r[1:])) for r in rows}
 
+    # ---- 攻擊分析、風險（tactics.py、risk.py）----
+    def analysis(self, now: float) -> dict[str, Any]:
+        """最近 14 天，外面每個來源在誘餌做過的事（5 分鐘整理一次）：{"acts", "actor", "days", "research", "last", "blocked"}。"""
+        if now - self._an[0] < 300 and self._an[1]:
+            return self._an[1]
+        since, skip = now - storymod.DAYS * 86400, self.skip()
+        with self.intel._lock:
+            rows = self.intel.db.execute("SELECT t, ip, kind, body, method, ua, path FROM decoy WHERE t >= ? AND kind IN ('login','shell','cmd','request','raw','relay','mcp') ORDER BY t", (since,)).fetchall()
+        acts: dict[str, dict[str, Any]] = {}
+        days: dict[str, set[int]] = {}
+        last: dict[str, float] = {}
+        research: set[str] = set()
+        evs = []
+        for t, ip, kind, body, method, ua, path in rows:
+            if ip in skip:
+                continue
+            a = acts.setdefault(ip, tactics.empty())
+            days.setdefault(ip, set()).add(int((t + 8 * 3600) // 86400))
+            last[ip] = t
+            if kind == "login":
+                a["logins"] += 1
+            elif kind == "shell":
+                a["shells"] += 1
+            elif kind == "cmd" and body:
+                a["cmds"][body[:300]] += 1
+            elif kind in ("request", "raw"):
+                if path or method:
+                    a["paths"][(method or "", (path or "")[:200])] += 1
+                if ua and attacker.SCANNER.search(ua):
+                    research.add(ip)
+            elif kind == "relay" and body:
+                a["relays"][body[:80]] += 1
+            elif kind == "mcp":
+                a["calls"] += 1
+                a["tools"] += (method or "").startswith("tools/call")
+            evs.append((ip, {"t": t, "kind": kind, "body": body, "method": method, "ua": ua}))
+        s = self.fw.s
+        nets = [(ipaddress.IPv4Network(n, strict=False), why) for group, why in ((s.get("manual") or {}, "你自己封鎖的網段"), (s.get("nets24") or [], "好幾個攻擊者來自的整段"), (s.get("spam") or [], "Spamhaus（犯罪集團控制的網段）"))
+                for n in group]
+        listed = {ip: routerfwmod.FEEDS[k][1] for k in reversed(list(routerfwmod.FEEDS)) for ip in (s.get("feeds") or {}).get(k, {}).get("ips", [])}
+        listed.update({ip: "掉進陷阱的攻擊者" for ip in self.ctx.get("attack") or []})
+        listed.update({ip: "Claude 判定在攻擊家裡的來源" for ip in s.get("ai_block") or {}})
+        allow = set(s.get("ai_allow") or [])
+        memo: dict[str, str | None] = {}
+
+        def blocked(ip: str) -> str | None:
+            """路由器現在有沒有封這個來源；有的話回傳是哪一份清單（跟 routerfw.which 同一套說法，清單先整理好才快）。"""
+            if ip not in memo:
+                try:
+                    a = ipaddress.IPv4Address(ip)
+                    memo[ip] = None if ip in allow else next((why for n, why in nets if a in n), None) or listed.get(ip)
+                except ValueError:
+                    memo[ip] = None
+            return memo[ip]
+        self._an = (now, {"acts": acts, "actor": attacker.label(evs), "days": days, "research": research, "last": last, "blocked": blocked})
+        return self._an[1]
+
+    def attack_summary(self, now: float, days: int = 7) -> dict[str, Any]:
+        """這幾天外面的來源：每一步有幾個做過、用了哪些手法、想做什麼。"""
+        src, since = self.story_sources(now), now - days * 86400
+        last = self.analysis(now)["last"]
+        ips = [ip for ip in src["an"] if last.get(ip, 0) >= since]
+        with self.intel._lock:
+            knocked = self.intel.db.execute("SELECT COUNT(DISTINCT ip) FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchone()[0]
+        tech: dict[str, dict[str, Any]] = {}
+        goal: Counter[str] = Counter()
+        for ip in ips:
+            an = src["an"][ip]
+            goal[an["intent"][0] if an["intent"] else ""] += 1
+            for t in an["tech"]:
+                x = tech.setdefault(t["id"], {"id": t["id"], "stage": t["stage"], "name": t["name"], "ips": 0, "n": 0, "top": [], "eg": t["eg"]})
+                x["ips"] += 1
+                x["n"] += t["n"]
+                x["top"].append((t["n"], ip))
+        for x in tech.values():
+            x["top"] = [ip for _n, ip in sorted(x["top"], reverse=True)[:6]]
+        return {"days": days, "sources": len(ips), "funnel": tactics.funnel([src["an"][ip] for ip in ips], knocked),
+                "tech": sorted(tech.values(), key=lambda x: (-x["stage"], -x["ips"])),
+                "goal": [{"label": tactics.INTENT[k] if k else "只是掃描、猜密碼", "ips": n} for k, n in goal.most_common()], "stages": tactics.STAGES}
+
+    def entity_ip(self, ip: str, now: float) -> dict[str, Any]:
+        """一個外面的來源：是誰、做過什麼、封了沒、跟哪些事有關。"""
+        src, base = self.story_sources(now), self.analysis(now)
+        an = src["an"].get(ip) or tactics.analyze({**tactics.empty(), "knocks": (src["knock"].get(ip) or {}).get("ports", 0)})
+        self._fresh_geo()
+        geo, org = self.geo.lookup(ip) or {}, self.asn.lookup(ip) or {}
+        mine = [m for m in self.stories(now) if ip in m.get("ips", ())]
+        with self.intel._lock:
+            ports = [r[0] for r in self.intel.db.execute("SELECT DISTINCT port FROM knock WHERE ip = ? AND day >= ? ORDER BY port LIMIT 40", (ip, time.strftime("%Y-%m-%d", time.localtime(now - storymod.DAYS * 86400))))]
+            pairs = [f"{u or ''} / {p or ''}" for u, p in self.intel.db.execute("SELECT usr, pw FROM decoy WHERE ip = ? AND kind = 'login' GROUP BY usr, pw ORDER BY COUNT(*) DESC LIMIT 5", (ip,))]
+        door = src["door"].get(ip)
+        return {"kind": "ip", "ip": ip, "country": COUNTRY.get(geo.get("country"), geo.get("country")), "city": geo.get("city"), "org": org.get("org"),
+                "tags": [routerfwmod.FEEDS[k][1] if k in routerfwmod.FEEDS else "Claude 判定" for k in self._tags()(ip)], "blocked": base["blocked"](ip),
+                "can_block": bool(self.router) and routerfwmod.can_block(ip, self.family(), self.ours()), "actor": base["actor"].get(ip), "days": len(base["days"].get(ip) or ()),
+                "last": base["last"].get(ip), "research": ip in base["research"],
+                "an": {"stage": an["stage"], "reached": an["reached"], "intent": [tactics.INTENT[k] for k in an["intent"]], "tech": [{k: t[k] for k in ("id", "stage", "text", "n", "eg")} for t in an["tech"]]},
+                "knock": ports, "pairs": pairs, "door": {"n": sum(door["kinds"].values()), "paths": door["paths"][:6]} if door else None,
+                "stories": [{k: m[k] for k in ("key", "who", "title", "open", "last", "n_ips")} | {"word": m["risk"]["word"], "score": m["risk"]["score"]} for m in mine],
+                "peers": [x for m in mine for x in m["ips"] if x != ip][:12], "linked": sorted({ln["name"] for ln in src["links"] if ln["ip"] == ip})}
+
+    def entity_dev(self, name: str, now: float) -> dict[str, Any] | None:
+        """家裡的一台裝置：跟它有關的事、弱點、版本、平常的習慣，放在一起看。"""
+        alias = self.machines.alias()
+        names = {name, *(k for k, v in alias.items() if v == name)}
+        dev = next((d for d in self.ctx.get("devs") or [] if d.get("name") in names or storymod._who(d.get("name") or "") == name), None)
+        machine = next((m for m in self.machines.status(now) if m["name"] == name), None)
+        mine = [m for m in self.stories(now) if m["side"] == "in" and m["who"] == name]
+        kev = self.kev_status()
+        host = [h for h in kev["hosts"] if h["name"] == name or (h.get("model") and (h["model"] in name or (name == "路由器" and h["model"].startswith(("RT-", "GT-", "TUF")))))
+                or (dev and h.get("mac") and h.get("mac") == dev.get("mac"))]
+        if not dev and not machine and not mine and not host:
+            return None
+        habit = next((m for m in self.habits.status(self.ctx.get("devs") or [], now)["machines"] if dev and m["mac"] == dev.get("mac")), None)
+        lure = next((d for d in self.inside.status(now)["devices"] if d["name"] in names), None)
+        hits = [h for h in self.fw.s.get("hits") or [] if self._hit_name(h) == name]
+        return {"kind": "dev", "name": name, "aka": sorted(names - {name}), "ip": (dev or {}).get("ip") or (self.machines.ip(machine["id"]) if machine else None), "vendor": (dev or {}).get("vendor"),
+                "type": habitsmod.KINDS.get(habitsmod.kind_of(dev) or "") if dev else None, "personal": bool((dev or {}).get("personal")),
+                "stories": [{k: m[k] for k in ("key", "who", "title", "open", "last")} | {"word": m["risk"]["word"], "score": m["risk"]["score"]} for m in mine],
+                "weak": self.weak_spots(now).get(name) or [],
+                "machine": {"at": machine["at"], "late": machine["late"], "os": machine["os"], "ver": machine["facts"].get("ver"), "checkup": [{k: t[k] for k in ("title", "level", "keep")} for t in machine["checkup"]]} if machine else None,
+                "versions": [{k: h.get(k) for k in ("text", "new", "src")} for h in host],
+                "vulns": [{"id": i["id"], **w} for i in kev["gear"] if not i["done"] for w in i.get("where") or [] if w["name"] in {h["name"] for h in host} | {name} and w["state"] != "fixed"],
+                "habits": {"sites": len(habit["sites"]), "orgs": len(habit["orgs"]), "learning": habit["learning"], "up_day": habit["up_day"]} if habit else None,
+                "lure": {"n": lure["n"], "logins": lure["logins"], "last": lure["last"]} if lure else None,
+                "hits": {"n": len(hits), "last": max(h["t"] for h in hits)} if hits else None}
+
+    def own_gear(self) -> dict[str, str]:
+        """家裡有的、攻擊者會專門找的設備：tactics 的代號 → 名稱。"""
+        text = " ".join(f"{d.get('name') or ''} {d.get('vendor') or ''}" for d in self.ctx.get("devs") or []).lower() + " " + " ".join(self.ctx.get("models") or []).lower()
+        return {k: name for k, name, words in (("asus-router", "ASUS 路由器", ("rt-a", "rt-b", "asus")), ("synology-nas", "Synology NAS", ("synology",)), ("foscam-camera", "Foscam 攝影機", ("foscam",)))
+                if any(w in text for w in words)}
+
+    def weak_spots(self, now: float) -> dict[str, list[str]]:
+        """每台本來就有的弱點（健檢裡要改的、還沒補的漏洞）：出事的時候，這台比較危險。"""
+        out: dict[str, list[str]] = {}
+        for m in self.machines.status(now):
+            for t in m["checkup"]:
+                if t["level"] != "low" and not t["keep"]:
+                    out.setdefault(m["name"], []).append(t["title"])
+        for i in self.kev_status()["gear"]:
+            for w in i.get("where") or []:
+                if w["state"] == "open" and not i["done"]:
+                    out.setdefault(w["name"], []).append(f"{i['id']} 還沒修")
+        return out
+
     def story_sources(self, now: float) -> dict[str, Any]:
         since = now - storymod.DAYS * 86400
         with self.intel._lock:
@@ -358,25 +505,39 @@ class Core:
         st = storymod._step
         for d in self.inside.status(now)["devices"]:
             what = f"想登入假的 NAS {d['logins']} 次" if d["logins"] else f"碰了假的 NAS（{'、'.join(PORTS.get(p['port'], str(p['port'])) for p in d['ports'][:4])}）"
-            inside.append((d["name"], st(d["first"], "家裡的誘餌", what, "high" if d["logins"] or len(d["ports"]) >= MANY_PORTS else "mid", done=d["quiet"] and not d["logins"], end=d["last"])))
+            sign = "lure_login" if d["logins"] else "lure_scan" if len(d["ports"]) >= MANY_PORTS else "lure_touch"
+            inside.append((d["name"], st(d["first"], "家裡的誘餌", what, "high" if d["logins"] or len(d["ports"]) >= MANY_PORTS else "mid", done=d["quiet"] and not d["logins"], end=d["last"], sign=sign)))
         for e in self.habits.s["events"]:
             text = {"site": f"第一次連到 {e.get('site')}", "org": f"第一次連到 {e.get('org')}（{e.get('port')} 埠）", "port": f"往外連 {e.get('ip')} 的 {e.get('port')} 埠：{e.get('why')}",
                     "upload": f"一天往外傳了 {e.get('mb')} MB，平常最多 {e.get('usual')} MB"}[e["what"]]
             for n in e["names"][:5]:
-                inside.append((n, st(e["t"], "機器的習慣", text, "high" if e["what"] == "port" else "mid", done=bool(e.get("ok")))))
+                inside.append((n, st(e["t"], "機器的習慣", text, "high" if e["what"] == "port" else "mid", done=bool(e.get("ok")), sign={"port": "port", "upload": "upload"}.get(e["what"], "new_place"))))
         allow = set(self.fw.s.get("ai_allow") or {})
         hits: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for h in self.fw.s.get("hits") or []:
             hits.setdefault((self._hit_name(h), h["what"]), []).append(h)
         for (n, what), hs in hits.items():
             dst = "、".join(dict.fromkeys(h["dst"] for h in hs))[:60]
-            inside.append((n, st(min(h["t"] for h in hs), "路由器", f"想連{'封鎖清單裡的' if what == 'out' else '不准的埠：'} {dst}，擋下 {len(hs)} 次", "mid", done=all(h["dst"] in allow for h in hs), end=max(h["t"] for h in hs))))
+            inside.append((n, st(min(h["t"] for h in hs), "路由器", f"想連{'封鎖清單裡的' if what == 'out' else '不准的埠：'} {dst}，擋下 {len(hs)} 次", "mid", done=all(h["dst"] in allow for h in hs), end=max(h["t"] for h in hs), sign="block_out" if what == "out" else "jet_port")))
         for n, e in self.machines.events(since):
-            inside.append((n, st(e["t"], "電腦回報", e["text"] + ("（已經好了）" if e.get("gone") else ""), e["level"], done=bool(e.get("ok") or e.get("gone")))))
+            inside.append((n, st(e["t"], "電腦回報", e["text"] + ("（已經好了）" if e.get("gone") else ""), e["level"], done=bool(e.get("ok") or e.get("gone")), sign=risk.machine_sign(e))))
         code, raw = self.bridge.raw("GET", "/api/secwatch", None, 30)
         sw = json.loads(raw) if code == 200 else {}
+        base = self.analysis(now)
+        if "an" not in base:  # 跟著上面那份一起留 5 分鐘：入口（真的 App）和敲門記到的也算進去
+            acts = dict(base["acts"])
+            for ip, d in door.items():
+                acts[ip] = {**(acts.get(ip) or tactics.empty()), "door": d["kinds"], "door_paths": d["paths"]}
+                base["last"][ip] = max(base["last"].get(ip, 0), d["last"])
+            for ip in acts:
+                if ip in knock:
+                    acts[ip] = {**acts[ip], "knocks": knock[ip]["ports"]}
+            base["all"], base["an"] = acts, {ip: tactics.analyze(a) for ip, a in acts.items()}
+        acts = base["all"]
         return {"alias": self.machines.alias(), "findings": [*(sw.get("findings") or []), *(sw.get("background") or [])], "decoy": {ip: d for ip, d in self._decoy_by_ip(since).items() if ip not in skip}, "door": door,
                 "knock": {ip: k for ip, k in knock.items() if ip not in skip}, "blocks": blocks, "inside": inside, "links": self.story.s["links"],
+                "acts": acts, "an": base["an"], "actor": base["actor"], "days": base["days"], "research": base["research"], "blocked": base["blocked"],
+                "own": self.own_gear(), "weak": self.weak_spots(now),
                 "names": sorted({d["name"] for d in self.ctx.get("devs") or [] if d.get("name")}, key=len, reverse=True)}
 
     def stories(self, now: float | None = None, fresh: bool = False) -> list[dict[str, Any]]:
@@ -688,7 +849,7 @@ class Core:
         except (BridgeError, ValueError):
             todo = []
         if todo:
-            alerts[:0] = [{"tab": "story", "text": f"{m['who']}：{m['title']}"} for m in todo[:4]]
+            alerts[:0] = [{"tab": "story", "text": f"{m['who']}：{m['title']}", "word": m["risk"]["word"], "level": m["level"], "why": (m["risk"]["why"] or [{}])[0].get("text"), "key": m["key"]} for m in todo[:4]]
         if who.get("agent") or who.get("hybrid"):
             alerts.append({"tab": "intel", "text": f"有 {who.get('agent', 0) + who.get('hybrid', 0)} 個來源像 AI agent"})
         if who.get("person"):
