@@ -52,6 +52,84 @@ def test_pcontrols_counts_and_spikes():
     assert sw.pc_spikes({"2026-12-03": {"a": 1}, "2026-12-04": {"a": 900}}, "2026-12-04") == []  # 紀錄不夠
 
 
+def test_pcontrols_same_device_by_ip_or_mac():
+    """路由器重開防火牆後，同一台從 IP 的規則換成 MAC 的規則：要算在同一台，不是一台「平常 0 次」的新裝置。"""
+    ident = lambda k: {"10.0.2.88": "68:ff:7b:91:ca:b6"}.get(k, k)  # noqa: E731
+    s: dict = {}
+    sw.pc_add(s, {"10.0.2.88": 1000}, "2026-12-01", ident)
+    sw.pc_add(s, {"10.0.2.88": 1500}, "2026-12-01", ident)
+    assert s["days"]["2026-12-01"] == {"68:ff:7b:91:ca:b6": 500}
+    sw.pc_add(s, {"68:ff:7b:91:ca:b6": 120}, "2026-12-01", ident)  # 換成 MAC 的規則：新規則從 0 數起，120 全算
+    assert s["days"]["2026-12-01"] == {"68:ff:7b:91:ca:b6": 620} and "10.0.2.88" not in s["last"]
+    sw.pc_add(s, {"10.0.2.88": 2000}, "2026-12-01", ident)  # 又換回 IP：舊的累計數不能拿來減
+    assert s["days"]["2026-12-01"]["68:ff:7b:91:ca:b6"] == 2620
+    sw.pc_add(s, {}, "2026-12-01", ident)  # 沒讀到東西：什麼都不動
+    assert s["last"] == {"10.0.2.88": 2000}
+    sw.pc_add(s, {"10.0.2.88": 2100, "10.0.2.9": 7000}, "2026-12-01", ident)  # 真的第一次看到的：只記起點
+    assert s["days"]["2026-12-01"] == {"68:ff:7b:91:ca:b6": 2720, "10.0.2.9": 0}
+    old = {"days": {f"2026-12-{d:02d}": {"10.0.2.88": 4500} for d in range(10, 17)}}
+    old["days"]["2026-12-16"]["68:ff:7b:91:ca:b6"] = 150
+    old["days"]["2026-12-17"] = {"10.0.2.88": 0, "68:ff:7b:91:ca:b6": 370}
+    assert sw.pc_spikes(old["days"], "2026-12-17") == [("68:ff:7b:91:ca:b6", 370, 0)]  # 分開記就會誤報
+    assert sw.pc_rekey(old, ident) and not sw.pc_rekey(old, ident)
+    assert old["days"]["2026-12-16"] == {"68:ff:7b:91:ca:b6": 4650} and sw.pc_spikes(old["days"], "2026-12-17") == []
+
+
+def test_pcontrols_recheck_fixes_old_false_alarm(tmp_path):
+    """合併以後回頭看：那天其實沒變多的「一直想上網」改成誤報、每天總結加更正並重做；真的變多的、家人標過的不動。"""
+    import time
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+
+    mac = "68:ff:7b:91:ca:b6"
+    plug = SimpleNamespace(host="10.0.2.88", device_key=mac.upper())
+    (tmp_path / "dnsflows.json").write_text('{"devices": {"10.0.2.88": {"top": [["tplinkcloud.com", 9, 9, null], ["ntp.org", 2, 0, "1.2.3.4"]]}}}', "utf-8")
+
+    class Router:
+        configured, clients = True, {}
+        out = ""
+
+        async def run_cmd(self, cmd):
+            return self.out
+
+        def canon(self, m):
+            return m.upper()
+
+        def name_of(self, m):
+            return "TP-LINK"
+
+    hub = SimpleNamespace(store=SimpleNamespace(dir=tmp_path, data={}, save=lambda: None), notifier=None, router=Router(), plugs={"p": plug},
+                          netwatch=SimpleNamespace(ip_names=lambda: {}, ip_macs=lambda history=False: {}), name=lambda p: "桌上插座")
+    w = sw.SecWatch(hub, tmp_path)
+    w.where = lambda k: None
+    assert w._dev_name(mac) == "桌上插座" and w._dev_name("10.0.2.88") == "桌上插座" and w._pc_ident("10.0.2.88") == mac
+    today = date.today()
+    day = lambda n: (today - timedelta(days=n)).isoformat()  # noqa: E731
+    w.s["pc"] = {"last": {"10.0.2.88": 100, mac: 370}, "days": {**{day(n): {"10.0.2.88": 4500} for n in range(1, 9)}, day(0): {"10.0.2.88": 0, mac: 370}}}
+    now = round(time.time())
+    w.s["findings"] = [{"t": now, "kind": "callout", "title": "TP-LINK 今天一直想上網", "detail": "被路由器擋掉 370 次，平常一天大約 0 次。"},
+                       {"t": now, "kind": "callout", "title": "X 今天一直想上網", "detail": "家人看過", "mark": {"v": "real", "by": "user", "t": now}},
+                       {"t": now, "kind": "daily", "title": "每天總結：有不尋常的地方", "detail": "家裡的裝置被擋了 370 次"}]
+    w.s["daily"] = {"day": day(0), "at": now, "unusual": True, "text": "家裡的裝置被擋了 370 次"}
+    hub.router.out = "    200    9000 DROP       all  --  br0    *       10.0.2.88            0.0.0.0/0\n"
+    import asyncio
+    asyncio.run(w._pcontrols())
+    a, b, c = w.s["findings"][:3]
+    assert a["title"] == "誤報：TP-LINK 今天一直想上網" and a["mark"] == {"v": "false", "by": "auto", "t": a["mark"]["t"]} and a["bg"] and "跟平常一樣" in a["detail"]
+    assert b["title"] == "X 今天一直想上網" and b["mark"]["v"] == "real"
+    assert c["detail"].endswith(sw.PC_FALSE_DAILY) and w.s["daily"]["day"] is None and w.s["daily"]["unusual"] is False
+    assert w.s["pc"]["days"][day(0)] == {mac: 470} and w.s["pc"]["last"] == {"10.0.2.88": 200} and len(w.s["findings"]) == 3
+    asyncio.run(w._pcontrols())  # 再跑一次：不會重複更正
+    assert c["detail"].count("更正") == 1
+    # 真的變多：記一筆，寫出它在找什麼
+    hub.router.out = "  30000  999000 DROP       all  --  br0    *       10.0.2.88            0.0.0.0/0\n"
+    asyncio.run(w._pcontrols())
+    f = w.s["findings"][-1]
+    assert f["title"] == "桌上插座 今天一直想上網" and "tplinkcloud.com、ntp.org" in f["detail"] and "平常一天大約 4500 次" in f["detail"]
+    asyncio.run(w._pcontrols())
+    assert not w.s["findings"][-1]["title"].startswith("誤報")  # 真的那一筆不會被改掉
+
+
 def test_night_entries():
     t = ts("2026-12-07 02:10")
     now = t + 3600
