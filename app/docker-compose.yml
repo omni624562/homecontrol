@@ -46,8 +46,11 @@ services:
     tmpfs: ["/tmp:size=16m,mode=1777"]
     environment:
       - TZ=Asia/Taipei
+      - SEC_KEY_DIR=/key
     volumes:
       - ./secdata:/data
+      # 證據封條的金鑰：只有資安中心掛得到（secdata 家庭中控也讀得到，金鑰不能放那裡）
+      - ./seckey:/key
       - ./secbridge:/bridge:ro
       - ./data/decoy:/decoy:ro
       - ./luredata:/lure:ro

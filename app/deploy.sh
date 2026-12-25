@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 PLUGHUB_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 export PLUGHUB_VERSION
 echo "版本：$PLUGHUB_VERSION"
+# 資安中心放金鑰的資料夾：要先自己建（讓 docker 建會變成 root 的，資安中心寫不進去）
+mkdir -p seckey && chmod 700 seckey
 docker compose up -d --build "$@"
 # 每次建置都會留下舊的映像和建置快取，不清的話幾十次之後硬碟就滿了（2026-11-29 塞滿過 48 GB）
 docker image prune -f >/dev/null 2>&1 || true

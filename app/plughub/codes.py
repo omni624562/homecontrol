@@ -36,7 +36,7 @@ class OneTimeCodes:
     def new(self, key: str = "") -> str:
         code = f"{secrets.randbelow(10 ** self.digits):0{self.digits}d}"
         self._codes[key] = (_hash(code), self.clock() + self.ttl)
-        self._fails.pop(key, None)
+        # 輸錯的次數不歸零（隔超過 ttl 才重算）：不然一直要新的碼就可以一直猜，永遠不會被鎖
         return code
 
     def left(self, key: str = "") -> int:
