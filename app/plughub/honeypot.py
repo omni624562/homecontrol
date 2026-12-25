@@ -1,4 +1,4 @@
-"""陷阱：從外面直接敲 IP（不是用家裡網址）的訪客，送進假網站，記下他們做了什麼。真的 App 他們看不到。
+"""陷阱（畫面和通知上叫「App 的誘餌」）：從外面直接敲 IP（不是用家裡網址）的訪客，送進假網站，記下他們做了什麼。真的 App 他們看不到。
 
 - 換門：外面來、Host 不是家裡網址的 → 進陷阱；用網址來的（家人）照常到真的 App
 - 假門：Fortinet VPN、路由器（LuCI）登入頁、外洩的 .env / .git/config、AI 工具連接口；記下他們打的帳號密碼
@@ -311,7 +311,7 @@ class Trap:
             self.on_visit(ip, kind, path)
         if self.on_find:
             for h in hits:
-                self.on_find("canary", h["tok"], "有人拿陷阱裡的假密碼回來用",
+                self.on_find("canary", h["tok"], "有人拿誘餌裡的假密碼回來用",
                              f"{ip} 用了 {time.strftime('%m/%d %H:%M', time.localtime(h['t']))} 給 {h['ip']} 的假密碼（{h['path']}），是同一夥人" +
                              ("，而且換了 IP" if h["ip"] != ip else ""), ip)
             for u in urls:

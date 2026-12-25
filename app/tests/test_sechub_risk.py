@@ -128,6 +128,7 @@ def test_story_groups_ranks_and_folds():
     gang, rest = ms
     assert gang["ips"] == [PEER, BAD] and gang["n_ips"] == 2 and "2 個 IP" in gang["who"] and gang["title"] == "想挖礦、想控制這台機器，做到「留後門」"
     assert not gang["open"] and gang["risk"]["level"] == "low" and gang["an"]["blocked"] == 1 and gang["an"]["actor"]["type"] == "batch" and "只碰到誘餌" in gang["result"]
+    assert [m["need"] for m in ms] == ["none", "none"] and all(m["result"].endswith("不用處理。") for m in ms)  # 沒有打開的：一律「不用處理」
     assert rest["key"] == "out:plain" and rest["n_ips"] == 3 and "另外 3 個來源" == rest["who"] and "猜了" in rest["steps"][0]["text"]  # 普通的合成一列，排最後
 
 
@@ -137,6 +138,7 @@ def test_story_opens_when_risk_is_not_low():
     out = next(m for m in ms if m["side"] == "out" and BAD in m["ips"])
     home = next(m for m in ms if m["side"] == "in")
     assert out["open"] and out["level"] == "high" and "廚燈" in out["result"] and out["an"]["linked"] == ["廚燈"]
+    assert out["need"] == "do" and "要處理：先把那台斷網" in out["result"] and home["need"] == "do" and home["result"].startswith("要處理：")  # 只有你能動手的：要處理
     assert home["open"] and home["risk"]["score"] == 65 and home["steps"][0]["ip"] == BAD and ms[0] is out  # 分數高的排前面
     weak = st.build(world(inside=[("NAS", st._step(NOW - 9, "家裡的誘餌", "想登入", "high", sign="lure_login"))], weak={"NAS": ["CVE-1 還沒修"]}), [], NOW)[0]
     assert weak["side"] == "in" and weak["risk"]["level"] == "high" and [w["pts"] for w in weak["risk"]["why"]] == [55, 8, 8]
@@ -149,8 +151,17 @@ def test_old_medium_risk_is_history():
         s = src(door={BAD: {"first": t, "last": t, "kinds": Counter({"trap": 3}), "paths": ["/Main_Login.asp"]}}, acts=a, an={BAD: tc.analyze(a[BAD])}, own={"asus-router": "ASUS 路由器"})
         return st.build(s, [], NOW)[0]
     new, old = at(3600), at(9 * 86400)
-    assert new["open"] and new["risk"]["score"] == 45 and new["an"]["own"] == ["ASUS 路由器"] and "確認它是最新版" in new["result"]
-    assert not old["open"] and old["risk"]["score"] == 35  # 很久以前、之後沒再來：留著看，不再請你處理
+    assert new["open"] and new["risk"]["score"] == 45 and new["an"]["own"] == ["ASUS 路由器"] and "確認它是最新版" in new["result"] and new["need"] == "do"
+    assert not old["open"] and old["risk"]["score"] == 35 and old["need"] == "none"  # 很久以前、之後沒再來：留著看，不再請你處理
+
+
+def test_need_is_one_of_three_and_follows_open():
+    """要不要你動手只有三句（要處理／看一下／不用處理）：打開的才會是前兩句，結論那一句裡一定有同一句話；要處理的排最前面。"""
+    ms = st.build(world(links=[{"t": NOW - 60, "mac": "AA", "name": "廚燈", "ip": BAD, "port": 443, "did": "猜過密碼"}]), [], NOW)
+    assert all(m["need"] in st.NEED for m in ms) and all((m["need"] != "none") == m["open"] for m in ms)
+    assert all(st.NEED[m["need"]] in m["result"] for m in ms)
+    order = [list(st.NEED).index(m["need"]) for m in ms]
+    assert order == sorted(order)
 
 
 @pytest.fixture
@@ -179,7 +190,7 @@ def test_api_analysis_and_entities(live):
     m = next(m for m in c.get("/api/stories").json()["stories"] if BAD in m.get("ips", []))
     assert m["an"]["stage"] == tc.STAY and m["risk"]["word"] == "低"
     e = c.get(f"/api/entity?ip={BAD}").json()
-    assert e["an"]["stage"] == tc.STAY and e["knock"] == [22] and e["pairs"] == ["root / 123456"] and e["stories"][0]["key"] == m["key"] and e["actor"]["type"] == "batch" and e["blocked"] is None
+    assert e["an"]["stage"] == tc.STAY and e["knock"] == [22] and e["pairs"] == ["root / 123456"] and e["stories"][0]["key"] == m["key"] and e["stories"][0]["need"] == m["need"] and e["actor"]["type"] == "batch" and e["blocked"] is None
     assert any(t["id"] == "clean" and "crontab -r" in t["eg"] for t in e["an"]["tech"])
     own = next(m for m in c.get("/api/stories").json()["stories"] if OTHER in m.get("ips", []))
     assert own["an"]["own"] == ["ASUS 路由器"] and any("你家有的那種設備" in w["text"] for w in own["risk"]["why"])

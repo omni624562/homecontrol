@@ -240,14 +240,14 @@ export function SecWatchSettings({ extra }: { extra?: React.ReactNode }) {
       </details>
       {d.ai && (
         <div className="border-t">
-          <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 外部服務與隱私 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `打開後：Claude 判斷是真的攻擊，路由器會自動封鎖那個來源 30 天（標成誤報就解除）。每筆給一句白話，加上「要注意／應該是誤報／不確定」；每天早上再合起來看一次${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
+          <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 外部服務與隱私 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `打開後：Claude 判斷是真的攻擊，路由器會自動封鎖那個來源 30 天（標成誤報就解除）。每筆給一句白話，加上「像真的／應該是誤報／不確定」；每天早上再合起來看一次${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
             <Switch checked={d.ai.on} disabled={busy === "ai" || (!d.ai.configured && !d.ai.on)} aria-label="每筆新紀錄請 Claude 看"
               onCheckedChange={(on) => post("ai", "/api/secwatch/ai", { on }, on ? "好，新紀錄會請 Claude 看" : "好，不送了")} />
           </SRow>
         </div>
       )}
       {extra}
-      <Note>「待處理」的每一筆可以按「真的」或「誤報」（紀錄留著，再按一次取消）。每一類標過的會算出誤報比例，當作要不要開通知的參考；Claude 也會參考你以前標的同一類紀錄。請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
+      <Note>「要處理」的每一筆可以按「真的」或「誤報」（紀錄留著，再按一次取消）。每一類標過的會算出誤報比例，當作要不要開通知的參考；Claude 也會參考你以前標的同一類紀錄。請 Claude 看：打開後，每一筆新紀錄會送到 Anthropic（對方的 IP、工具名稱、試的網址）；家裡的對外位址、內網位址、裝置名稱會先遮掉，「在家裡哪裡」不送。Claude 只給意見，不能改設定、封鎖或把紀錄藏起來；費用跟「問家裡」算在一起。半夜進門：凌晨 0～5 點有人進來，前後沒有家人的手機回家、沒認出臉、前 30 分鐘也沒人出去。門口徘徊：晚上 10 點到早上 6 點，不認得的人待超過 90 秒、沒有開門。好幾個晚上：7 天內同一個人（比穿著、身形）2 個晚上以上出現。</Note>
     </SCard>
   );
 }

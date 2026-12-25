@@ -364,7 +364,7 @@ class RouterFw:
         if any(a in ipaddress.IPv4Network(n) for n in self.s["spam"]):
             return "Spamhaus（犯罪集團控制的網段）"
         names = [FEEDS[k][1] for k in ("ipsum", "blde") if ip in set((self.s.get("feeds") or {}).get(k, {}).get("ips", []))]
-        return "、".join(names) or "掉進陷阱的攻擊者"
+        return "、".join(names) or "進了 App 誘餌的攻擊者"
 
     def add_hits(self, hits: list[dict[str, Any]], now: float, notify: bool = True) -> list[dict[str, Any]]:
         """新的紀錄記下來；回傳這次要通知的（每台 6 小時一次，一台一筆，帶著這段時間的次數）。notify=False：只記下來。"""

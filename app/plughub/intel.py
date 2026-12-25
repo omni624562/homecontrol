@@ -425,7 +425,7 @@ class Intel:
             if path:
                 add("p:" + path, {"what": "網址", "svc": svc, "method": method, "path": path, "ua": (ua or "")[:80]}, ip)
             if kind == "cmd" and body:
-                add("x:" + body[:200], {"what": "在假系統裡打的指令", "svc": svc, "body": body[:400]}, ip)
+                add("x:" + body[:200], {"what": "在誘餌裡打的指令", "svc": svc, "body": body[:400]}, ip)
             if kind == "mcp":
                 add(f"m:{method}:{(body or '')[:200]}", {"what": "對假 AI 工具做的事", "svc": svc, "method": method, "body": f"{method} {body or ''}".strip()[:400]}, ip)
             if kind == "relay" and body:

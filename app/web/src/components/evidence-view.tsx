@@ -88,7 +88,7 @@ export function EvidenceView() {
         ) : <p className="border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">沒有符合的紀錄。</p>}
         {d.rows.length >= d.limit && <p className="border-t px-4 py-2 text-xs text-muted-foreground sm:px-5">只列最新 {d.limit} 筆，全部請下載 CSV。</p>}
       </div>
-      <WhatIs><p>從外面連進來的每一筆都永久存在樹莓派上（家裡和 VPN 的不記），每天跟著備份到 NAS。要報案或檢舉時，下載 CSV 交給警方或對方網路業者：時間是國際標準時間（UTC），有對方 IP、試了什麼網址、用什麼工具、在陷阱裡打的帳號密碼。</p></WhatIs>
+      <WhatIs><p>從外面連進來的每一筆都永久存在樹莓派上（家裡和 VPN 的不記），每天跟著備份到 NAS。要報案或檢舉時，下載 CSV 交給警方或對方網路業者：時間是國際標準時間（UTC），有對方 IP、試了什麼網址、用什麼工具、在 App 的誘餌裡打的帳號密碼。</p></WhatIs>
     </SCard>
   );
 }

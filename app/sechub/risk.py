@@ -99,7 +99,7 @@ def outside(an: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
         add(5, f"同一套工具換了 {f['ips']} 個 IP")
     decoy = sum(w["pts"] for w in why)
     if canary:
-        add(35, "拿陷阱裡的假密碼回來用，有人在看結果")
+        add(35, "拿誘餌裡的假密碼回來用，有人在看結果")
     elif an["real_try"]:
         add(15, "在你家真的入口也試了（都擋在門外）")
     elif an["real"]:

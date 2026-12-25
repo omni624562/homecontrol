@@ -2,7 +2,7 @@
 
 export const EVIDENCE_KIND: Record<string, string> = {
   bait: "踩誘餌", unknown: "沒通行證", probe: "亂猜網址", denied: "裝置沒核准", passkey: "指紋失敗", proof: "不是原本的瀏覽器", code: "驗證碼錯",
-  link: "連結無效", ban: "封鎖", login: "家人登入", trap: "陷阱", cred: "試帳密", canary: "用假密碼", peek: "想拿內部程式", trip: "碰絆線",
+  link: "連結無效", ban: "封鎖", login: "家人登入", trap: "App 誘餌", cred: "試帳密", canary: "用假密碼", peek: "想拿內部程式", trip: "碰絆線",
 };
 
 const p2 = (n: number) => String(n).padStart(2, "0");

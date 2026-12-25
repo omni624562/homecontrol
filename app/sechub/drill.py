@@ -115,9 +115,9 @@ class Drill:
             return False, "誘餌連不上"
         for _ in range(10):
             if await asyncio.to_thread(found):
-                return True, "敲了誘餌的假網頁，有記到"
+                return True, "敲了誘餌的網頁，有記到"
             await asyncio.sleep(1)
-        return False, "敲了誘餌的假網頁，沒有記到"
+        return False, "敲了誘餌的網頁，沒有記到"
 
     async def _router(self, core: Core) -> tuple[bool | None, str]:
         if not core.router:

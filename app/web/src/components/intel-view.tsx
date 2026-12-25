@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { More, Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Fold } from "@/sec/card";
 import { Ip } from "@/sec/entity";
 
 // 安全頁 →「攻擊情報」：路由器的敲門紀錄＋誘餌（假的 SSH／Telnet／網頁），每週 Claude 寫一份報告（後端 plughub/intel.py）
@@ -68,10 +69,14 @@ function Top({ items, empty = "還沒有資料" }: { items: Pair[]; empty?: stri
 /** 攻擊者像哪一種：一種一行（名稱、特徵、幾個 IP），點開看是哪些、為什麼這樣判斷 */
 function WhoBox({ who }: { who: Who[] }) {
   const total = Math.max(1, who.reduce((a, w) => a + w.ips, 0));
+  // 這段時間一個都沒有的種類收成一行，不要每種都佔一格寫「0 個」
+  const seen = who.filter((w) => w.ips > 0);
+  const none = who.filter((w) => !w.ips);
   return (
     <Box title="攻擊者像哪一種（碰過誘餌的）">
+      {!seen.length && <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">這段時間沒有人碰誘餌。</p>}
       <ul className="divide-y">
-        {who.map((w) => {
+        {seen.map((w) => {
           const [name, hint, color] = WHO[w.type];
           const head = (
             <span className="flex items-center gap-3">
@@ -84,7 +89,7 @@ function WhoBox({ who }: { who: Who[] }) {
               <span className="w-20 shrink-0 text-right whitespace-nowrap tabular-nums"><b>{w.ips}</b> <span className="text-xs text-muted-foreground">個 IP</span></span>
             </span>
           );
-          if (!w.ips || w.type === "unknown") return <li key={w.type} className="px-4 py-3 sm:px-5">{head}</li>;
+          if (w.type === "unknown") return <li key={w.type} className="px-4 py-3 sm:px-5">{head}</li>;
           return (
             <li key={w.type}>
               <details>
@@ -104,6 +109,16 @@ function WhoBox({ who }: { who: Who[] }) {
           );
         })}
       </ul>
+      {none.length > 0 && (
+        <details className="border-t">
+          <summary className="flex cursor-pointer list-none flex-wrap items-baseline gap-x-2 px-4 py-2.5 text-sm text-muted-foreground hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+            <span>這段時間沒看到：{none.map((w) => WHO[w.type][0]).join("、")}</span><span className="text-xs whitespace-nowrap text-primary">這些是什麼</span>
+          </summary>
+          <ul className="space-y-1 px-4 pb-3 text-sm text-muted-foreground sm:px-5">
+            {none.map((w) => <li key={w.type}><span className="font-medium text-foreground">{WHO[w.type][0]}</span>：{WHO[w.type][1]}</li>)}
+          </ul>
+        </details>
+      )}
       <p className="border-t px-4 py-2.5 text-xs leading-relaxed text-muted-foreground sm:px-5">看時間間隔、有沒有看回應再行動、打的字來判斷，只是「比較像」，不是證據；厲害的對手可以假裝。只敲門、沒碰誘餌的不列。</p>
     </Box>
   );
@@ -132,6 +147,8 @@ export function IntelView() {
   const svc = Object.entries(s.services).map(([k, n]) => `${SVC[k] || k} ${n.toLocaleString()} 次`).join("・") || "還沒有人碰";
   return (
     <div className="space-y-5">
+      {/* Claude 怎麼看：週報和即時分析並排 */}
+      <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0">
       {/* 週報 */}
       <Box title={rep ? `這週的攻擊情報（${when(rep.t)}）` : "攻擊情報週報"}>
         {rep ? (
@@ -162,7 +179,7 @@ export function IntelView() {
       {/* 即時分析 */}
       <Box title="Claude 的即時分析・每 3 小時">
         {d.analyses.length ? (
-          <More items={d.analyses} n={3} what="次" render={(a) => {
+          <More items={d.analyses} n={1} what="次" render={(a) => {
             const notable = a.items.filter((i) => i.severity !== "info");
             return (
               <li key={a.t} className="space-y-1.5 px-4 py-3 text-sm sm:px-5">
@@ -191,23 +208,38 @@ export function IntelView() {
         </div>
       </Box>
 
-      {/* 一排數字 */}
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        {[1, 7, 30].map((n) => (
-          <Button key={n} size="sm" variant={days === n ? "default" : "outline"} onClick={() => setDays(n)}>{n === 1 ? "24 小時" : `${n} 天`}</Button>
-        ))}
-        <span className="text-muted-foreground">
-          {s.ips.toLocaleString()} 個 IP：敲門 {s.knock_ips.toLocaleString()} 個、碰誘餌 {s.decoy_ips.toLocaleString()} 個、帶攻擊內容 {s.exploit_ips.toLocaleString()} 個・試登入 {s.logins.toLocaleString()} 次
-        </span>
       </div>
-      <p className="-mt-3 text-xs text-muted-foreground">誘餌被碰的次數：{svc}</p>
+
+      {/* 這段時間來了多少：下面的種類、地圖、明細都跟著這裡選的天數 */}
+      <section className="overflow-hidden rounded-xl border bg-card">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-5">
+          <h2 className="min-w-0 flex-1 font-semibold">來了多少<span className="ml-2 text-sm font-normal text-muted-foreground">下面的種類、地圖、明細都看這段時間</span></h2>
+          <div className="flex gap-2" role="group" aria-label="看多久">
+            {[1, 7, 30].map((n) => (
+              <Button key={n} size="sm" variant={days === n ? "default" : "outline"} aria-pressed={days === n} onClick={() => setDays(n)}>{n === 1 ? "24 小時" : `${n} 天`}</Button>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-1 px-4 py-3 text-sm sm:px-5">
+          <p><b className="text-base tabular-nums">{s.ips.toLocaleString()}</b> 個 IP：敲門 {s.knock_ips.toLocaleString()} 個、碰誘餌 {s.decoy_ips.toLocaleString()} 個、帶攻擊內容 {s.exploit_ips.toLocaleString()} 個・試登入 {s.logins.toLocaleString()} 次</p>
+          <p className="text-muted-foreground">誘餌被碰的次數：{svc}</p>
+        </div>
+        <WhatIs>
+          <p>敲門紀錄：路由器記下外面每個連進來的新連線（來源、哪個埠），存在路由器的記憶體，App 每 30 分鐘讀一次。</p>
+          <p>誘餌：外面的 22（SSH）、23（Telnet）、8080（網頁）轉到樹莓派上一個獨立的容器，它只回假的畫面、記下對方送來的東西，不執行任何指令。
+            同一個來源試到第 3 次密碼會「登入成功」，進到誘餌的指令畫面，這樣才看得到他們進來之後想做什麼；/mcp 是誘餌的 AI 工具伺服器。都是寫好的假回應，不是家裡真的被登入。
+            這個容器不能往外連、也連不到家裡的任何東西；真正的 App 還是只讓台灣連。</p>
+          <p>家人的 IP 不算進來。原始資料留 90 天。{d.decoy_live ? "" : "（誘餌 24 小時內沒有紀錄：可能還沒開或停了）"}</p>
+        </WhatIs>
+      </section>
 
       {/* 攻擊者像哪一種 */}
       <WhoBox who={s.who} />
 
-      {/* 地圖：誘餌和敲門的（真正 App 的那張在「外面的人」） */}
+      {/* 地圖：誘餌和敲門的（真正 App 的那張在下面「敲家裡 App 的人」） */}
       <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} intel wide /></Suspense>
 
+      <Fold label="統計明細" hint="最常被敲的埠、從哪裡來、試的帳號密碼、打的指令、要的網址、工具、最常來的來源">
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
         <Box title="最常被敲的埠">
           <Top items={s.ports.map((p) => [`${p.port}`, p.ips] as Pair)} empty={d.knock_at ? "沒有人敲" : "路由器的敲門紀錄還沒讀到"} />
@@ -225,8 +257,8 @@ export function IntelView() {
           {s.urls.length > 0 && <p className="break-all border-t px-4 py-3 text-sm sm:px-5"><span className="font-medium">想下載的（沒有下載，不要打開）：</span><span className="font-mono text-[13px]">{s.urls.slice(0, 6).map(([u]) => u).join("、")}</span></p>}
           {s.relays.length > 0 && <p className="break-all border-t px-4 py-3 text-sm sm:px-5"><span className="font-medium">想當跳板連到（都拒絕了）：</span><span className="font-mono text-[13px]">{s.relays.slice(0, 6).map(([u]) => u).join("、")}</span></p>}
         </Box>
-        <Box title={`對假 AI 工具做的事（${s.mcp_ips} 個 IP）`}>
-          <Top items={s.mcp} empty="還沒有人用假的 AI 工具" />
+        <Box title={`對誘餌的 AI 工具做的事（${s.mcp_ips.toLocaleString()} 個 IP）`}>
+          <Top items={s.mcp} empty="還沒有人用誘餌的 AI 工具" />
         </Box>
         <Box title="要的網址（誘餌）">
           <Top items={s.paths} />
@@ -248,9 +280,11 @@ export function IntelView() {
           {s.taiwan.length > 0 && <p className="border-t px-4 py-3 text-sm sm:px-5">台灣的來源：<span className="inline-flex flex-wrap gap-x-3">{s.taiwan.slice(0, 6).map((ip) => <Ip key={ip} ip={ip} />)}</span></p>}
         </Box>
       </div>
+      </Fold>
 
       {/* AbuseIPDB */}
-      <Box title="分享給 AbuseIPDB">
+      <Fold label="分享給 AbuseIPDB" start={!!d.error} hint={d.abuse_on ? `開著・今天回報 ${d.reported_today} 個` : "還沒開：把在誘餌試帳密的來源回報出去，幫別人擋"}>
+        <div className="rounded-xl border bg-card">
         <div className="space-y-2 px-4 py-3 text-sm sm:px-5">
           {d.abuse_on ? (
             <>
@@ -268,15 +302,8 @@ export function IntelView() {
           )}
           {d.error && <p className="text-amber-700 dark:text-amber-300">{d.error}</p>}
         </div>
-      </Box>
-
-      <WhatIs>
-        <p>敲門紀錄：路由器記下外面每個連進來的新連線（來源、哪個埠），存在路由器的記憶體，App 每 30 分鐘讀一次。</p>
-        <p>誘餌：外面的 22（SSH）、23（Telnet）、8080（網頁）轉到樹莓派上一個獨立的容器，它只回假的畫面、記下對方送來的東西，不執行任何指令。
-          同一個來源試到第 3 次密碼會「登入成功」，進到假的指令畫面，這樣才看得到他們進來之後想做什麼；/mcp 是假的 AI 工具伺服器。都是寫好的假回應，不是家裡真的被登入。
-          這個容器不能往外連、也連不到家裡的任何東西；真正的 App 還是只讓台灣連。</p>
-        <p>家人的 IP 不算進來。原始資料留 90 天。{d.decoy_live ? "" : "（誘餌 24 小時內沒有紀錄：可能還沒開或停了）"}</p>
-      </WhatIs>
+      </div>
+      </Fold>
     </div>
   );
 }

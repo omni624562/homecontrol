@@ -4,13 +4,13 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { More, WhatIs } from "@/components/sec-ui";
 import { GuardAi } from "@/components/guard-rows";
-import { decideCount, GuardDecide, useGuard } from "@/components/guard-stats";
+import { banCount, decideCount, GuardAsk, GuardBans, useGuard } from "@/components/guard-stats";
 import { SecEvents } from "@/components/sec-events";
 import { SecWatchSettings } from "@/components/sec-watch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Card, Fold } from "@/sec/card";
-import { Dev, Ip, RiskChip, Stages, TechList, Why, type Risk, type Tech } from "@/sec/entity";
+import { Dev, Ip, NEED, RiskChip, Stages, TechList, Why, type Need, type Risk, type Tech } from "@/sec/entity";
 import { hhmm } from "@/sec/time";
 
 // 資安中心 →「事件」：把誘餌、入口、路由器、安全巡查、機器習慣的紀錄串成一件一件的事（後端 sechub/story.py）
@@ -18,7 +18,7 @@ import { hhmm } from "@/sec/time";
 interface Step { t: number; end?: number; by: string; text: string; level: "high" | "mid" | "low"; done: boolean; act?: boolean; detail?: string; ref?: { t: number; title: string }; ip?: string }
 interface Analysis { stage: number; reached: boolean[]; goal: string; intent: string[]; own: string[]; tech: Tech[]; actor: { type: string; sure: string } | null; blocked: number; linked: string[]; research: boolean }
 interface Incident {
-  key: string; side: "in" | "out"; who: string; ips: string[]; n_ips?: number; t: number; last: number; open: boolean; closed: boolean; level: Step["level"]; title: string; result: string; steps: Step[];
+  key: string; side: "in" | "out"; who: string; ips: string[]; n_ips?: number; t: number; last: number; open: boolean; closed: boolean; need?: Need; level: Step["level"]; title: string; result: string; steps: Step[];
   risk: Risk; an?: Analysis;
 }
 const NOT_DEV = new Set(["外面的人", "門口", "家裡", "絆線"]);  // 不是一台裝置的
@@ -143,45 +143,52 @@ export function StoryView() {
     for (const r of refs(m)) await api("POST", "/api/secwatch/mark", { ...r, v });
     if (m.side === "out") await api("POST", "/api/stories/close", { key: m.key, on: true });  // 外面來的：標過就是看過了，不用再按一次
   }, v === "mine" ? "好，記成你自己做的" : v === "real" ? "好，記成真的" : "好，記成誤報");
-  const open = d.stories.filter((m) => m.open), rest = d.stories.filter((m) => !m.open);
+  // 三級說法：要處理（只有你能回答或動手）、看一下（沒有進來，有空看一眼）、不用處理（記錄用）
+  const todo = d.stories.filter((m) => m.open && m.need !== "look"), look = d.stories.filter((m) => m.open && m.need === "look"), rest = d.stories.filter((m) => !m.open);
+  const asks = decideCount(guard.s), bans = banCount(guard.s);
   const list = (side: Incident["side"], none: string) => {
     const l = rest.filter((m) => m.side === side);
     return l.length ? <More items={l} n={l.some((m) => m.key === focus) ? 99 : 8} what="件" render={(m) => <Row key={m.key} m={m} focus={m.key === focus} />} /> : <p className="px-4 py-4 text-sm text-muted-foreground sm:px-5">{none}</p>;
   };
+  const full = (m: Incident) => (
+    <li key={m.key} id={`s-${m.key}`} className="scroll-mt-28 space-y-4 px-4 py-4 sm:px-5">
+      <h3 className="flex flex-wrap items-center gap-2 font-semibold"><RiskChip word={m.risk.word} level={m.risk.level} /><span className="min-w-0 break-words">{m.side === "out" ? <>{m.title}<span className="font-normal text-muted-foreground">・{m.who}</span></> : <>{m.who}：{m.title}</>}</span></h3>
+      <Body m={m} />
+      <div className="flex flex-wrap gap-2">
+        {refs(m).length > 0 ? (
+          <>{m.side === "in" && <Button size="sm" disabled={busy} onClick={() => mark(m, "mine")}>是我做的</Button>}<Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "real")}>{m.side === "in" ? "不是我，真的有事" : "真的有這件事"}</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "false")}>誤報</Button></>
+        ) : <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => api("POST", "/api/stories/close", { key: m.key, on: true }), "好，結案了")}>{m.need === "look" ? "看過了" : "處理好了"}</Button>}
+      </div>
+    </li>
+  );
 
   return (
     <div className="space-y-5">
-      <GuardDecide g={guard} />
-      {open.length ? (
-        <Card title="要看一下的" note={`${open.length} 件`}>
-          <ul className="divide-y">
-            {open.map((m) => (
-              <li key={m.key} id={`s-${m.key}`} className="scroll-mt-28 space-y-4 px-4 py-4 sm:px-5">
-                <h3 className="flex flex-wrap items-center gap-2 font-semibold"><RiskChip word={m.risk.word} level={m.risk.level} /><span className="min-w-0 break-words">{m.side === "out" ? <>{m.title}<span className="font-normal text-muted-foreground">・{m.who}</span></> : <>{m.who}：{m.title}</>}</span></h3>
-                <Body m={m} />
-                <div className="flex flex-wrap gap-2">
-                  {refs(m).length > 0 ? (
-                    <>{m.side === "in" && <Button size="sm" disabled={busy} onClick={() => mark(m, "mine")}>是我做的</Button>}<Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "real")}>{m.side === "in" ? "不是我，真的有事" : "真的有這件事"}</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "false")}>誤報</Button></>
-                  ) : <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => api("POST", "/api/stories/close", { key: m.key, on: true }), "好，結案了")}>處理好了</Button>}
-                </div>
-              </li>
-            ))}
-          </ul>
+      {asks + todo.length > 0 && (
+        <Card title={NEED.do} note={`${asks + todo.length} 件`}>
+          <ul className="divide-y"><GuardAsk g={guard} />{todo.map(full)}</ul>
         </Card>
-      ) : decideCount(guard.s) > 0 ? null : (  // 上面有「要你決定」的時候，不能緊接著說「沒有要處理的」
-        <p className="flex items-center gap-2 rounded-xl border border-emerald-600/40 bg-emerald-50 px-4 py-4 font-semibold sm:px-5 dark:bg-emerald-500/10"><ShieldCheck className="size-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />沒有要處理的事件</p>
+      )}
+      {look.length + bans > 0 && (
+        <Card title={NEED.look} note={`${look.length + bans} 件・沒有進來，有空看一眼就好`}>
+          <ul className="divide-y">{look.map(full)}<GuardBans g={guard} /></ul>
+        </Card>
+      )}
+      {asks + todo.length + look.length + bans === 0 && (
+        <p className="flex items-center gap-2 rounded-xl border border-emerald-600/40 bg-emerald-50 px-4 py-4 font-semibold sm:px-5 dark:bg-emerald-500/10"><ShieldCheck className="size-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />沒有{NEED.do}的事件</p>
       )}
       <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0">
-        <Card title="外面來的" note="不用處理">
+        <Card title="外面來的" note={NEED.none}>
           {list("out", `${d.days} 天內沒有認真的攻擊。`)}
           <WhatIs>
-            <p>這些都是外面的人在試：全部擋在門外，或只碰到誘餌，所以不用處理。要你看的會放在這一頁最上面。</p>
+            <p>這一頁只用三種說法。「要處理」：只有你能回答或動手的。「看一下」：沒有進來，有空看一眼就好。「不用處理」：記錄用。</p>
+            <p>這裡都是外面的人在試：全部擋在門外，或只碰到誘餌，所以不用處理。要處理和看一下的，會放在這一頁最上面。</p>
             <p>同一個來源、或用同一套工具的幾個 IP 合成一件。試過你家真的入口的排前面；只猜密碼就走的合成一列；只敲門的不列，在「攻擊情報」看。看最近 {d.days} 天。</p>
-            <p>風險分成高、中、低，高和中才會請你看。看的是四件事：做到哪一步、是不是衝著你家、碰到的東西重不重要、擋下了沒。點開一件，每一條理由和分數都列在裡面。</p>
+            <p>風險分成高、中、低，高和中才會放到上面。看的是四件事：做到哪一步、是不是衝著你家、碰到的東西重不重要、擋下了沒。點開一件，每一條理由和分數都列在裡面。</p>
             <p>這裡的每一句都是照紀錄和固定的規則寫的，不是 AI 寫的。</p>
           </WhatIs>
         </Card>
-        <Card title="家裡的" note="處理過的、記錄用的">
+        <Card title="家裡的" note={`${NEED.none}・處理過的、記錄用的`}>
           {list("in", `${d.days} 天內沒有。`)}
           <WhatIs><p>同一台裝置一天內的合成一件。每 5 分鐘也會比對一次：家裡任何一台（包括手機和電腦）主動連到攻擊過你家的 IP，馬上通知；只記對上的那一筆，其他連到哪裡不記。</p></WhatIs>
         </Card>

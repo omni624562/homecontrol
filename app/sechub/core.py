@@ -469,7 +469,7 @@ class Core:
             elif "/" in x:
                 why = "好幾個攻擊者來自的整段" if x in n24 else "Spamhaus（犯罪集團控制的網段）"
             else:
-                why = "Claude 判定在攻擊家裡的來源" if x in ai else "掉進陷阱的攻擊者" if x in trap else feeds.get(x, "封鎖清單")
+                why = "Claude 判定在攻擊家裡的來源" if x in ai else "進了 App 誘餌的攻擊者" if x in trap else feeds.get(x, "封鎖清單")
             if "/" in x:
                 n = ipaddress.IPv4Network(x, strict=False)
                 nets.setdefault(int(n.network_address) >> 24 if n.prefixlen >= 8 else -1, []).append((n, why))  # 照第一段分開放：一個 IP 只要比同一段開頭的
@@ -535,7 +535,7 @@ class Core:
                 "last": src["last"].get(ip), "research": ip in base["research"], "tool": ip in base["tools"],
                 "an": {"stage": an["stage"], "reached": an["reached"], "intent": [tactics.INTENT[k] for k in an["intent"]], "tech": [{k: t[k] for k in ("id", "stage", "text", "n", "eg")} for t in an["tech"]]},
                 "knock": ports, "pairs": pairs, "door": {"n": sum(door["kinds"].values()), "paths": door["paths"][:6]} if door else None,
-                "stories": [{k: m[k] for k in ("key", "who", "title", "open", "last", "n_ips")} | {"word": m["risk"]["word"], "score": m["risk"]["score"]} for m in mine],
+                "stories": [{k: m[k] for k in ("key", "who", "title", "open", "need", "last", "n_ips")} | {"word": m["risk"]["word"], "score": m["risk"]["score"]} for m in mine],
                 "peers": [x for m in mine if m["key"] != "out:plain" for x in m["all_ips"] if x != ip][:12],  # 「另外 N 個來源」那一列只是合在一起顯示，不是同一夥
                 "linked": sorted({ln["name"] for ln in src["links"] if ln["ip"] == ip and now - ln["t"] <= storymod.DAYS * 86400})}
 
@@ -556,7 +556,7 @@ class Core:
         hits = [h for h in self.fw.s.get("hits") or [] if self._hit_name(h) == name]
         return {"kind": "dev", "name": name, "aka": sorted(names - {name}), "ip": (dev or {}).get("ip") or (self.machines.ip(machine["id"]) if machine else None), "vendor": (dev or {}).get("vendor"),
                 "type": habitsmod.KINDS.get(habitsmod.kind_of(dev) or "") if dev else None, "personal": bool((dev or {}).get("personal")),
-                "stories": [{k: m[k] for k in ("key", "who", "title", "open", "last")} | {"word": m["risk"]["word"], "score": m["risk"]["score"]} for m in mine],
+                "stories": [{k: m[k] for k in ("key", "who", "title", "open", "need", "last")} | {"word": m["risk"]["word"], "score": m["risk"]["score"]} for m in mine],
                 "weak": self.weak_spots(now).get(name) or [],
                 "machine": {"at": machine["at"], "late": machine["late"], "os": machine["os"], "ver": machine["facts"].get("ver"), "checkup": [{k: t[k] for k in ("title", "level", "keep")} for t in machine["checkup"]]} if machine else None,
                 "versions": [{k: h.get(k) for k in ("text", "new", "src")} for h in host],
@@ -617,10 +617,10 @@ class Core:
         for ip, d in (self.intel.s.get("lan") or {}).items():  # 家裡的裝置去碰樹莓派上給外面攻擊者的誘餌：正常的裝置不會連那幾個埠
             if ip in me or d["last"] < since:
                 continue
-            did = "、".join(x for x in (f"猜了 {d['logins']} 次密碼" if d["logins"] else "", f"進到假系統 {d['shells']} 次" if d["shells"] else "", f"打了 {d['cmds']} 個指令" if d["cmds"] else "",
+            did = "、".join(x for x in (f"猜了 {d['logins']} 次密碼" if d["logins"] else "", f"進到誘餌裡面 {d['shells']} 次" if d["shells"] else "", f"打了 {d['cmds']} 個指令" if d["cmds"] else "",
                                         f"要了 {d['reqs']} 次網頁" if d["reqs"] else "") if x) or f"連了 {d['conns']} 次"
             hard = bool(d["logins"] or d["shells"] or d["cmds"])
-            inside.append((names_ip.get(ip) or ip, st(d["first"], "誘餌", f"從家裡連到樹莓派上的誘餌（給外面攻擊者的假系統）：{did}", "high" if hard else "mid", end=d["last"], sign="lure_login" if hard else "lure_scan", ip=ip)))
+            inside.append((names_ip.get(ip) or ip, st(d["first"], "誘餌", f"從家裡連到樹莓派上的誘餌（給外面攻擊者碰的那一個）：{did}", "high" if hard else "mid", end=d["last"], sign="lure_login" if hard else "lure_scan", ip=ip)))
         for e in self.habits.s["events"]:
             text = {"site": f"第一次連到 {e.get('site')}", "org": f"第一次連到 {e.get('org')}（{e.get('port')} 埠）", "port": f"往外連 {e.get('ip')} 的 {e.get('port')} 埠：{e.get('why')}",
                     "upload": f"一天往外傳了 {e.get('mb')} MB，平常最多 {e.get('usual')} MB"}[e["what"]]
@@ -948,31 +948,32 @@ class Core:
         day = [h for h in fw["hits"] if now - h["t"] < 86400]
         alerts = []
         if day:
-            alerts.append({"tab": "fw", "text": f"24 小時內家裡有 {len({h['src'] for h in day})} 台裝置想連封鎖清單上的位址，已經擋下"})
+            alerts.append({"tab": "fw", "need": "look", "text": f"24 小時內家裡有 {len({h['src'] for h in day})} 台裝置想連封鎖清單上的位址，已經擋下"})
         touched = [d for d in ins["devices"] if now - d["last"] < 86400 and not d["quiet"]]
         if touched:
-            alerts.insert(0, {"tab": "inside", "text": f"{'、'.join(d['name'] for d in touched[:3])}{' 等' if len(touched) > 3 else ''} 碰了家裡的誘餌"})
+            alerts.insert(0, {"tab": "inside", "need": "do", "text": f"{'、'.join(d['name'] for d in touched[:3])}{' 等' if len(touched) > 3 else ''} 碰了家裡的誘餌"})
         odd = [e for e in self.habits.s["events"] if not e.get("ok") and now - e["t"] < 7 * 86400]
         if odd:
-            alerts.insert(0, {"tab": "inside", "text": f"{'、'.join(dict.fromkeys(n for e in odd for n in e['names'][:2]))[:60]} 有不尋常的連線"})
+            alerts.insert(0, {"tab": "inside", "need": "do", "text": f"{'、'.join(dict.fromkeys(n for e in odd for n in e['names'][:2]))[:60]} 有不尋常的連線"})
         todo = [i for i in self.kev.status(now)["gear"] if i["model"] and not i["done"]]
         if todo:
-            alerts.insert(0, {"tab": "inside", "text": f"你家的 {todo[0]['model']} 有正在被攻擊的漏洞"})
+            alerts.insert(0, {"tab": "inside", "need": "do", "text": f"你家的 {todo[0]['model']} 有正在被攻擊的漏洞"})
         if va["alarm"] and now - va["alarm"]["t"] < 7 * 86400:
-            alerts.insert(0, {"tab": "vault", "text": f"NAS 上的證據被動過：{va['alarm']['name']}"})
+            alerts.insert(0, {"tab": "vault", "need": "do", "text": f"NAS 上的證據被動過：{va['alarm']['name']}"})
         try:
             todo = [m for m in self.stories(now) if m["open"]]
             alerts = [a for a in alerts if a["tab"] != "inside" or "漏洞" in a["text"]]  # 裝置的事都在事件裡：在那裡結案了，這裡就不再提
         except (BridgeError, ValueError):
             todo = []
         if todo:
-            alerts[:0] = [{"tab": "story", "text": f"{m['who']}：{m['title']}", "word": m["risk"]["word"], "level": m["level"], "why": (m["risk"]["why"] or [{}])[0].get("text"), "key": m["key"]} for m in todo[:4]]
+            alerts[:0] = [{"tab": "story", "need": m["need"], "text": f"{m['who']}：{m['title']}", "word": m["risk"]["word"], "level": m["level"], "why": (m["risk"]["why"] or [{}])[0].get("text"), "key": m["key"]} for m in todo[:4]]
         if who.get("agent") or who.get("hybrid"):
-            alerts.append({"tab": "intel", "text": f"有 {who.get('agent', 0) + who.get('hybrid', 0)} 個來源像 AI agent"})
+            alerts.append({"tab": "intel", "need": "look", "text": f"有 {who.get('agent', 0) + who.get('hybrid', 0)} 個來源像 AI agent"})
         if who.get("person"):
-            alerts.append({"tab": "intel", "text": f"有 {who['person']} 個來源像真人在操作"})
+            alerts.append({"tab": "intel", "need": "look", "text": f"有 {who['person']} 個來源像真人在操作"})
         if last and last.get("notify") and now - last["t"] < 86400:
-            alerts.append({"tab": "intel", "text": last["notify_text"]})
+            alerts.append({"tab": "intel", "need": "look", "text": last["notify_text"]})
+        alerts.sort(key=lambda a: a["need"] != "do")  # 要處理的排前面（同一級照原本的順序）
         return {"now": round(now), "parts": parts, "alerts": alerts, "ips": st["ips"], "decoy_ips": st["decoy_ips"], "logins": st["logins"], "shells": st["shells"], "commands": st["commands"][:5],
                 "who": who, "blocked": None if fw["counts"] is None else fw["counts"].get("block_in", 0) + fw["counts"].get("block_out", 0), "last": {"t": last["t"], "summary": last["summary"]} if last else None}
 

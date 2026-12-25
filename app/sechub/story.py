@@ -104,12 +104,12 @@ def _outside(ips: list[str], src: dict[str, Any]) -> list[dict[str, Any]]:
         if n["logins"]:
             steps.append(_step(a, "誘餌", f"在誘餌猜了 {n['logins']:,} 次密碼", end=b))
         elif n["reqs"] or not any(n.values()):
-            steps.append(_step(a, "誘餌", f"看了誘餌的假網頁 {n['reqs']} 次" if n["reqs"] else "碰了一下誘餌就走", end=b))
+            steps.append(_step(a, "誘餌", f"看了誘餌的網頁 {n['reqs']} 次" if n["reqs"] else "碰了一下誘餌就走", end=b))
         if n["shells"]:
             did = "、".join(x for x in (f"打了 {n['cmds']} 個指令" if n["cmds"] else "", f"想拿它當跳板 {n['relays']} 次" if n["relays"] else "") if x)
-            steps.append(_step(min(d["in"] for d in ds if d["in"]), "誘餌", f"進到假系統 {n['shells']} 次" + (f"，{did}" if did else "，沒做什麼"), end=b))
+            steps.append(_step(min(d["in"] for d in ds if d["in"]), "誘餌", f"進到誘餌裡面 {n['shells']} 次" + (f"，{did}" if did else "，沒做什麼"), end=b))
         if n["mcp"]:
-            steps.append(_step(a, "誘餌", f"用了假的 AI 工具 {n['mcp']} 次", end=b))
+            steps.append(_step(a, "誘餌", f"用了誘餌的 AI 工具 {n['mcp']} 次", end=b))
     dr = [src["door"][ip] for ip in ips if ip in src["door"]]
     if dr:
         kinds = Counter()
@@ -117,10 +117,10 @@ def _outside(ips: list[str], src: dict[str, Any]) -> list[dict[str, Any]]:
             kinds.update(d["kinds"])
         paths = list(dict.fromkeys(p for d in dr for p in d["paths"] if p and p not in ("/", "/favicon.ico")))[:3]
         bad = "canary" in kinds or "trip" in kinds or "peek" in kinds
-        text = f"敲了家裡的 App {sum(kinds.values())} 次，被送進陷阱" if set(kinds) <= {"trap", "cred", "canary", "ban"} else f"敲了家裡的 App {sum(kinds.values())} 次，沒有通行證，全部擋下"
+        text = f"敲了家裡的 App {sum(kinds.values())} 次，被送進 App 的誘餌" if set(kinds) <= {"trap", "cred", "canary", "ban"} else f"敲了家裡的 App {sum(kinds.values())} 次，沒有通行證，全部擋下"
         steps.append(_step(min(d["first"] for d in dr), "入口", text + (f"（試過 {'、'.join(paths)[:80]}）" if paths else ""), "mid" if bad else "low", end=max(d["last"] for d in dr)))
         if "canary" in kinds:
-            steps.append(_step(max(d["last"] for d in dr), "入口", "拿陷阱裡的假密碼回來用：有人在認真研究你家", "mid"))
+            steps.append(_step(max(d["last"] for d in dr), "入口", "拿誘餌裡的假密碼回來用：有人在認真研究你家", "mid"))
     for b in src["blocks"]:
         if any(ip in b["ips"] or any(ipaddress.ip_address(ip) in n for n in b["nets"]) for ip in ips):
             steps.append(_step(b["t"], "資安中心", b["text"], done=True, act=True))
@@ -198,14 +198,14 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
         m["level"] = {"info": "low"}.get(m["risk"]["level"], m["risk"]["level"]) if m["open"] else "low"
         if m["open"] and m["level"] == "low":
             m["level"] = "mid"  # 還要你看的，至少是「中」
-        m["title"], m["result"] = _words(m, src)
+        m["title"], m["result"], m["need"] = _words(m, src)
         m["steps"], m["n_ips"], m["all_ips"], m["ips"] = st[-30:], len(m["ips"]), m["ips"], m["ips"][:60]  # all_ips：完整的名單，只在這邊查「這個 IP 屬於哪一件」用，不送到畫面
         out.append(m)
     plain = [m for m in out if _plain(m)]
     if len(plain) >= 3:
         out = [m for m in out if not _plain(m)] + [_fold(plain)]
     # 要看的照風險排；不用處理的：在你家真的東西上試過的排最前面，再來照做到哪一步排（最認真的在前）；家裡的照時間
-    return sorted(out, key=lambda m: (not m["open"], -m["risk"]["score"] if m["open"] else 0, not (m.get("an") or {}).get("engaged") if not m["open"] else 0,
+    return sorted(out, key=lambda m: (list(NEED).index(m["need"]), -m["risk"]["score"] if m["open"] else 0, not (m.get("an") or {}).get("engaged") if not m["open"] else 0,
                                       -(m.get("an") or {}).get("stage", -1) if not m["open"] else 0, m["key"] == "out:plain", -m["last"]))
 
 
@@ -223,11 +223,11 @@ def _fold(ms: list[dict[str, Any]]) -> dict[str, Any]:
     tries = sum(x["n"] for m in ms for x in m["an"]["tech"] if x["id"] == "guess")
     got = sum(1 for m in ms if m["an"]["stage"] >= tactics.LOOK)
     typed = any(m["an"]["cmds"] for m in ms)
-    text = f"一共猜了 {tries:,} 次密碼" + (f"，其中 {got} 組進到假系統，" + ("最多只看了一下是什麼系統就走了" if typed else "進去之後什麼都沒做") if got else "")
+    text = f"一共猜了 {tries:,} 次密碼" + (f"，其中 {got} 組進到誘餌裡面，" + ("最多只看了一下是什麼系統就走了" if typed else "進去之後什麼都沒做") if got else "")
     stage = max(m["an"]["stage"] for m in ms)
     ips = [ip for m in sorted(ms, key=lambda m: -m["last"]) for ip in m["all_ips"]]
     return {"side": "out", "who": f"另外 {n} 個來源", "ips": ips[:60], "all_ips": ips, "n_ips": n, "key": "out:plain", "base": "out:plain", "t": t, "last": last,
-            "open": False, "closed": False, "level": "low", "title": "猜密碼的程式，沒有做別的", "result": "只碰到誘餌，沒有碰到你家。不用處理。",
+            "open": False, "closed": False, "level": "low", "need": "none", "title": "猜密碼的程式，沒有做別的", "result": "只碰到誘餌，沒有碰到你家。不用處理。",
             "risk": {"score": LOW_SCORE, "level": "low", "word": "低", "why": [{"pts": LOW_SCORE, "text": "只碰到誘餌，沒有碰到你家真的東西"}]},
             "an": {"stage": stage, "reached": [s <= stage for s in range(6)], "goal": tactics.PLAIN[stage], "intent": [], "own": [], "tech": [], "actor": None, "blocked": sum(m["an"]["blocked"] for m in ms), "linked": [],
                    "research": False, "real": False, "engaged": False, "cmds": sum(m["an"]["cmds"] for m in ms), "unknown": 0},
@@ -236,6 +236,9 @@ def _fold(ms: list[dict[str, Any]]) -> dict[str, Any]:
 
 LOW_SCORE = risk.LOW
 RECENT = 3 * 86400
+# 要不要你動手：整個資安中心只用這三句（畫面上的標題、標籤、每件事最後那句話都是它）
+# do：只有你能回答或動手；look：沒有進來，有空看一眼就好；none：記錄用
+NEED = {"do": "要處理", "look": "看一下", "none": "不用處理"}
 
 
 def _analyse(m: dict[str, Any], src: dict[str, Any], now: float) -> None:
@@ -261,7 +264,8 @@ def _analyse(m: dict[str, Any], src: dict[str, Any], now: float) -> None:
                "engaged": bool(linked or real_ips or an["real_try"]), "cmds": an["cmds"], "unknown": an["unknown"]}
 
 
-def _words(m: dict[str, Any], src: dict[str, Any]) -> tuple[str, str]:
+def _words(m: dict[str, Any], src: dict[str, Any]) -> tuple[str, str, str]:
+    """標題、結論那一句、要不要你動手（NEED 的代號）。結論最後一定是三級說法其中一句；沒有打開（open）的一律是「不用處理」。"""
     st = m["steps"]
     main = max(st, key=lambda s: (not s["done"], LEVEL[s["level"]], s["by"] in ("誘餌", "入口"), len(s["text"])))
     if m["side"] == "out" and m.get("an"):
@@ -269,26 +273,27 @@ def _words(m: dict[str, Any], src: dict[str, Any]) -> tuple[str, str]:
         head = f"{an['goal']}，做到「{tactics.STAGES[an['stage']]}」"
         end = "路由器已經封鎖。" if an["blocked"] >= len(m["ips"]) else ""
         if an["linked"]:
-            return head, f"家裡的 {'、'.join(an['linked'])} 連過這個來源：先把那台斷網，再查它裝了什麼。"
+            who = f"家裡的 {'、'.join(an['linked'])} 連過這個來源。"
+            return (head, who + "要處理：先把那台斷網，再查它裝了什麼。", "do") if m["open"] else (head, who + ("你處理過了，不用處理。" if m["closed"] else "之後沒有再來。不用處理。"), "none")
         if m["open"]:
-            return head, end + ("打的是你家有的設備：確認它是最新版、沒有開給外面。" if an["own"] else "還沒進來，但比一般掃描認真，看一下經過。")
+            return (head, end + "打的是你家有的設備。要處理：確認它是最新版、沒有開給外面。", "do") if an["own"] else (head, end + "還沒進來，但比一般掃描認真。看一下經過就好。", "look")
         if an["research"]:
-            return head, "公開的研究單位在看網路上有哪些設備，不是攻擊。"
+            return head, "公開的研究單位在看網路上有哪些設備，不是攻擊。不用處理。", "none"
         real = an["real"] or any(x.get("sign") == "ips" and x["level"] != "low" for x in st)  # 碰過真的東西（不是誘餌）
-        return head, end + ("只碰到誘餌，沒有碰到你家。不用處理。" if not real else "誘餌和真的入口都試過，都沒有進來。不用處理。" if an["stage"] >= tactics.LOOK else "沒有進來。不用處理。")
+        return head, end + ("只碰到誘餌，沒有碰到你家。不用處理。" if not real else "誘餌和真的入口都試過，都沒有進來。不用處理。" if an["stage"] >= tactics.LOOK else "沒有進來。不用處理。"), "none"
     if m["side"] == "out":
         door = any(s["by"] == "入口" for s in st)
         decoy = any(s["by"] in ("誘餌",) or "打的是誘餌" in s["text"] for s in st)
         blocked = any(s.get("act") for s in st)
         end = "已經封鎖。" if blocked else ""
         if m["open"]:
-            return main["text"], end + "還沒進來，但比一般掃描認真，看一下經過。"
+            return main["text"], end + "還沒進來，但比一般掃描認真。看一下經過就好。", "look"
         if decoy and not door:
-            return main["text"], end + "只碰到誘餌，沒有碰到你家。不用處理。"
-        return main["text"], end + ("誘餌和入口都試過，都沒有進來。不用處理。" if decoy else "沒有進來。不用處理。")
+            return main["text"], end + "只碰到誘餌，沒有碰到你家。不用處理。", "none"
+        return main["text"], end + ("誘餌和入口都試過，都沒有進來。不用處理。" if decoy else "沒有進來。不用處理。"), "none"
     if m["open"]:
-        return main["text"], "要看一下是不是你或家人做的。不是的話，先把它斷網。" if m["who"] != "樹莓派" else "要確認是不是你或 Claude 做的。"
-    return main["text"], "你處理過了。" if m["closed"] else "已經確認過，不用處理。" if any(s["done"] for s in st) else "記錄用，不用處理。"
+        return main["text"], "要處理：確認是不是你或家人做的；不是的話，先把它斷網。" if m["who"] != "樹莓派" else "要處理：確認是不是你或 Claude 做的。", "do"
+    return main["text"], "你處理過了，不用處理。" if m["closed"] else "已經確認過，不用處理。" if any(s["done"] for s in st) else "記錄用，不用處理。", "none"
 
 
 class Story:

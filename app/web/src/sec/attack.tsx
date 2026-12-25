@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { WhatIs } from "@/components/sec-ui";
+import { More, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Card } from "@/sec/card";
 import { Ip, STAGES } from "@/sec/entity";
 
 // 攻擊分析（後端 sechub/tactics.py）：這幾天外面的來源做到哪一步、用了哪些手法、想做什麼。
-// 總覽放精簡的（只有「做到哪一步」）；攻擊情報放完整的，每個手法點開看是哪些 IP
+// 總覽放精簡的（只有「做到哪一步」）；攻擊情報放完整的：每一步先列最多人用的 3 種手法，每個手法點開看是哪些 IP
 
 interface Step { stage: number; name: string; hint: string; ips: number }
 interface Tech { id: string; stage: number; name: string; ips: number; n: number; top: string[]; eg: string }
@@ -55,8 +55,7 @@ export function AttackAnalysis({ compact }: { compact?: boolean }) {
           {stages.map((s) => (
             <div key={s} className="border-t">
               <h3 className="px-4 sm:px-5 pt-3 pb-1 text-sm font-semibold">{s + 1}. {STAGES[s]}</h3>
-              <ul>
-                {d.tech.filter((t) => t.stage === s).map((t) => (
+              <More items={d.tech.filter((t) => t.stage === s)} n={3} what="種" className="divide-y-0" render={(t) => (
                   <li key={t.id}>
                     <details className="group/t">
                       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 sm:px-5 py-2 text-sm hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
@@ -70,8 +69,7 @@ export function AttackAnalysis({ compact }: { compact?: boolean }) {
                       </div>
                     </details>
                   </li>
-                ))}
-              </ul>
+              )} />
             </div>
           ))}
           </div>

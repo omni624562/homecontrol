@@ -25,9 +25,9 @@ const CHIP: Record<string, string> = { maybe_mine: "bg-amber-500", research: "bg
 // 圖層：照來源的種類分，可以一層一層關掉
 const LAYERS: [string, string][] = [["scan", "自動掃描"], ["cloud", "雲端主機"], ["research", "研究掃描"], ["maybe_mine", "可能是自己人"]];
 // 攻擊情報的地圖（誘餌、敲門）：跟真正 App 的分開，顏色也不一樣；算幾個 IP，不算次數
-const INTEL_LAYERS: [string, string][] = [["inside", "進到假系統"], ["decoy", "碰了誘餌"], ["knock", "只敲門"]];
+const INTEL_LAYERS: [string, string][] = [["inside", "進到誘餌裡面"], ["decoy", "碰了誘餌"], ["knock", "只敲門"]];
 const INTEL_TAGS = new Set(INTEL_LAYERS.map(([t]) => t));
-const RESULT: Record<string, string> = { inside: "只進到假的系統", decoy: "只碰到誘餌", knock: "只敲了門" };
+const RESULT: Record<string, string> = { inside: "只進到誘餌裡面", decoy: "只碰到誘餌", knock: "只敲了門" };
 const LAYER_NAME = Object.fromEntries([...LAYERS, ...INTEL_LAYERS]);
 const CAT: Record<string, string> = { file: "偷讀系統檔案", device: "路由器、VPN 漏洞", ai: "AI 工具連接口", web: "網站程式、設定檔", auth: "家裡的登入流程", look: "隨便看看" };
 const p2 = (n: number) => String(n).padStart(2, "0");
@@ -275,7 +275,7 @@ export default function GuardMap({ days, onEvidence, wide, intel }: { days: numb
       </div>
       </div>
       <WhatIs label="綠點是家裡・怎麼看？">
-        <p>線從來源連到家裡（綠點），越粗、點越大表示{intel ? "IP" : "次數"}越多；{intel ? <>這裡是誘餌的訪客和敲路由器的人，不是碰到真正 App 的人（那張在「外面的人」）。紅色「進到假系統」進的是假的，不是家裡。{!!d.hidden && `點太多，IP 最少的 ${d.hidden} 個地點沒有畫。`}</> : "全部都被擋下了，沒有進來。"}上面的圖層可以一層一層關掉，「時間回放」可以只看某一天。點圓點或排行看是誰、試了什麼。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍；放大後點陣會換成海岸線，越放大越細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區和這個網站的位址（它規定要帶）。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。IP 位置在樹莓派上查，不會送出去。</p>
+        <p>線從來源連到家裡（綠點），越粗、點越大表示{intel ? "IP" : "次數"}越多；{intel ? <>這裡是誘餌的訪客和敲路由器的人，不是碰到真正 App 的人（那張在下面「敲家裡 App 的人」）。紅色「進到誘餌裡面」進的是誘餌，不是家裡。{!!d.hidden && `點太多，IP 最少的 ${d.hidden} 個地點沒有畫。`}</> : "全部都被擋下了，沒有進來。"}上面的圖層可以一層一層關掉，「時間回放」可以只看某一天。點圓點或排行看是誰、試了什麼。{mode === "world" ? "兩指、滑鼠滾輪或點兩下放大（最多 60 倍；放大後點陣會換成海岸線，越放大越細），放大後拖曳移動。" : "街道地圖的圖片從 OpenStreetMap 下載，它會知道你在看哪一區和這個網站的位址（它規定要帶）。"}「Google 地圖」連結要點了才會打開。IP 位置只到城市（點在城市中心），放再大也不會更準；大多是租來的雲端主機，位置是機房，不是人在哪裡。IP 位置在樹莓派上查，不會送出去。</p>
       </WhatIs>
       {/* DB-IP 的授權要求標出處：一直顯示 */}
       <p className="px-4 pb-2.5 text-right text-[11px] text-muted-foreground sm:px-5"><a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline">IP Geolocation by DB-IP</a></p>

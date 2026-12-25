@@ -61,7 +61,7 @@ function HabitsCard() {
             <Button size="sm" variant="outline" className="bg-background" disabled={busy} onClick={() => post("/api/habits/ok", { id: e.id }, "好，記成正常的")}>這是正常的</Button>
           </li>
         )} />
-      ) : <p className="px-4 sm:px-5 py-4 text-sm text-muted-foreground">{d.learn_until ? "目前沒有要你看的。" : "沒有。每台機器都只連平常那幾個地方。"}</p>}
+      ) : <p className="px-4 sm:px-5 py-4 text-sm text-muted-foreground">{d.learn_until ? "目前沒有要處理的。" : "沒有。每台機器都只連平常那幾個地方。"}</p>}
       {d.learn_until && <p className="border-t px-4 sm:px-5 py-3 text-sm text-muted-foreground">{d.machines.length} 台裡有 {d.learning} 台還在學它平常連哪裡，到 {hhmm(d.learn_until)}。這段時間連到新的地方只記在下面，不通知；挖礦、後門這類的埠，和封鎖清單上的位址，現在就會通知。</p>}
       <details className="group border-t">
         <summary className="flex cursor-pointer list-none items-center gap-2 px-4 sm:px-5 py-3 text-sm font-medium hover:bg-muted/60 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />每台平常連哪裡</summary>
@@ -149,7 +149,7 @@ function KevCard() {
               <details className="group" open={vs.some((v) => v.model)}>
                 <summary className="flex cursor-pointer list-none items-center gap-3 px-4 sm:px-5 py-3 hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
-                  <span className="min-w-0 flex-1"><span className="block font-medium">{gear}</span><span className="block text-sm text-muted-foreground">{vs.some((v) => v.where) ? `${vs.length} 個漏洞還要看：${[...new Set(vs.flatMap((v) => v.where || []).filter((w) => w.state === "open" || w.state === "unknown").map((w) => w.name))].join("、")}` : `一年內 ${vs.length} 個正在被攻擊的漏洞`}{vs.some((v) => v.where) ? "" : vs.some((v) => v.model) ? `，有你家的型號 ${vs.find((v) => v.model)!.model}` : "，更新到最新版就好"}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block font-medium">{gear}</span><span className="block text-sm text-muted-foreground">{vs.some((v) => v.where) ? `${vs.length} 個漏洞要處理：${[...new Set(vs.flatMap((v) => v.where || []).filter((w) => w.state === "open" || w.state === "unknown").map((w) => w.name))].join("、")}` : `一年內 ${vs.length} 個正在被攻擊的漏洞`}{vs.some((v) => v.where) ? "" : vs.some((v) => v.model) ? `，有你家的型號 ${vs.find((v) => v.model)!.model}` : "，更新到最新版就好"}</span></span>
                 </summary>
                 <ul className="divide-y border-t bg-muted/30">
                   {vs.map((v) => (
@@ -171,7 +171,7 @@ function KevCard() {
             </li>
           ))}
         </ul>
-      ) : <p className="px-4 sm:px-5 py-4 text-sm text-muted-foreground">{d.at ? "沒有需要處理的。" : "第一次查大約要等幾分鐘。"}</p>}
+      ) : <p className="px-4 sm:px-5 py-4 text-sm text-muted-foreground">{d.at ? "沒有要處理的。" : "第一次查大約要等幾分鐘。"}</p>}
       {(d.pc.length > 0 || closed > 0 || d.clear > 0) && (
         <p className="border-t px-4 sm:px-5 py-3 text-sm text-muted-foreground">
           {d.pc.length > 0 && `最近 30 天手機、電腦這類的新漏洞：${by(d.pc).map(([g, v]) => `${g} ${v.length} 個`).join("、")}。這些開著自動更新就好，不會通知。`}{d.clear > 0 && `另外有 ${d.clear} 個漏洞比對過版本，每台都修好了，沒有列出來。`}{closed > 0 && `你按過「處理好了」的 ${closed} 個漏洞收起來了。`}

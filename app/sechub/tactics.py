@@ -81,9 +81,9 @@ COMMON_RELAY = re.compile(r"^(1\.1\.1\.1|1\.0\.0\.1|8\.8\.8\.8|8\.8\.4\.4|9\.9\.
 
 
 # 說法裡有數字的手法：統計時用的固定名稱；好幾個 IP 合在一起時，數字要重算（text_of）
-NAMES = {"knock": "敲路由器的埠", "guess": "猜密碼", "in": "進到假系統", "relay": "想經過這台連到別的主機（跳板）", "aitool": "用了假的 AI 工具", "fakelogin": "在你家 App 的假登入頁試帳密",
+NAMES = {"knock": "敲路由器的埠", "guess": "猜密碼", "in": "進到誘餌裡面", "relay": "想經過這台連到別的主機（跳板）", "aitool": "用了誘餌的 AI 工具", "fakelogin": "在 App 的誘餌（假登入頁）試帳密",
          "touch": "碰了一下就走", "auth": "在你家 App 真的登入流程裡試"}
-_TEXT = {"knock": "敲了路由器 {n} 個埠", "guess": "猜了 {n:,} 次密碼", "in": "進到假系統 {n} 次", "aitool": "用了假的 AI 工具 {n} 次", "fakelogin": "在你家 App 的假登入頁試了 {n} 次帳密",
+_TEXT = {"knock": "敲了路由器 {n} 個埠", "guess": "猜了 {n:,} 次密碼", "in": "進到誘餌裡面 {n} 次", "aitool": "用了誘餌的 AI 工具 {n} 次", "fakelogin": "在 App 的誘餌（假登入頁）試了 {n} 次帳密",
          "auth": "在你家 App 真的登入流程裡試了 {n} 次（驗證碼、指紋或連結不對）", "relay": "想經過這台連到別的主機 {n} 次（跳板），被拒絕了"}
 
 
@@ -158,7 +158,7 @@ def analyze(a: dict[str, Any]) -> dict[str, Any]:
     if d.get("cred"):
         hit("fakelogin", TRY, text_of("fakelogin", d["cred"], ""), None, d["cred"])
     if d.get("canary"):
-        hit("canary", TRY, "拿陷阱裡的假密碼回來用：有人在看結果、不是亂掃", "steal", d["canary"])
+        hit("canary", TRY, "拿誘餌裡的假密碼回來用：有人在看結果、不是亂掃", "steal", d["canary"])
     if d.get("trip") or d.get("peek"):
         hit("trip", TRY, "碰了正常使用不會碰的網址（絆線）", None, d.get("trip", 0) + d.get("peek", 0))
     auth = sum(d.get(k, 0) for k in AUTH)
