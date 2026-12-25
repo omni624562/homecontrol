@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -33,6 +34,7 @@ class BridgeError(RuntimeError):
 class Bridge:
     def __init__(self, base: str, key_file: Path, data_dir: Path) -> None:
         self.base = base.rstrip("/")
+        self._lock = threading.RLock()  # 通知會從好幾條線同時進來
         self.key_file = key_file
         self.path = data_dir / "bridge.json"
         self.ctx: dict[str, Any] = {}
@@ -50,10 +52,11 @@ class Bridge:
         return read_key(self.key_file)
 
     def save(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"ctx": self.ctx, "at": self.ctx_at, "pending": self.pending}, ensure_ascii=False), "utf-8")
-        os.chmod(tmp, 0o600)
-        tmp.replace(self.path)
+        with self._lock:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"ctx": self.ctx, "at": self.ctx_at, "pending": self.pending}, ensure_ascii=False), "utf-8")
+            os.chmod(tmp, 0o600)
+            tmp.replace(self.path)
 
     def call(self, method: str, path: str, body: Any = None, timeout: float = 15) -> Any:
         req = urllib.request.Request(f"{self.base}/api/bridge/{path}", method=method, data=json.dumps(body).encode() if body is not None else None,
@@ -94,11 +97,16 @@ class Bridge:
 
     def notify(self, title: str, text: str, level: str = "default", tab: str = "story") -> None:
         """請家庭中控推播；送不出去就先記著（flush 會再試），不會因為家庭中控在重開就漏掉。"""
-        self.pending = [*self.pending, {"title": title, "text": text, "level": level, "tab": tab, "t": round(time.time())}][-PENDING_MAX:]
-        self.save()
+        with self._lock:  # 好幾條線會同時來：不鎖的話一則會送兩次、另一則不見
+            self.pending = [*self.pending, {"title": title, "text": text, "level": level, "tab": tab, "t": round(time.time())}][-PENDING_MAX:]
+            self.save()
         self.flush()
 
     def flush(self) -> int:
+        with self._lock:
+            return self._flush()
+
+    def _flush(self) -> int:
         sent = 0
         while self.pending:
             n = self.pending[0]

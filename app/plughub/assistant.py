@@ -108,7 +108,7 @@ class Assistant:
 
     # ---- 對話 ----
 
-    async def chat(self, history: list[dict[str, str]]) -> dict[str, Any]:
+    async def chat(self, history: list[dict[str, str]], can_view: bool = True) -> dict[str, Any]:
         key = self._secrets().get("anthropic_api_key")
         if not key:
             raise RuntimeError("還沒設定 Anthropic API 金鑰")
@@ -123,7 +123,7 @@ class Assistant:
         if st["cap"] and st["month_usd"] >= st["cap"]:
             raise RuntimeError(f"這個月已經用了 US${st['month_usd']:.2f}，到了上限（設定 → 問家裡 可以調高）")
         actions: list[dict[str, Any]] = []
-        tools = self._tools(actions)
+        tools = self._tools(actions, can_view)
         # base_url 只有測試時才會設定（假的 API 伺服器）
         client = anthropic.AsyncAnthropic(api_key=key, timeout=90.0, base_url=self._secrets().get("anthropic_base_url") or None)
         kwargs: dict[str, Any] = {
@@ -174,7 +174,7 @@ class Assistant:
             d["protect"] = {"confirm": "開關都要確認", "confirm_off": "關閉前要確認", "lock": "鎖定"}.get(meta.protect, meta.protect)
         return d
 
-    def _tools(self, actions: list[dict[str, Any]]) -> list[Any]:
+    def _tools(self, actions: list[dict[str, Any]], can_view: bool = True) -> list[Any]:
         hub = self.hub
 
         def plug(pid: str) -> Any:
@@ -644,8 +644,10 @@ class Assistant:
         tools = [get_home, set_power, set_timer, run_scene, turn_off_all, get_weather, get_energy, query_usage, get_history,
                  get_schedules, propose_schedule, propose_scene, get_signal_map, get_automations, propose_arrive_rule, propose_motion_rule]
         cv = getattr(hub, "claude", None)
-        if cv is not None and cv.allowed("ask"):
+        if cv is not None and cv.allowed("ask") and can_view:  # 沒有看攝影機權限的裝置，問家裡也看不到
             tools += self._camera_tools(actions)
+        elif not can_view:
+            pass
         elif cv is not None and hub.cameras.list:
 
             @beta_async_tool

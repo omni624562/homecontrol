@@ -82,6 +82,8 @@ class OwedMixin:
                 self._owed_drop(pid)
             elif plug.online and plug.is_on is o["on"]:
                 self._owed_drop(pid)
+            elif not o["on"] and self.store.meta(pid).keep_on:  # 欠著要關，但後來設成常開了：不關
+                self._owed_drop(pid)
             elif plug.online and now - o.get("tried", 0) >= OWE_RETRY:
                 todo[pid] = o
         if not todo:

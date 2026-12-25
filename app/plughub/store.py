@@ -167,7 +167,10 @@ class Store:
     def save(self) -> None:
         self.data["plugs"] = {pid: asdict(meta) for pid, meta in self.plugs.items()}
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), "utf-8")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(self.data, ensure_ascii=False, indent=2))
+            f.flush()
+            os.fsync(f.fileno())  # 剛好停電也不會留下寫到一半的設定檔
         os.replace(tmp, self.path)
 
     # ---- 房間 ----

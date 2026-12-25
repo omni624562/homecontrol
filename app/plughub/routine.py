@@ -75,8 +75,12 @@ def plug_health(drops: dict[str, list[list[float]]], plugs: list[dict[str, Any]]
         weak = rssi is not None and rssi <= WEAK_RSSI
         if len(own) >= 3 and weak:
             level, tip = "bad", "常斷線而且訊號弱：換一個離基地台近一點的插孔，或在附近加基地台"
-        elif len(own) >= FLAKY_DROPS or sec >= FLAKY_SEC:
+        elif len(own) >= FLAKY_DROPS:
             level, tip = "bad", "訊號不差卻常斷：可能是插座本身或電源不穩，試試拔掉重插、換插孔，還是一樣就考慮換插座"
+        elif sec >= FLAKY_SEC and weak:
+            level, tip = "bad", "次數不多，但一斷就很久，訊號也偏弱：換一個離基地台近一點的插孔"
+        elif sec >= FLAKY_SEC:
+            level, tip = "bad", "次數不多，但一斷就很久：看看是不是被拔掉、延長線被關掉，或那一區的 Wi-Fi 停過"
         elif weak:
             level, tip = "warn", "訊號偏弱，目前還算穩；如果開始斷線，換近一點的插孔"
         elif own:

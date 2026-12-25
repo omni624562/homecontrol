@@ -4,7 +4,8 @@ import { Bus, DoorOpen, Droplets, Loader2, Moon, Power, Sun, Truck, Umbrella, X,
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/responsive-sheet";
-import { UNDO, needsConfirm } from "@/lib/batch";
+import { UNDO, needsConfirm, sceneHits } from "@/lib/batch";
+import { BatchConfirm, type BatchAsk } from "@/components/batch-confirm";
 import { deviceIcon, weatherIcon } from "@/components/icons";
 import { api } from "@/lib/api";
 import { busEta, fmt, pad2 } from "@/lib/format";
@@ -59,6 +60,7 @@ export function LeaveSheet({ open, onClose }: { open: boolean; onClose: () => vo
   const { state, isOn, setPower } = useHub();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [ask, setAsk] = useState<BatchAsk | null>(null);
   if (!state) return null;
   const { scene, keep } = keepSet(state);
   const on = state.plugs.filter((p) => p.online && isOn(p) && !p.keep_on && !keep.has(p.id));
@@ -83,7 +85,13 @@ export function LeaveSheet({ open, onClose }: { open: boolean; onClose: () => vo
     setBusy(null);
     toast.success(`關了 ${list.length} 個`);
   };
-  const runScene = async () => {
+  const runScene = () => {
+    if (!scene) return;
+    const hits = sceneHits(scene, state.plugs, isOn);
+    if (hits.length) setAsk({ title: `執行「${scene.name}」？`, plugs: hits, verb: "執行", go: doScene });
+    else doScene();
+  };
+  const doScene = async () => {
     if (!scene) return;
     setBusy("scene");
     try {
@@ -99,6 +107,7 @@ export function LeaveSheet({ open, onClose }: { open: boolean; onClose: () => vo
 
   const WI = rain ? weatherIcon(rain.w.code, rain.w.obs_text || rain.w.text, rain.w.day) : Sun;
   return (
+    <>
     <Sheet open={open} onOpenChange={(v) => !v && onClose()} title="出門前檢查" icon={<DoorOpen className="size-5" />}
       description={on.length ? `還有 ${on.length} 個電器開著` : "電器都關好了"}>
       <div className="space-y-5">
@@ -161,6 +170,8 @@ export function LeaveSheet({ open, onClose }: { open: boolean; onClose: () => vo
         {!scene && <p className="text-sm text-muted-foreground">在「自動化 → 大家都出門時」選好出門要執行的情境，這裡就會有一鍵執行的按鈕。</p>}
       </div>
     </Sheet>
+    <BatchConfirm ask={ask} onClose={() => setAsk(null)} />
+    </>
   );
 }
 
