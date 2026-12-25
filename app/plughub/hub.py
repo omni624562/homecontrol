@@ -360,7 +360,12 @@ class Hub(PresenceMixin, OwedMixin):
             # 攝影機看到的事：重開（更新程式）之後還要記得，不然「誰出門了」「家裡有沒有人在動」又要從頭等
             "seen": {"door_ins": self._door_ins, "door_live": self._door_live, "door_cover": self._door_cover,
                      "door_in_pending": self._door_in_pending, "door_outs": self._door_outs, "room_seen": list(self._room_seen), "cam_moved": self._cam_moved,
-                     "cam_pending": self._cam_pending, "cam_alert": self._cam_alert, "cam_quiet": self._cam_quiet, "stuck": self._stuck},
+                     "cam_pending": self._cam_pending, "cam_alert": self._cam_alert, "cam_quiet": self._cam_quiet, "stuck": self._stuck,
+                     # 「沒人就關」關過了沒、最後什麼時候看到人：不記的話每次更新程式都會從頭算，手動再打開的又被關一次
+                     "cam_empty": {cid: {"done": bool(cs["empty"].get("done")), "pending": cs["empty"].get("pending"), "seen": cs.get("seen")}
+                                   for cid, cs in self.cameras.state.items() if isinstance(cs.get("empty"), dict)}},
+            # 動靜自動化：這盞燈是不是規則開的。不記的話重開之後規則就不會幫忙關
+            "mrule": {rid: {"own": bool(v.get("own")), "last": v.get("last") or 0.0, "muted": bool(v.get("muted"))} for rid, v in self._mrule.items()},
         }
 
     def _load_runtime(self) -> None:
@@ -415,6 +420,13 @@ class Hub(PresenceMixin, OwedMixin):
                 self._room_seen = (float(seen["room_seen"][0]), str(seen["room_seen"][1]))
             for name in ("cam_moved", "cam_pending", "cam_alert", "cam_quiet"):
                 getattr(self, "_" + name).update({k: float(v) for k, v in (seen.get(name) or {}).items()})
+            for cid, v in (seen.get("cam_empty") or {}).items():
+                cs = self.cameras.state.setdefault(str(cid), {})
+                cs.setdefault("empty", {"done": bool(v.get("done")), "pending": v.get("pending")})
+                if v.get("seen") and not cs.get("seen"):
+                    cs["seen"] = float(v["seen"])
+            for rid, v in (d.get("mrule") or {}).items():
+                self._mrule[str(rid)] = {"own": bool(v.get("own")), "last": float(v.get("last") or 0), "busy": False, "fired": None, "muted": bool(v.get("muted"))}
             if d.get("saved_at"):
                 self._down = (float(d["saved_at"]), now)  # 這段時間樹莓派沒在跑：錯過的排程要補
             _LOGGER.info("載入上次的資料：%d 個插座、%d 台網路裝置", len(self.plugs), len(self.router.clients))
@@ -3197,11 +3209,13 @@ class Hub(PresenceMixin, OwedMixin):
             self._probe_at = time.time()
             self._probe_busy = False
 
-    def _due(self, key: str, hms: str, now: datetime) -> bool:
-        """排程時間已到（容許晚 SCHEDULE_GRACE 秒，避免卡住時錯過），而且今天這個時間還沒執行過。"""
+    def _due(self, key: str, hms: str, now: datetime, day: date | None = None) -> bool:
+        """排程時間已到（容許晚 SCHEDULE_GRACE 秒，避免卡住時錯過），而且這一天這個時間還沒執行過。
+        day：排程是哪一天的（預設今天）；剛過午夜時也要看昨天最後幾分鐘的，不然跨午夜的重開會漏掉。"""
         h, m, sec = (int(x) for x in hms.split(":"))
-        late = now.hour * 3600 + now.minute * 60 + now.second - (h * 3600 + m * 60 + sec)
-        mark = f"{now.date().isoformat()} {hms}"
+        day = day or now.date()
+        late = int((now - datetime(day.year, day.month, day.day)).total_seconds()) - (h * 3600 + m * 60 + sec)
+        mark = f"{day.isoformat()} {hms}"
         ok = 0 <= late <= SCHEDULE_GRACE
         if not ok and SCHEDULE_GRACE < late <= SCHEDULE_CATCHUP and self._down:
             # 排程的時間落在樹莓派沒在跑的那一段（更新程式、當機重開）：開起來之後補做
@@ -3221,11 +3235,16 @@ class Hub(PresenceMixin, OwedMixin):
 
     async def run_schedule(self) -> None:
         now = datetime.now()
+        days = [now.date()]
+        if now.hour == 0 and now.minute * 60 + now.second <= SCHEDULE_CATCHUP:
+            days.insert(0, now.date() - timedelta(days=1))  # 剛過午夜：昨天最後幾分鐘的排程也要看
         for sched in self.store.schedules:
             key = sched["id"]
-            at = self.sched_time(sched, now.date())
-            if sched["enabled"] and at and now.weekday() in sched["days"] and self._due(key, at, now):
-                why = self.skip_reason(sched, now.date()) or ("沒人在家" if sched.get("need_home") and self.everyone_out() else None)
+            for day in days:
+                at = self.sched_time(sched, day)
+                if not (sched["enabled"] and at and day.weekday() in sched["days"] and self._due(key, at, now, day)):
+                    continue
+                why = self.skip_reason(sched, day) or ("沒人在家" if sched.get("need_home") and self.everyone_out() else None)
                 if why:
                     self.sched_skipped[key] = why
                     _LOGGER.info("排程 %s 今天不執行：%s", key, why)
@@ -3233,7 +3252,7 @@ class Hub(PresenceMixin, OwedMixin):
                     self.usage.hit(f"auto:schedule-{sched.get('action') or 'run'}")
                     self._spawn(self._run_one(sched))
             # 關閉之後指定時間再打開：只開被這個排程關掉、現在還關著的
-            if sched.get("restore_at") and self._due(f"{key}:restore", sched["restore_at"], now):
+            if sched.get("restore_at") and any(self._due(f"{key}:restore", sched["restore_at"], now, day) for day in days):
                 if f"sched:{key}" in self.store.data["remembered"]:
                     self._spawn(self._restore_sched(key))
 
