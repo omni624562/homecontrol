@@ -247,6 +247,7 @@ class RouterFw:
         except Exception:  # noqa: BLE001
             _LOGGER.exception("讀 routerfw.json 失敗")
         self.busy = False
+        self.new24: list[str] = []  # 剛新增、還沒通知的整段封鎖
 
     def save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
@@ -336,6 +337,11 @@ class RouterFw:
         ai = [ip for ip, v in self.s["ai_block"].items() if now - v["t"] < AI_DAYS * 86400 and can_block(ip, family_ips)]
         bad = [ip for ip in dict.fromkeys([*attack_ips, *ai]) if ":" not in ip and ipaddress.ip_address(ip) not in fam and ip not in allow]
         n24 = nets24(bad, fam24)
+        told = self.s.get("nets24_told")
+        if told is None:  # 第一次：現在已經封著的不用再講
+            told = list(n24)
+        self.new24 += [n for n in n24 if n not in told and n not in self.new24]
+        self.s["nets24_told"] = [n for n in told if n in n24] + [n for n in n24 if n not in told]
         self.s["nets24"] = n24
 
         def ok_ip(ip: str) -> bool:

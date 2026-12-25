@@ -349,3 +349,19 @@ def test_away_alert_only_when_someone_nears_home_door(hub, monkeypatch):
     hub._door_live = t2 + 199
     hub._camera_pending(t2 + 200)
     assert "⚠️ 沒人在家，但攝影機看到人" in [x for x, _ in hub.notes]
+
+
+def test_actually_home_pin_survives_someone_else_leaving(hub):
+    """「其實在家」的人：家裡還有別人時，大門口看到人出去是別人，不能把他改成出門。"""
+    now = time.time()
+    other = "AA:BB:CC:00:00:02"
+    home(hub, now, ("May", PIXEL), ("Eric", other))
+    hub._door_live = 0.0
+    hub.router.clients[PIXEL]["seen"] = now - 700
+    hub._router_presence(now + 1)
+    assert hub._presence["p0"]["home"] is False and hub._presence["p1"]["home"]
+    hub.presence_override("p0", True)
+    t = feed(hub, time.time() + 60, 9, OUT)  # Eric 出門，手機還沒斷
+    hub.router.clients[other]["seen"] = t
+    hub._router_presence(t + 1)
+    assert hub._presence["p0"]["home"] and hub._presence["p0"].get("pin")

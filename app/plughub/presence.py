@@ -159,7 +159,9 @@ class PresenceMixin:
                 self._dirty = True
             elif st["home"] != home and (home or settled):
                 if not home and st.get("pin"):  # 手動改成「其實在家」：到大門口再看到人出去、或 12 小時為止
-                    if now - st["pin"] < PIN_MAX and not any(t >= st["pin"] for t, _ in self._door_outs):
+                    # 家裡還有別人在：大門口看到的多半是那個人出去，留給他的手機去認，不算在這個人頭上
+                    others = any(self._presence.get(q["id"], {}).get("home") for q in people if q["id"] != p["id"])
+                    if now - st["pin"] < PIN_MAX and (others or not any(t >= st["pin"] for t, _ in self._door_outs)):
                         continue
                     st.pop("pin")
                 extra = "" if home else self._left_check(p, st, last, now)

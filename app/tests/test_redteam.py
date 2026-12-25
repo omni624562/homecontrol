@@ -195,3 +195,68 @@ def test_bridge_notify_is_serialised(tmp_path, monkeypatch):
     for t in ts:
         t.join()
     assert sorted(got) == sorted(f"n{i}" for i in range(12)) and b.pending == []
+
+
+# ---- 你決定要做的（2026-12-25）----
+
+def test_backup_leaves_out_keys(data_dir, tmp_path):
+    import tarfile
+    from datetime import date
+
+    from plughub import backup
+
+    (data_dir / "store.json").write_text('{"rooms": []}', "utf-8")
+    for name in ("secrets.json", "push.json", "auth.json"):
+        (data_dir / name).write_text("{}", "utf-8")
+    (data_dir / "tls").mkdir()
+    for name in ("ca.key", "server.key", "public.key", "ca.crt"):
+        (data_dir / "tls" / name).write_text("x", "utf-8")
+    out = backup.make_backup(data_dir, tmp_path / "nas", date(2026, 12, 25))
+    with tarfile.open(out) as tar:
+        names = set(tar.getnames())
+    assert {"store.json", "auth.json", "tls/ca.crt"} <= names
+    assert not names & {"secrets.json", "push.json", "tls/ca.key", "tls/server.key", "tls/public.key"}
+
+
+def test_new_blocked_range_is_announced_once(tmp_path):
+    from plughub import routerfw as fw
+
+    r = fw.RouterFw(tmp_path)
+    r.lists([], ["9.9.1.1", "9.9.1.2", "9.9.1.3"])
+    assert r.new24 == []  # 第一次：原本就封著的不講
+    r.lists([], ["9.9.1.1", "9.9.1.2", "9.9.1.3", "9.9.2.1", "9.9.2.2", "9.9.2.3"])
+    r.lists([], ["9.9.1.1", "9.9.1.2", "9.9.1.3", "9.9.2.1", "9.9.2.2", "9.9.2.3"])
+    assert r.new24 == ["9.9.2.0/24"]
+    r.new24 = []
+    r.lists([], ["9.9.1.1", "9.9.1.2", "9.9.1.3", "9.9.2.1", "9.9.2.2", "9.9.2.3"])
+    assert r.new24 == []
+
+
+def test_keep_on_plug_gets_no_anomaly_notice(hub, monkeypatch):
+    from datetime import datetime
+
+    add_plug(hub, "f", "冰箱", on=True)
+    add_plug(hub, "t", "電視", on=True)
+    hub.store.meta("f").keep_on = True
+    monkeypatch.setattr(hub, "find_anomalies", lambda: [{"plug": "f", "kind": "rise", "text": "冰箱變耗電"}, {"plug": "t", "kind": "rise", "text": "電視變耗電"}])
+    sent: list = []
+    monkeypatch.setattr(hub.notifier, "send", lambda title, msg, priority="default": sent.append(msg))
+
+    class Nine(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 25, 9, 30)
+
+    monkeypatch.setattr(hubmod(), "datetime", Nine)
+    hub._check_anomalies(time.time(), {})
+    assert sent == ["電視變耗電"]
+
+
+def test_outside_cannot_change_family_or_notify_settings(app_module):
+    w = app_module.admin_write
+    for m, p in [("POST", "/api/people"), ("PUT", "/api/people/p0"), ("DELETE", "/api/people/p0"), ("PUT", "/api/notify"),
+                 ("PATCH", "/api/auth/devices/x"), ("DELETE", "/api/auth/devices/x")]:
+        assert w(m, p), (m, p)
+    for m, p in [("GET", "/api/people"), ("POST", "/api/people/p0/presence"), ("GET", "/api/notify/usage"), ("PUT", "/api/settings"),
+                 ("GET", "/api/auth/devices"), ("POST", "/api/presence/away-now")]:
+        assert not w(m, p), (m, p)
