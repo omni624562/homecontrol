@@ -406,6 +406,7 @@ export function EnergyPage() {
                       <span className="block font-semibold tabular-nums">{fmt(p.month_min / 60, 0)} 小時</span>
                     )}
                   </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
                 </button>
               );
             })}

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CalendarClock, CircleAlert, GripVertical, MapPin, Timer, Users } from "lucide-react";
+import { CalendarClock, ChevronRight, CircleAlert, GripVertical, MapPin, Timer, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PersonSheet, personStatus } from "@/components/person-sheet";
 import { Button } from "@/components/ui/button";
@@ -136,6 +136,7 @@ export function PeoplePanel({ state, now, className, handle }: { state: HubState
                   </span>
                   {ago && x.home !== null && <span className="block text-xs tabular-nums text-muted-foreground">{ago}</span>}
                 </span>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
               </button>
             </li>
           );
