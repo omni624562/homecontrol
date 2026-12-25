@@ -361,6 +361,11 @@ def test_router_hit_is_not_called_decoy_when_the_real_app_was_touched():
     assert st.aimed_at_decoy(f, src(decoy=decoy)) == BAD
     door = {BAD: {"first": NOW - 3650, "last": NOW - 3600, "kinds": Counter({"unknown": 1}), "paths": ["/"]}}
     assert st.aimed_at_decoy(f, src(decoy=decoy, door=door)) is None  # 同時也碰了真的 App：路由器擋下的那一次不能當成只是在打誘餌
+    # 那天它也敲了誘餌以外的埠（還沒碰到 App 就被路由器擋掉）：一樣不能當成只是在打誘餌
+    day = time.strftime("%Y-%m-%d", time.localtime(f["t"]))
+    knock = lambda ports: {BAD: {"days": {day: ports}, "ports": len(ports), "first": NOW - 5000}}  # noqa: E731
+    assert st.aimed_at_decoy(f, src(decoy=decoy, knock=knock({12222, 9443}))) is None
+    assert st.aimed_at_decoy(f, src(decoy=decoy, knock=knock({12222}))) == BAD
 
 
 def test_assets_need_whole_words():
