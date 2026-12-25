@@ -215,8 +215,8 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
 
     @app.post("/api/routerfw/allow")
     async def fw_allow(body: dict = Body(...)) -> dict[str, Any]:
-        """「不要封」：正常的位址被公開清單誤列。之後任何清單都不再封它：{"ip"}。"""
-        await core.allow(_ip(body))
+        """「不要封」：正常的位址被公開清單誤列。之後任何清單都不再封它：{"ip"}。{"ip", "on": false} 是收回這句話。"""
+        await core.allow(_ip(body), body.get("on") is not False)
         return core.fw_status()
 
     @app.post("/api/routerfw/unblock")

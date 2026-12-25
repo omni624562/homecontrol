@@ -14,9 +14,20 @@ import { hhmm } from "@/sec/time";
 export type Target = { ip: string } | { dev: string };
 let cur: Target | null = null;
 const subs = new Set<() => void>();
+const set = (t: Target | null) => { cur = t; subs.forEach((f) => f()); };
+const inHistory = () => !!(history.state as { ent?: Target } | null)?.ent;
+/** 打開（或關掉）面板。打開時在瀏覽器的紀錄多記一筆：手機按「返回」就是關掉面板，不是跳到上一頁、面板還蓋在上面。
+ * 面板裡再點另一個 IP：換掉那一筆，不往上疊（不然要按好幾次返回才出得去）。 */
 export function openEntity(t: Target | null) {
-  cur = t;
-  subs.forEach((f) => f());
+  if (t) {
+    if (inHistory()) history.replaceState({ ent: t }, "");
+    else history.pushState({ ent: t }, "");
+  } else if (inHistory()) history.back();  // 接著的 popstate 會再關一次，沒關係
+  set(t);
+}
+if (typeof window !== "undefined") {
+  if (inHistory()) history.replaceState(null, "");  // 重新整理之後面板沒開：那一筆記號拿掉
+  addEventListener("popstate", (e) => set((e.state as { ent?: Target } | null)?.ent ?? null));
 }
 const useTarget = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => cur, () => null);
 
@@ -30,9 +41,9 @@ const RISK: Record<Risk["level"], string> = {
 };
 const LEVEL_OF: Record<string, Risk["level"]> = { 高: "high", 中: "mid", 低: "low" };
 
-/** 風險的標籤：高／中／低加分數；「記錄」不寫分數。 */
-export function RiskChip({ word, score, level }: { word: string; score: number; level?: Risk["level"] }) {
-  return <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap tabular-nums", RISK[level || LEVEL_OF[word] || "info"])}>{word}{score > 0 && <span className="ml-1 font-normal">{score}</span>}</span>;
+/** 風險的標籤：只寫高／中／低。分數放在點開之後的理由那裡（跟總覽的「安全分數」方向相反，並排會搞混）。 */
+export function RiskChip({ word, level }: { word: string; level?: Risk["level"] }) {
+  return <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap", RISK[level || LEVEL_OF[word] || "info"])}>{word}</span>;
 }
 
 /** 為什麼是這個分數：一條理由一行，加幾分、減幾分。 */
@@ -82,7 +93,8 @@ export function TechList({ tech, eg }: { tech: Tech[]; eg?: boolean }) {
   );
 }
 
-const LINK = "underline decoration-dotted underline-offset-4 hover:text-primary focus-visible:text-primary focus-visible:outline-none";
+// tap：手機上把可以點的範圍上下各加大一點（index.css），字本身不變
+const LINK = "tap underline decoration-dotted underline-offset-4 hover:text-primary focus-visible:text-primary focus-visible:outline-none";
 const stop = (e: React.MouseEvent, t: Target) => { e.preventDefault(); e.stopPropagation(); openEntity(t); };
 
 /** 一個外面的 IP：點了看它做過的所有事。 */
@@ -96,7 +108,7 @@ export function Dev({ name, className }: { name: string; className?: string }) {
 }
 
 interface IpData {
-  kind: "ip"; ip: string; country: string | null; city: string | null; org: string | null; tags: string[]; blocked: string | null; can_block: boolean; block_note?: string | null; research: boolean; tool?: boolean;
+  kind: "ip"; ip: string; manual?: string | null; country: string | null; city: string | null; org: string | null; tags: string[]; blocked: string | null; can_block: boolean; block_note?: string | null; research: boolean; tool?: boolean;
   actor: { type: string; sure: string; why: string[] } | null; days: number; last: number | null; an: { stage: number; reached: boolean[]; intent: string[]; tech: Tech[] };
   knock: number[]; pairs: string[]; door: { n: number; paths: string[] } | null; stories: StoryRef[]; peers: string[]; linked: string[];
 }
@@ -120,7 +132,7 @@ function useWide() {
 }
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
-  return <section><h3 className="mb-1.5 text-xs font-semibold text-muted-foreground">{title}</h3>{children}</section>;
+  return <section><h3 className="mb-1.5 text-[13px] font-semibold text-muted-foreground">{title}</h3>{children}</section>;
 }
 
 function Stories({ list, go }: { list: StoryRef[]; go: (hash: string) => void }) {
@@ -130,7 +142,7 @@ function Stories({ list, go }: { list: StoryRef[]; go: (hash: string) => void })
       {list.map((s) => (
         <li key={s.key}>
           <button type="button" onClick={() => go(`#story/${encodeURIComponent(s.key)}`)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/60">
-            <RiskChip word={s.word} score={s.score} />
+            <RiskChip word={s.word} />
             <span className="min-w-0 flex-1"><span className="block break-words">{s.title}</span><span className="block text-xs text-muted-foreground">{hhmm(s.last)}{s.open ? "・要看一下" : "・不用處理"}</span></span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           </button>
@@ -142,11 +154,23 @@ function Stories({ list, go }: { list: StoryRef[]; go: (hash: string) => void })
 
 function IpBody({ d, go, reload }: { d: IpData; go: (hash: string) => void; reload: () => void }) {
   const [busy, setBusy] = useState(false);
+  const unblock = async () => {
+    setBusy(true);
+    try {
+      await api("POST", "/api/routerfw/unblock", { net: d.ip });
+      toast.success("解除了");
+      reload();
+    } catch (e) {
+      toast.error("沒有解除", { description: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
   const block = async () => {
     setBusy(true);
     try {
       await api("POST", "/api/routerfw/block", { net: d.ip, why: "在資安中心看過它做的事" });
-      toast.success("好，路由器封鎖它了");
+      toast.success("好，路由器封鎖它了", { description: "不會到期。要解除：再點這個 IP，或到「自動防禦」。", action: { label: "復原", onClick: () => { void unblock(); } } });
       reload();
     } catch (e) {
       toast.error("沒有封成", { description: (e as Error).message });
@@ -170,7 +194,12 @@ function IpBody({ d, go, reload }: { d: IpData; go: (hash: string) => void; relo
           {d.an.intent.map((x) => <span key={x} className="rounded-full bg-muted px-2 py-0.5">{x}</span>)}
           {d.days > 1 && <span className="rounded-full bg-muted px-2 py-0.5">{d.days} 天都來過</span>}
         </p>
-        {d.blocked ? <p className="flex items-start gap-2 text-sm"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />路由器已經封鎖它：{d.blocked}。誘餌還是會讓它進來，才看得到它想做什麼。</p>
+        {d.blocked ? (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <p className="flex min-w-0 flex-1 basis-56 items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden /><span>路由器已經封鎖它（{d.blocked}），它連不到你家。只有誘餌還讓它碰，才看得到它想做什麼。{d.manual && d.manual !== d.ip && `要解除整段 ${d.manual}，到「自動防禦」。`}</span></p>
+            {d.manual === d.ip && <Button size="sm" variant="outline" disabled={busy} onClick={unblock}>解除</Button>}
+          </div>
+        )
           : d.can_block ? <div className="flex flex-wrap items-center gap-3 text-sm"><span className="min-w-0 flex-1 basis-40 text-muted-foreground">路由器還沒封鎖它。</span><Button size="sm" variant="outline" disabled={busy} onClick={block}><Ban />封鎖這個 IP</Button></div>
             : <p className="text-sm text-muted-foreground">{d.block_note ? `路由器沒有封鎖它。${d.block_note}` : "路由器沒有封鎖它（這個位址不能從這裡封：是公共服務、家人用過的，或還沒設定路由器）。"}</p>}
       </div>
@@ -181,14 +210,14 @@ function IpBody({ d, go, reload }: { d: IpData; go: (hash: string) => void; relo
         <Part title="它碰過的東西">
           <ul className="space-y-1 text-sm">
             {d.knock.length > 0 && <li>敲過路由器的埠：<span className="tabular-nums">{d.knock.slice(0, 16).join("、")}</span>{d.knock.length > 16 && ` 等 ${d.knock.length} 個`}</li>}
-            {d.pairs.length > 0 && <li className="break-all">最常試的帳號／密碼：<span className="font-mono text-[13px]">{d.pairs.join("、")}</span></li>}
-            {d.door && <li className="break-all">你家真的入口：{d.door.n} 次，都擋在門外{d.door.paths.length > 0 && <>（<span className="font-mono text-[13px]">{d.door.paths.join("、")}</span>）</>}</li>}
+            {d.pairs.length > 0 && <li className="break-words">最常試的帳號／密碼：<span className="font-mono text-[13px]">{d.pairs.join("、")}</span></li>}
+            {d.door && <li className="break-words">你家真的入口：{d.door.n} 次，都擋在門外{d.door.paths.length > 0 && <>（<span className="font-mono text-[13px]">{d.door.paths.join("、")}</span>）</>}</li>}
           </ul>
         </Part>
       )}
-      {d.linked.length > 0 && <Part title="家裡連過它的裝置"><p className="flex flex-wrap gap-x-3 gap-y-1 text-sm font-medium text-red-700 dark:text-red-400">{d.linked.map((n) => <Dev key={n} name={n} />)}</p></Part>}
+      {d.linked.length > 0 && <Part title="家裡連過它的裝置"><p className="flex flex-wrap gap-x-3 gap-y-2 text-sm font-medium text-red-700 dark:text-red-400">{d.linked.map((n) => <Dev key={n} name={n} />)}</p></Part>}
       <Part title="跟它有關的事"><Stories list={d.stories} go={go} /></Part>
-      {d.peers.length > 0 && <Part title="同一套工具的其他 IP"><p className="flex flex-wrap gap-x-3 gap-y-1">{d.peers.map((p) => <Ip key={p} ip={p} />)}</p></Part>}
+      {d.peers.length > 0 && <Part title="同一套工具的其他 IP"><p className="flex flex-wrap gap-x-3 gap-y-2">{d.peers.map((p) => <Ip key={p} ip={p} />)}</p></Part>}
       {d.tags.length > 0 && <Part title="公開的黑名單"><p className="text-sm">{d.tags.join("、")}</p></Part>}
       <Button size="sm" variant="outline" onClick={evidence}>看它在你家入口留下的每一筆證據</Button>
     </div>
@@ -226,7 +255,7 @@ function DevBody({ d, go }: { d: DevData; go: (hash: string) => void }) {
         </Part>
       )}
       {d.personal && <p className="text-sm text-muted-foreground">這是個人的裝置：不看它平常上什麼網站、連去哪裡（隱私）。只有三種情況會記下那一筆：連到攻擊過你家的 IP、想連封鎖清單上的位址、碰了家裡的誘餌。</p>}
-      <Button size="sm" variant="outline" onClick={() => go("#inside")}>到「家裡的裝置」看全部</Button>
+      {!location.hash.startsWith("#inside") && <Button size="sm" variant="outline" onClick={() => go("#inside")}>到「家裡的裝置」看全部</Button>}
     </div>
   );
 }
@@ -247,7 +276,10 @@ export function EntitySheet() {
     return () => { live = false; };
   }, [q, n]);
   const close = () => { openEntity(null); setD(null); };
-  const go = (hash: string) => { close(); location.hash = hash; };
+  const go = (hash: string) => {
+    setD(null);
+    if (inHistory()) { set(null); location.replace(hash); } else { set(null); location.hash = hash; }
+  };
   const name = t ? ("ip" in t ? t.ip : t.dev) : "";
   const fresh = d && (d.kind === "ip" ? d.ip : d.name) === name ? d : null;
   const sub = fresh ? (fresh.kind === "ip" ? [fresh.country, fresh.city, fresh.org].filter(Boolean).join("・") || "查不到它在哪裡"

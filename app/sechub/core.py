@@ -149,7 +149,11 @@ class Core:
 
     # ---- 路由器防火牆 ----
     def fw_status(self) -> dict[str, Any]:
-        return {**self.fw.status(), "n_tw": self.fw.s.get("n_tw"), "n_block": self.fw.s.get("n_block"), "n_attack": self.fw.s.get("n_attack")}
+        """自動防禦那一頁。被擋下的每一筆加上：是家裡哪一台（name）、為什麼被擋（why）、是不是在你自己封鎖的那一段裡（manual：這種按「不要封」沒有用）。"""
+        st = self.fw.status()
+        hits = [{**h, "name": self._hit_name(h), "why": self.fw.which(h["dst"]) if h["what"] == "out" else None, "manual": self.fw.manual_of(h["dst"]) if h["what"] == "out" else None}
+                for h in st.get("hits") or []]
+        return {**st, "hits": hits, "n_tw": self.fw.s.get("n_tw"), "n_block": self.fw.s.get("n_block"), "n_attack": self.fw.s.get("n_attack")}
 
     async def fw_push(self) -> None:
         if not self.router or self.fw.busy:
@@ -204,7 +208,15 @@ class Core:
         await self._quick(routerfwmod.quick_net_cmd(net, False))
         return True
 
-    async def allow(self, ip: str) -> None:
+    async def allow(self, ip: str, on: bool = True) -> None:
+        if not on:  # 收回「不要封」：它還在哪一份清單上，就馬上照那一份封回去
+            if self.fw.allow_del(ip):
+                self.note("收回不要封", net=ip)
+                self._stale()
+                fn = self.blocked_fn()
+                if fn(ip):
+                    await self._quick(routerfwmod.quick_cmd(ip, True))
+            return
         self.fw.ai_del(ip, time.time())
         self.note("不要封", net=ip)
         self._stale()
@@ -453,7 +465,7 @@ class Core:
         nets: dict[int, list[tuple[ipaddress.IPv4Network, str]]] = {}
         for x in block:
             if x in manual:
-                why = "你自己封鎖的網段"
+                why = "你自己封鎖的網段" if "/" in x else "你自己封鎖的"
             elif "/" in x:
                 why = "好幾個攻擊者來自的整段" if x in n24 else "Spamhaus（犯罪集團控制的網段）"
             else:
@@ -514,9 +526,11 @@ class Core:
         door = src["door"].get(ip)
         seen = ip in src["decoy"] or bool(door)  # 真的連上來過（誘餌或入口有紀錄）。只有敲門紀錄的，來源位址可以假造：不提供一鍵封鎖，免得被人騙去封掉正常的網站
         can = bool(self.router) and routerfwmod.can_block(ip, self.family(), self.ours())
-        return {"kind": "ip", "ip": ip, "country": COUNTRY.get(geo.get("country"), geo.get("country")), "city": geo.get("city"), "org": org.get("org"),
+        manual = self.fw.manual_of(ip)
+        return {"kind": "ip", "ip": ip, "manual": manual,  # 你自己封鎖的那一筆（整段的話是那一段）：面板上可以直接解除
+                "country": COUNTRY.get(geo.get("country"), geo.get("country")), "city": geo.get("city"), "org": org.get("org"),
                 "tags": [routerfwmod.FEEDS[k][1] if k in routerfwmod.FEEDS else "Claude 判定" for k in self._tags()(ip)], "blocked": src["blocked"](ip),
-                "can_block": can and seen, "block_note": "只有敲門的紀錄（來源位址可以假造），不提供一鍵封鎖；確定要封的話到「自動防禦」自己加。" if can and not seen else None,
+                "can_block": can and seen, "block_note": "它只敲過路由器的門，沒有真的連上來。敲門的來源位址可以假造，所以這裡不提供封鎖。" if can and not seen else None,
                 "actor": base["actor"].get(ip), "days": len(src["days"].get(ip) or ()),
                 "last": src["last"].get(ip), "research": ip in base["research"], "tool": ip in base["tools"],
                 "an": {"stage": an["stage"], "reached": an["reached"], "intent": [tactics.INTENT[k] for k in an["intent"]], "tech": [{k: t[k] for k in ("id", "stage", "text", "n", "eg")} for t in an["tech"]]},
@@ -913,10 +927,10 @@ class Core:
         who = {w["type"]: w["ips"] for w in st["who"]}
         last = s["analyses"][0] if s["analyses"] else None
         parts = [
-            {"key": "decoy", "label": "誘餌", "ok": s["decoy_live"], "text": f"24 小時內 {st['decoy_ips']} 個 IP 碰過" if s["decoy_live"] else "24 小時沒有紀錄：可能停了"},
-            {"key": "knock", "label": "敲門紀錄", "ok": bool(s["knock_at"]) and now - s["knock_at"] < 2 * 3600, "text": f"{st['knock_ips']} 個 IP 敲過路由器", "at": s["knock_at"]},
+            {"key": "decoy", "label": "誘餌", "ok": s["decoy_live"], "text": f"24 小時內 {st['decoy_ips']:,} 個 IP 碰過" if s["decoy_live"] else "24 小時沒有紀錄：可能停了"},
+            {"key": "knock", "label": "敲門紀錄", "ok": bool(s["knock_at"]) and now - s["knock_at"] < 2 * 3600, "text": f"24 小時內 {st['knock_ips']:,} 個 IP 敲過路由器", "at": s["knock_at"]},
             {"key": "fw", "label": "路由器封鎖清單", "ok": not fw["error"] and bool(fw["pushed_at"]) and now - fw["pushed_at"] < 2 * FW_EVERY,
-             "text": fw["error"] or f"{fw['n_block'] or 0} 筆", "at": fw["pushed_at"]},
+             "text": fw["error"] or f"{fw['n_block'] or 0:,} 筆", "at": fw["pushed_at"]},
             {"key": "app", "label": "跟家庭中控的連線", "ok": now - self.bridge.ctx_at < 900,
              "text": f"有 {len(self.bridge.pending)} 則通知還沒送出去" if self.bridge.pending else "正常" if now - self.bridge.ctx_at < 900 else "連不上：照樣收集和擋，通知先記著", "at": self.bridge.ctx_at or None},
         ]
@@ -924,7 +938,7 @@ class Core:
         late = va["nas_error"] and now - va["nas_error"]["t"] > 3 * 3600
         parts[1:1] = [{"key": "inside", "label": "家裡的誘餌", "ok": ins["alive"], "text": ("第一天先認識家裡的裝置，只有很可疑的才通知" if ins["learning"] else "有人碰就通知") if ins["alive"] else "沒有回應：可能停了", "at": None}]
         parts.insert(-1, {"key": "vault", "label": "證據複製到 NAS", "ok": bool(va["nas_at"]) and not late and (va["checked"] or {"ok": True})["ok"],
-                          "text": f"寫不進 NAS：{va['nas_error']['why']}（先存在樹莓派，恢復再補）" if va["nas_error"] else f"{va['total']} 筆", "at": va["nas_at"]})
+                          "text": f"寫不進 NAS：{va['nas_error']['why']}（先存在樹莓派，恢復再補）" if va["nas_error"] else f"{va['total']:,} 筆", "at": va["nas_at"]})
         ms = self.machines.status(now)
         if ms:
             quiet = [m["name"] for m in ms if m["late"]]
@@ -934,7 +948,7 @@ class Core:
         day = [h for h in fw["hits"] if now - h["t"] < 86400]
         alerts = []
         if day:
-            alerts.append({"tab": "fw", "text": f"24 小時內家裡有 {len({h['src'] for h in day})} 台裝置想連壞位址，已經擋下"})
+            alerts.append({"tab": "fw", "text": f"24 小時內家裡有 {len({h['src'] for h in day})} 台裝置想連封鎖清單上的位址，已經擋下"})
         touched = [d for d in ins["devices"] if now - d["last"] < 86400 and not d["quiet"]]
         if touched:
             alerts.insert(0, {"tab": "inside", "text": f"{'、'.join(d['name'] for d in touched[:3])}{' 等' if len(touched) > 3 else ''} 碰了家裡的誘餌"})

@@ -3,7 +3,7 @@ import { ChevronRight, Copy, Download, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { WhatIs } from "@/components/sec-ui";
+import { Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Card } from "@/sec/card";
@@ -46,12 +46,12 @@ function TipRow({ m, t, busy, post }: { m: Machine; t: Tip; busy: boolean; post:
   return (
     <li>
       <details className="group/t">
-        <summary className="flex cursor-pointer list-none items-center gap-2 py-2.5 pr-5 pl-10 text-sm hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-center gap-2 py-2.5 pr-4 sm:pr-5 pl-10 text-sm hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
           <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/t:rotate-90" aria-hidden />
           <span className={cn("min-w-0 flex-1 break-words", t.level !== "low" && "font-medium")}>{t.title}</span>
           {t.level === "low" && <span className="shrink-0 text-xs text-muted-foreground">不急</span>}
         </summary>
-        <div className="space-y-2 pr-5 pb-4 pl-16 text-sm leading-relaxed">
+        <div className="space-y-2 pr-4 sm:pr-5 pb-4 pl-16 text-sm leading-relaxed">
           <p className="text-muted-foreground">{t.why}</p>
           <p>{t.how}</p>
           {t.cmd && <div className="flex items-start gap-2"><code className="min-w-0 flex-1 rounded-md border bg-muted/40 px-3 py-2 text-[13px] break-all">{t.cmd}</code><Button size="icon" variant="outline" aria-label="複製指令" onClick={copy}><Copy /></Button></div>}
@@ -68,23 +68,23 @@ function TipRow({ m, t, busy, post }: { m: Machine; t: Tip; busy: boolean; post:
 
 function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string, body: object, ok: string) => void }) {
   const f = m.facts, tips = m.checkup.filter((t) => !t.keep), kept = m.checkup.filter((t) => t.keep), open = m.events.filter(isOpen), old = m.events.filter((e) => !isOpen(e));
-  const bad = !m.at || m.late || open.length > 0;
+  const bad = !m.at || m.late || open.length > 0 || checks(m).some(([, ok]) => !ok);  // 那一列有黃色的字，點就不能是綠的
   const lists: [string, string[] | null | undefined][] = [["開的埠", f.ports?.map((p) => p.replace("tcp ", ""))], ["管理員", f.admins], ["能登入的帳號", f.users], ["SSH 登入過的", f.logins], ["免密碼登入的金鑰", f.keys], ["容器", f.containers],
     ["很忙的程式", f.busy?.map(([u, c, p]) => `${c}（${u}，${Math.round(p)}%）`)], ["會自己啟動的", f.auto]];
   return (
     <li>
       <details className="group/m">
-        <summary className="flex cursor-pointer list-none items-start gap-3 px-5 py-3 hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
-          <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", bad ? "bg-amber-500" : "bg-emerald-600")} role="img" aria-label={bad ? "要看一下" : "正常"} />
+        <summary className="flex cursor-pointer list-none items-start gap-3 px-4 sm:px-5 py-3 hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
+          <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", bad ? "bg-amber-600" : "bg-emerald-600")} role="img" aria-label={bad ? "要看一下" : "正常"} />
           <span className="min-w-0 flex-1">
-            <span className="flex items-baseline gap-2"><Dev name={m.name} className="min-w-0 truncate font-medium" /><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{f.ver}</span><span className="shrink-0 text-xs tabular-nums text-muted-foreground">{m.at ? hhmm(m.at) : "還沒回報"}</span></span>
+            <span className="flex items-baseline gap-2"><Dev name={m.name} className="min-w-0 truncate font-medium" /><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground max-sm:invisible">{f.ver}</span><span className="shrink-0 text-xs tabular-nums text-muted-foreground">{m.at ? hhmm(m.at) : "還沒回報"}</span></span>
             <span className="block text-sm">
               {m.at ? checks(m).map(([t, ok], i) => <span key={t} className={ok ? "text-muted-foreground" : "font-medium text-amber-800 dark:text-amber-300"}>{i > 0 && "・"}{t}</span>) : <span className="text-muted-foreground">在那台電腦執行一次安裝指令，這裡就會出現。</span>}
             </span>
           </span>
           <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-open/m:rotate-90" aria-hidden />
         </summary>
-        <div className="space-y-3 px-5 pb-4 pl-10 text-sm">
+        <div className="space-y-3 px-4 sm:px-5 pb-4 pl-10 text-sm">
           {old.length > 0 && <ul className="space-y-1 text-muted-foreground">{old.slice(0, 6).map((e) => <li key={e.id} className="break-words">{hhmm(e.t)} {e.text}{e.gone ? "（已經好了）" : e.ok ? "（處理好了）" : ""}</li>)}</ul>}
           {m.at && (
             <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[9rem_1fr]">
@@ -101,7 +101,7 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
       {open.length > 0 && (
         <ul className="divide-y border-t bg-amber-50 dark:bg-amber-500/10">
           {open.map((e) => (
-            <li key={e.id} className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 pr-5 pl-10 text-sm", e.level === "high" && "bg-red-50 dark:bg-red-500/10")}>
+            <li key={e.id} className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 pr-4 sm:pr-5 pl-10 text-sm", e.level === "high" && "bg-red-50 dark:bg-red-500/10")}>
               <span className="min-w-0 flex-1 basis-60 break-words">{e.text}<span className="ml-2 text-xs text-muted-foreground">{hhmm(e.t)}</span></span>
               <Button size="sm" variant="outline" className="bg-background" disabled={busy} onClick={() => post("/api/machines/ok", { id: m.id, event: e.id }, "好，記成處理好了")}>處理好了</Button>
             </li>
@@ -110,7 +110,7 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
       )}
       {tips.length > 0 && (
         <div className="border-t">
-          <h3 className="pt-3 pr-5 pb-1 pl-10 text-sm font-semibold">健檢：{tips.length} 件可以改</h3>
+          <h3 className="pt-3 pr-4 sm:pr-5 pb-1 pl-10 text-sm font-semibold">健檢：{tips.some((t) => t.level !== "low") ? `${tips.filter((t) => t.level !== "low").length} 件建議改` : ""}{tips.some((t) => t.level !== "low") && tips.some((t) => t.level === "low") ? "、" : ""}{tips.some((t) => t.level === "low") ? `${tips.filter((t) => t.level === "low").length} 件不急` : ""}</h3>
           <ul>{tips.map((t) => <TipRow key={t.id} m={m} t={t} busy={busy} post={post} />)}</ul>
         </div>
       )}
@@ -131,7 +131,7 @@ export function MachinesCard() {
     const t = setInterval(load, 30000);
     return () => clearInterval(t);
   }, [load]);
-  if (!d) return <div className="h-32 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return <Wait className="h-32" />;
   const act = async (f: () => Promise<void>) => {
     setBusy(true);
     try { await f(); } catch (e) { toast.error("沒有成功", { description: (e as Error).message }); } finally { setBusy(false); }
@@ -152,7 +152,7 @@ export function MachinesCard() {
   return (
     <Card title="電腦和 Jetson" note={d.machines.length ? `${d.machines.length} 台` : undefined} action={<Button size="sm" variant="outline" className="bg-background" aria-expanded={form} onClick={() => { setForm(!form); setGot(null); }}><Plus />加一台</Button>}>
       {form && (
-        <form className="flex flex-wrap items-end gap-3 border-b px-5 py-4" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+        <form className="flex flex-wrap items-end gap-3 border-b px-4 sm:px-5 py-4" onSubmit={(e) => { e.preventDefault(); void add(); }}>
           <label className="grid min-w-0 flex-1 basis-48 gap-1 text-sm">這台叫什麼<Input value={name} maxLength={30} onChange={(e) => setName(e.target.value)} placeholder="例如 ERIC 筆電" /></label>
           <div className="flex rounded-lg border p-0.5" role="group" aria-label="哪一種">
             {([["windows", "Windows"], ["linux", "Linux"]] as [Os, string][]).map(([k, t]) => <button key={k} type="button" aria-pressed={os === k} onClick={() => setOs(k)} className={cn("rounded-md px-3 py-1.5 text-sm", os === k ? "bg-foreground font-semibold text-background" : "text-muted-foreground")}>{t}</button>)}
@@ -162,14 +162,14 @@ export function MachinesCard() {
         </form>
       )}
       {got && (
-        <div className="space-y-2 border-b bg-muted/40 px-5 py-4 text-sm">
+        <div className="space-y-2 border-b bg-muted/40 px-4 sm:px-5 py-4 text-sm">
           <p className="font-medium">下載好了。在「{got.name}」上{got.os === "windows" ? "打開 PowerShell（不用系統管理員）" : "打開終端機，到下載的資料夾"}，貼上這行：</p>
           <code className="block overflow-x-auto rounded-md border bg-background px-3 py-2 text-[13px] whitespace-nowrap">{cmd(got.os, "install")}</code>
           <p className="text-muted-foreground">想先看會送什麼，把最後的 install 換成 show；以後要拿掉就換成 remove。檔案裡有這台專用的密碼，裝好就把它刪掉，不要傳給別人。</p>
         </div>
       )}
       {d.machines.length ? <ul className="divide-y">{d.machines.map((m) => <Row key={m.id} m={m} busy={busy} post={post} />)}</ul>
-        : <p className="px-5 py-4 text-sm text-muted-foreground">還沒有。按「加一台」，它就會自己回報防毒、更新、開了哪些埠。</p>}
+        : <p className="px-4 sm:px-5 py-4 text-sm text-muted-foreground">還沒有。按「加一台」，它就會自己回報防毒、更新、開了哪些埠。</p>}
       <WhatIs>
         <p>每台電腦自己把狀況送過來：Linux 每 10 分鐘，Windows 每小時。這裡沒有能登入那些電腦的鑰匙，也不能叫它們做事，所以資安中心就算被闖進來，也進不了家裡的電腦。</p>
         <p>會送：防毒、防火牆、更新、開的埠、帳號名稱、會自己啟動的程式名稱、防毒抓到的病毒名稱。不會送：檔案、瀏覽紀錄、螢幕、密碼；Windows 也不送正在用什麼程式。</p>

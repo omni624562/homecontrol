@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { WhatIs } from "@/components/sec-ui";
+import { Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { hhmm } from "@/sec/time";
@@ -19,7 +19,7 @@ export function VaultView() {
   const [d, setD] = useState<Data | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { api<Data>("GET", "/api/vault").then(setD).catch(() => {}); }, []);
-  if (!d) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return <Wait className="h-40" />;
   const check = async () => {
     setBusy(true);
     try {
@@ -37,8 +37,8 @@ export function VaultView() {
   return (
     <div className="space-y-5">
       <section className="overflow-hidden rounded-xl border bg-card">
-        <div className="flex flex-wrap items-start gap-3 px-5 py-4">
-          <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", good ? "bg-emerald-600" : "bg-amber-500")} aria-hidden />
+        <div className="flex flex-wrap items-start gap-3 px-4 sm:px-5 py-4">
+          <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", good ? "bg-emerald-600" : "bg-amber-600")} aria-hidden />
           <div className="min-w-0 flex-1 basis-60">
             <h1 className="text-lg font-semibold">{d.total.toLocaleString()} 筆證據</h1>
             <p className="text-sm text-muted-foreground">{d.nas_at ? `${hhmm(d.nas_at)} 複製到 NAS` : "還沒複製過"}{d.wait > 0 ? `・還有 ${d.wait.toLocaleString()} 筆等著` : ""}{d.checked ? `・${hhmm(d.checked.t)} 驗過` : ""}</p>
@@ -49,14 +49,15 @@ export function VaultView() {
         </div>
       </section>
       <section className="overflow-hidden rounded-xl border bg-card">
-        <h2 className="border-b px-5 py-3 font-semibold">NAS 上的檔案<span className="ml-2 text-sm font-normal text-muted-foreground">video／homecontrol-evidence</span></h2>
+        <h2 className="border-b px-4 sm:px-5 py-3 font-semibold">NAS 上的檔案<span className="ml-2 text-sm font-normal text-muted-foreground">video／homecontrol-evidence</span></h2>
         {d.files.length ? (
-          <ul className="divide-y">{d.files.map((f) => <li key={f.day} className="flex gap-3 px-5 py-2.5 text-sm"><span className="min-w-0 flex-1 truncate font-mono text-[13px]">{f.name}</span><span className="shrink-0 tabular-nums text-muted-foreground">{size(f.size)}</span></li>)}</ul>
-        ) : <p className="px-5 py-4 text-sm text-muted-foreground">第一次複製大約要等 10 分鐘。</p>}
+          <ul className="divide-y">{d.files.map((f) => <li key={f.day} className="flex gap-3 px-4 sm:px-5 py-2.5 text-sm"><span className="min-w-0 flex-1 truncate font-mono text-[13px]">{f.name}</span><span className="shrink-0 tabular-nums text-muted-foreground">{size(f.size)}</span></li>)}</ul>
+        ) : <p className="px-4 sm:px-5 py-4 text-sm text-muted-foreground">第一次複製大約要等 10 分鐘。</p>}
         <WhatIs>
           <p>入口的每一筆、安全巡查、兩個誘餌、你在這裡封鎖或解除什麼，都收在這裡，每 10 分鐘複製到 NAS。有人入侵樹莓派想刪掉紀錄時，NAS 上還有一份。</p>
           <p>每一筆都加了「封條」，而且跟上一筆扣在一起：改一筆，後面全部對不起來。每天清晨自動驗一次，也會比對 NAS 上最近 7 天的檔案，被改過或刪掉就馬上通知。</p>
-          <p>現在的封條：<span className="font-mono">{d.seal}</span>。樹莓派上留 90 天，NAS 上的不會自動刪。</p>
+          <p>樹莓派上留 90 天，NAS 上的不會自動刪。</p>
+          <p className="break-all">現在的封條（報案時可以一起給）：<span className="font-mono text-xs">{d.seal}</span></p>
         </WhatIs>
       </section>
     </div>

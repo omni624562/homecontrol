@@ -158,6 +158,15 @@ def csv_set(v: str | None) -> list[str]:
 
 # ---------- 判斷 ----------
 
+def _md(day: str) -> str:
+    """'2026-12-24' →「12/24」（畫面上不用寫年份）。"""
+    try:
+        d = date.fromisoformat(day)
+    except ValueError:
+        return day
+    return f"{d.month}/{d.day}"
+
+
 def _c(cid: str, group: str, label: str, status: str, detail: str, kind: str = "health", value: Any = None) -> dict[str, Any]:
     """一項檢查。status：ok／warn（注意）／bad（有問題）／drift（跟基準不一樣）／unknown（讀不到）。"""
     return {"id": cid, "group": group, "label": label, "status": status, "detail": detail, "kind": kind, "value": value}
@@ -266,7 +275,7 @@ def evaluate(*, router: dict[str, str] | None, node: dict[str, str] | None, host
                f"下載 {d}、上傳 {speed.get('up')} Mbps（{datetime.fromtimestamp(speed['t']):%m/%d}）" + ("，比平常慢很多" if d < 300 else "")))
     for f in ag_flags:
         add(_c(f"ag_{f['ip']}", "quality", f"DNS 查詢暴增：{f['name']}", "warn",
-               f"{f['day']} 查了 {f['q']} 次，" + (f"平常一天大約 {f['usual']} 次" if f["usual"] is not None else "還沒有它平常的紀錄，但比家裡任何一台平常都多很多"), kind="adguard"))
+               f"{_md(f['day'])} 查了 {f['q']:,} 次網址，" + (f"平常一天大約 {f['usual']:,} 次" if f["usual"] is not None else "還沒有它平常的紀錄，但比家裡任何一台平常都多很多"), kind="adguard"))
     for d in dhcp or []:
         add(_c(f"dhcploop_{d['mac']}", "quality", f"一直重複要位址：{d['name']}", "warn",
                f"最近半小時跟路由器要了 {d['n']} 次位址，正常連上一次就夠。常見原因是這台電腦上的虛擬機（例如 Hyper-V）"

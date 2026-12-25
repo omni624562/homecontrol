@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, Archive, GraduationCap, LayoutDashboard, ListTree, Plug, Radar, ShieldCheck, TriangleAlert, Unplug, Wifi } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Archive, ChevronRight, GraduationCap, LayoutDashboard, ListTree, Plug, Radar, ShieldCheck, TriangleAlert, Unplug, Wifi } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AttackNotes } from "@/components/attack-notes";
 import { EvidenceView } from "@/components/evidence-view";
-import { GuardScore, OutsideLog, OutsideView } from "@/components/guard-stats";
+import { decideCount, GuardScore, OutsideLog, OutsideView, useGuard } from "@/components/guard-stats";
 import { NetLog } from "@/components/net-log";
 import { ReconView } from "@/components/recon-view";
 import { SCard } from "@/components/settings-rows";
@@ -46,10 +46,16 @@ setHub(appUrl);
 export function SecApp() {
   const [auth, setAuth] = useState<Auth | "down" | null>(null);
   const [tab, setTab] = useState<Tab>(readTab);
+  const shown = useRef(tab);
   const check = useCallback(() => { fetch("/api/auth").then((r) => r.json()).then(setAuth).catch(() => setAuth("down")); }, []);
   useEffect(() => {
     check();
-    const onHash = () => { setTab(readTab()); scrollTo(0, 0); };
+    const onHash = () => {
+      const next = readTab();
+      if (next !== shown.current) scrollTo(0, 0);  // 換頁才回到最上面；同一頁裡跳到某一件、按上一頁關掉面板，位置都不動
+      shown.current = next;
+      setTab(next);
+    };
     const onFocus = () => check(); // 從家庭中控登入完回來：自動進去
     addEventListener("hashchange", onHash);
     addEventListener("focus", onFocus);
@@ -74,14 +80,14 @@ export function SecApp() {
   return (
     <div className="min-h-svh bg-neutral-50 dark:bg-background">
       <header className="sticky top-0 z-20 border-b bg-neutral-50/90 backdrop-blur-md dark:bg-background/90">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 px-4 pt-[env(safe-area-inset-top)] sm:px-6">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 px-4 pt-[env(safe-area-inset-top)] sm:px-6 xl:gap-x-6">
           <a href="#home" className="flex items-center gap-2 py-3 text-lg font-bold"><img src="/icon.svg" alt="" className="size-7" />資安中心</a>
-          <a href={appUrl} className="ml-auto flex items-center gap-1 py-3 text-sm text-muted-foreground hover:text-foreground sm:order-last">家庭中控<ArrowUpRight className="size-4" aria-hidden /></a>
-          <nav className="-mx-2 grid w-[calc(100%+1rem)] grid-cols-8 sm:mx-0 sm:flex sm:w-auto sm:gap-1" aria-label="頁面">
+          <a href={appUrl} className="ml-auto flex items-center gap-1 py-3 text-sm text-muted-foreground hover:text-foreground lg:order-last">家庭中控<ArrowUpRight className="size-4" aria-hidden /></a>
+          <nav className="-mx-2 grid w-[calc(100%+1rem)] grid-cols-8 lg:mx-0 lg:flex lg:w-auto lg:gap-1" aria-label="頁面">
             {TABS.map(([t, label, short, I]) => (
               <a key={t} href={`#${t}`} aria-current={tab === t ? "page" : undefined}
-                className={cn("flex flex-col items-center gap-1 border-b-2 py-2 text-xs whitespace-nowrap sm:flex-row sm:gap-1.5 sm:px-3 sm:py-3 sm:text-sm", tab === t ? "border-primary font-semibold" : "border-transparent text-muted-foreground hover:text-foreground")}>
-                <I className="size-5 sm:size-4" aria-hidden /><span className="sm:hidden" aria-hidden>{short}</span><span className="max-sm:sr-only">{label}</span>
+                className={cn("flex flex-col items-center gap-1 border-b-2 py-2 text-xs whitespace-nowrap lg:flex-row lg:gap-1.5 lg:px-2 lg:py-3 lg:text-sm xl:px-3", tab === t ? "border-primary font-semibold" : "border-transparent text-muted-foreground hover:text-foreground")}>
+                <I className="size-5 lg:size-4" aria-hidden /><span className="lg:hidden" aria-hidden>{short}</span><span className="max-lg:sr-only">{label}</span>
               </a>
             ))}
           </nav>
@@ -113,7 +119,7 @@ function Vault() {
   return (
     <div className="space-y-5">
       <VaultView />
-      <Fold label="外面連進來的每一筆" hint="誰進來過、誰被擋、封鎖中的來源（可以解除）"><OutsideLog /></Fold>
+      <Fold label="外面連進來的每一筆" hint="封鎖中的來源（可以解除）、家人的登入、被擋下的"><OutsideLog /></Fold>
       <Fold label="搜尋和下載證據" hint="依 IP、日期查，下載 CSV 報案用" start={picked}><EvidenceView /></Fold>
     </div>
   );
@@ -122,7 +128,7 @@ function Vault() {
 function Num({ v, label, tab }: { v: number; label: string; tab: Tab }) {
   return (
     <a href={`#${tab}`} className="rounded-xl border bg-card px-4 py-3 hover:bg-muted/60">
-      <span className="block text-3xl font-bold tabular-nums">{v.toLocaleString()}</span>
+      <span className="block text-2xl font-semibold tabular-nums">{v.toLocaleString()}</span>
       <span className="text-sm text-muted-foreground">{label}</span>
     </a>
   );
@@ -131,6 +137,7 @@ function Num({ v, label, tab }: { v: number; label: string; tab: Tab }) {
 function Home() {
   const [d, setD] = useState<Overview | null>(null);
   const [err, setErr] = useState(false);
+  const guard = useGuard(30);
   useEffect(() => {
     const load = () => api<Overview>("GET", "/api/overview").then((r) => { setD(r); setErr(false); }).catch(() => setErr(true));
     load();
@@ -140,64 +147,61 @@ function Home() {
   if (!d) return err ? <p className="text-muted-foreground">讀不到資料，等一下會再試。</p> : <div className="h-48 animate-pulse rounded-xl bg-muted" />;
   const bad = d.parts.filter((p) => !p.ok);
   const calm = !bad.length && !d.alerts.length;
+  const ask = decideCount(guard.s);  // 在等你回答的（事件頁最上面「要你決定」）：有的話這裡不能說「不用做什麼」
   return (
     <div className="space-y-5">
-      <section className={cn("rounded-xl border p-5", calm ? "border-emerald-600/40 bg-emerald-50 dark:bg-emerald-500/10" : "border-amber-500/50 bg-amber-50 dark:bg-amber-500/10")}>
+      <section className={cn("rounded-xl border px-4 py-4 sm:p-5", calm ? "border-emerald-600/40 bg-emerald-50 dark:bg-emerald-500/10" : "border-amber-500/50 bg-amber-50 dark:bg-amber-500/10")}>
         <h1 className="flex items-center gap-2 text-xl font-bold">
-          {calm ? <ShieldCheck className="size-6 text-emerald-700 dark:text-emerald-400" aria-hidden /> : <TriangleAlert className="size-6 text-amber-700 dark:text-amber-400" aria-hidden />}
-          {calm ? "一切正常，不用做什麼" : "有事情可以看一下"}
+          {calm ? <ShieldCheck className="size-6 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden /> : <TriangleAlert className="size-6 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />}
+          {!calm ? "有事情可以看一下" : ask ? `沒有人闖進來，有 ${ask} 件要你決定` : "現在沒事，不用做什麼"}
         </h1>
-        {calm ? <p className="mt-1 text-sm text-muted-foreground">外面一直有人在敲門和試密碼，那是平常的；他們碰到的是誘餌，不是你家。</p> : (
+        {calm ? (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {ask ? <a href="#story" className="text-foreground underline decoration-dotted underline-offset-4">到「事件」回答</a> : "外面一直有人在敲門和試密碼，那是平常的；他們碰到的是誘餌，不是你家。"}
+          </p>
+        ) : (
           <ul className="mt-2 space-y-1.5">
             {d.alerts.map((a) => (
               <li key={a.text} className="flex flex-wrap items-baseline gap-x-2">
-                {a.word && <RiskChip word={a.word} score={0} level={a.level} />}
+                {a.word && <RiskChip word={a.word} level={a.level} />}
                 <a href={a.key ? `#story/${encodeURIComponent(a.key)}` : `#${a.tab}`} className="underline decoration-dotted underline-offset-4">{a.text}</a>
                 {a.why && <span className="basis-full text-sm text-muted-foreground sm:basis-auto">{a.why}</span>}
               </li>
             ))}
             {bad.map((p) => <li key={p.key}>{p.label}：{p.text}</li>)}
+            {ask > 0 && <li><a href="#story" className="underline decoration-dotted underline-offset-4">另外有 {ask} 件要你決定</a></li>}
           </ul>
         )}
       </section>
 
-      <GuardScore />
+      <GuardScore g={guard} />
 
-      <section aria-label="24 小時" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Num v={d.ips} label="24 小時敲門的 IP" tab="intel" />
-        <Num v={d.decoy_ips} label="碰了誘餌的 IP" tab="intel" />
-        <Num v={d.logins} label="試密碼的次數" tab="intel" />
-        <Num v={d.shells} label="進到假系統的次數" tab="intel" />
-      </section>
-
-      <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0">
-        <div className="space-y-5">
-        <AttackAnalysis compact />
-        <section className="overflow-hidden rounded-xl border bg-card">
-          <h2 className="border-b px-5 py-3 font-semibold">Claude 最近的分析</h2>
-          <div className="px-5 py-4 text-sm leading-relaxed">
-            {d.last ? <><p>{d.last.summary}</p><p className="mt-1 text-xs text-muted-foreground">{hhmm(d.last.t)}</p></> : <p className="text-muted-foreground">還沒有，誘餌有新東西時每 3 小時看一次。</p>}
-          </div>
-          {d.commands.length > 0 && (
-            <div className="border-t px-5 py-4 text-sm">
-              <h3 className="mb-1.5 font-medium">24 小時內在假系統打的指令</h3>
-              <ul className="space-y-1">{d.commands.map(([c, n]) => <li key={c} className="flex gap-3"><code className="min-w-0 flex-1 truncate text-[13px]" title={c}>{c}</code><span className="shrink-0 tabular-nums text-muted-foreground">{n} 次</span></li>)}</ul>
-            </div>
-          )}
+      {/* 手機：數字、做到哪一步、每個部分；電腦：左邊做到哪一步，右邊數字和每個部分 */}
+      <div className="grid items-start gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] [&>*]:min-w-0">
+        <section aria-label="24 小時" className="grid grid-cols-2 gap-3 lg:col-start-2 lg:row-start-1">
+          <Num v={d.ips} label="24 小時來過的 IP" tab="intel" />
+          <Num v={d.decoy_ips} label="碰了誘餌的 IP" tab="intel" />
+          <Num v={d.logins} label="試密碼的次數" tab="intel" />
+          <Num v={d.shells} label="進到誘餌裡面的次數" tab="intel" />
         </section>
-        </div>
-        <section className="overflow-hidden rounded-xl border bg-card">
-          <h2 className="border-b px-5 py-3 font-semibold">每個部分有沒有在跑</h2>
-          <ul className="divide-y">
+        <div className="lg:col-start-1 lg:row-span-2 lg:row-start-1"><AttackAnalysis compact /></div>
+        {/* 有事才講：都在跑就收成一行，有哪個停了才自己打開 */}
+        <details className="group overflow-hidden rounded-xl border bg-card lg:col-start-2 lg:row-start-2" open={bad.length > 0 || undefined}>
+          <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+            <span className={cn("size-2.5 shrink-0 rounded-full", bad.length ? "bg-amber-600" : "bg-emerald-600")} aria-hidden />
+            <span className="min-w-0 flex-1 font-semibold">{bad.length ? `${bad.length} 個部分要看一下` : `${d.parts.length} 個部分都在跑`}</span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
+          </summary>
+          <ul className="divide-y border-t">
             {d.parts.map((p) => (
-              <li key={p.key} className="flex items-center gap-3 px-5 py-3 text-sm">
-                <span className={cn("size-2.5 shrink-0 rounded-full", p.ok ? "bg-emerald-600" : "bg-amber-500")} aria-label={p.ok ? "正常" : "要看一下"} role="img" />
+              <li key={p.key} className="flex items-center gap-3 px-4 py-3 text-sm sm:px-5">
+                <span className={cn("size-2.5 shrink-0 rounded-full", p.ok ? "bg-emerald-600" : "bg-amber-600")} aria-label={p.ok ? "正常" : "要看一下"} role="img" />
                 <span className="min-w-0 flex-1"><span className="block font-medium">{p.label}</span><span className="text-muted-foreground">{p.text}</span></span>
                 {p.at && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{hhmm(p.at)}</span>}
               </li>
             ))}
           </ul>
-        </section>
+        </details>
       </div>
     </div>
   );

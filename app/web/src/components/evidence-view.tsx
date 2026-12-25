@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { Ip } from "@/sec/entity";
-import { More, WhatIs } from "@/components/sec-ui";
+import { More, Wait, WhatIs } from "@/components/sec-ui";
 import { EVIDENCE_KIND as KIND, whenFull as when } from "@/lib/sec-kinds";
 
 // 安全頁：證據（後端 plughub/evidence.py）。外面每一筆連線永久存在 evidence.db，可以依 IP、日期查，下載 CSV 報案用
@@ -47,7 +47,7 @@ export function EvidenceView() {
     window.addEventListener("evidence-ip", on);
     return () => window.removeEventListener("evidence-ip", on);
   }, []);
-  if (!d) return <div className="h-24 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return <Wait className="h-24" />;
 
   return (
     <SCard icon={FileSearch} title="證據（每一筆都留著）">
@@ -57,7 +57,7 @@ export function EvidenceView() {
       <div className="border-t pt-3">
         <form className="flex flex-wrap items-end gap-2 px-4 pb-3 sm:px-5" onSubmit={(e) => { e.preventDefault(); void load(); }}>
           <label className="grid min-w-36 flex-1 gap-1 text-xs text-muted-foreground">IP（可以寫 1.2.3.*）
-            <Input value={ip} onChange={(e) => setIp(e.target.value)} placeholder="全部" inputMode="decimal" />
+            <Input value={ip} onChange={(e) => setIp(e.target.value)} placeholder="全部" inputMode="text" autoCapitalize="off" autoCorrect="off" />
           </label>
           <label className="grid gap-1 text-xs text-muted-foreground">從
             <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />

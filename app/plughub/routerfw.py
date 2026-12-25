@@ -300,6 +300,21 @@ class RouterFw:
         self.s["ai_allow"][ip] = round(now)
         self.save()
 
+    def allow_del(self, ip: str) -> bool:
+        """收回「不要封」：之後它在哪一份清單上，就照那一份封。"""
+        gone = self.s["ai_allow"].pop(ip, None) is not None
+        if gone:
+            self.save()
+        return gone
+
+    def manual_of(self, ip: str) -> str | None:
+        """這個位址在你自己封鎖的哪一筆裡（整段的話是那一段）；不在就是 None。"""
+        try:
+            a = ipaddress.IPv4Address(ip)
+        except ValueError:
+            return None
+        return next((n for n in self.s.get("manual") or {} if a in ipaddress.IPv4Network(n, strict=False)), None)
+
     def manual_add(self, net: str, why: str, now: float) -> None:
         self.s.setdefault("manual", {})[net] = {"t": round(now), "why": why[:80]}
         self.save()
@@ -339,9 +354,9 @@ class RouterFw:
             a = ipaddress.IPv4Address(ip)
         except ValueError:
             return "封鎖清單"
-        for n in self.s.get("manual") or {}:
-            if a in ipaddress.IPv4Network(n, strict=False):
-                return "你自己封鎖的網段"
+        mine = self.manual_of(ip)
+        if mine:
+            return "你自己封鎖的網段" if "/" in mine else "你自己封鎖的"
         if ip in self.s["ai_block"]:
             return "Claude 判定在攻擊家裡的來源"
         if any(a in ipaddress.IPv4Network(n) for n in self.s.get("nets24") or []):

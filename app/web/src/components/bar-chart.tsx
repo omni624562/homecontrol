@@ -16,7 +16,7 @@ export function BarChart({ items, unit, name, height = "h-44", selected = null, 
   const max = Math.max(0.001, ...items.map((x) => x.v));
   const done = items.slice(0, -1);
   const avg = done.length ? done.reduce((a, x) => a + x.v, 0) / done.length : 0;
-  const readout = active != null ? items[active].tip : `平均 ${fmt(avg, 1)} ${unit}・${onSelect ? "點長條看那天各裝置" : "滑過長條看每一根"}`;
+  const readout = active != null ? items[active].tip : `平均 ${fmt(avg, avg >= 100 ? 0 : 1)} ${unit}・${onSelect ? "點長條看那天各裝置" : "點長條看每一根"}`;
   const pick = (i: number) => onSelect?.(selected === i ? null : i);
   return (
     <div className="space-y-2">
@@ -60,12 +60,10 @@ export function BarChart({ items, unit, name, height = "h-44", selected = null, 
             </div>
           ))}
           {avg > 0 && (
-            <div className="pointer-events-none absolute inset-x-0 border-t border-dashed border-foreground/40" style={{ bottom: `${(avg / max) * 100}%` }}>
-              <span className="absolute -top-5 right-0 rounded bg-background/90 px-1 text-xs text-muted-foreground">平均 {fmt(avg, 1)}</span>
-            </div>
+            <div className="pointer-events-none absolute inset-x-0 border-t border-dashed border-foreground/40" style={{ bottom: `${(avg / max) * 100}%` }} />
           )}
         </div>
-        <div className="mt-1 flex text-[11px] text-muted-foreground">
+        <div className="mt-1 flex text-xs text-muted-foreground">
           {items.map((x, i) => <span key={i} className="flex-1 text-center whitespace-nowrap">{x.label}</span>)}
         </div>
       </div>

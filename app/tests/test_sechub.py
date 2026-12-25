@@ -187,6 +187,40 @@ def test_ai_block_and_unblock(sec):
     assert app.post("/api/bridge/ai-block", json={"ip": "45.61.187.99", "why": "又來"}, headers=h).json()["block"] is None
 
 
+def test_allow_can_be_taken_back(sec):
+    """「不要封」按錯可以收回：它還在哪一份清單上就馬上封回去；不在清單上的只是忘掉，不會因此被封。"""
+    c = client(sec)
+    sec.fw.s["feeds"] = {"ipsum": {"ips": ["45.9.9.9"], "at": 1}}
+    d = c.post("/api/routerfw/allow", json={"ip": "45.9.9.9"}).json()
+    assert d["ai_allow"] == ["45.9.9.9"] and "del hc_block 45.9.9.9" in sec.cmds[-1][0]
+    assert sec.blocked_fn()("45.9.9.9") is None
+    d = c.post("/api/routerfw/allow", json={"ip": "45.9.9.9", "on": False}).json()
+    assert d["ai_allow"] == [] and "add hc_block 45.9.9.9" in sec.cmds[-1][0]
+    assert sec.blocked_fn()("45.9.9.9")
+    c.post("/api/routerfw/allow", json={"ip": "45.8.8.8"})
+    n = len(sec.cmds)
+    assert c.post("/api/routerfw/allow", json={"ip": "45.8.8.8", "on": False}).json()["ai_allow"] == [] and len(sec.cmds) == n
+    assert c.post("/api/routerfw/allow", json={"ip": "45.7.7.7", "on": False}).status_code == 200 and len(sec.cmds) == n  # 沒說過「不要封」的：收回什麼都不做
+
+
+def test_hits_say_which_device_and_why(sec):
+    """擋下的連線每一筆都講是家裡哪一台、為什麼被擋；在你自己封鎖的那一段裡的要標出來（按「不要封」對它沒有用）。"""
+    from plughub.routerfw import FEEDS
+
+    now = time.time()
+    sec.ctx["ips"] = {"10.0.2.119": "廚燈"}
+    sec.fw.s["manual"] = {"43.224.224.0/22": {"t": 1, "why": "x"}, "45.6.6.6": {"t": 1, "why": "x"}}
+    sec.fw.s["feeds"] = {"ipsum": {"ips": ["45.9.9.9"], "at": 1}}
+    sec.fw.s["hits"] = [{"t": now - 30, "what": "out", "src": "10.0.2.119", "dst": "43.224.225.7", "port": 443, "proto": "TCP"},
+                        {"t": now - 20, "what": "out", "src": "10.0.2.50", "dst": "45.9.9.9", "port": 80, "proto": "TCP"},
+                        {"t": now - 10, "what": "jet", "src": "10.0.2.88", "dst": "10.0.2.1", "port": 22, "proto": "TCP"}]
+    jet, feed, mine = sec.fw_status()["hits"]
+    assert mine["name"] == "廚燈" and mine["manual"] == "43.224.224.0/22" and mine["why"] == "你自己封鎖的網段"
+    assert feed["name"] == "10.0.2.50" and feed["manual"] is None and feed["why"] == FEEDS["ipsum"][1]
+    assert jet["why"] is None and jet["manual"] is None  # 不是封鎖清單擋的
+    assert sec.fw.which("45.6.6.6") == "你自己封鎖的" and sec.fw.manual_of("45.6.6.6") == "45.6.6.6" and sec.fw.manual_of("x") is None
+
+
 def test_push_needs_family_list(sec, monkeypatch):
     monkeypatch.setattr(sec.fw, "fetch", lambda now: None)
     asyncio.run(sec.fw_push())
