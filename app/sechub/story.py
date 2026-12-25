@@ -56,11 +56,14 @@ def aimed_at_decoy(f: dict[str, Any], src: dict[str, Any]) -> str | None:
     ip = next(iter(outside_ips(f.get("detail") or "")), None)
     if not ip or ip in src["door"]:  # 同一個來源也碰過真的 App：路由器擋下的那一次不能算成「只是在打誘餌」（紀錄裡看不出它打的是哪個埠）
         return None
+    ports = ((src["knock"].get(ip) or {}).get("days") or {}).get(time.strftime("%Y-%m-%d", time.localtime(f["t"])))
+    if ports and not set(ports) <= DECOY_PORTS:
+        # 那天它也敲了誘餌以外的埠：路由器擋下的那一次可能是打別的地方，就算它同時也在誘餌的紀錄裡，也不能算成「只是在打誘餌」
+        return None
     d = src["decoy"].get(ip)
     if d and d["first"] - NEAR <= f["t"] and f["t"] - 2 * 3600 <= d["last"] + NEAR:
         return ip
-    ports = ((src["knock"].get(ip) or {}).get("days") or {}).get(time.strftime("%Y-%m-%d", time.localtime(f["t"])))
-    return ip if ports and set(ports) <= DECOY_PORTS else None
+    return ip if ports else None
 
 
 def _who(name: str) -> str:
