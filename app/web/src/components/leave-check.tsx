@@ -4,7 +4,7 @@ import { Bus, DoorOpen, Droplets, Loader2, Moon, Power, Sun, Truck, Umbrella, X,
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/responsive-sheet";
-import { needsConfirm } from "@/components/device-sheet";
+import { UNDO, needsConfirm } from "@/lib/batch";
 import { deviceIcon, weatherIcon } from "@/components/icons";
 import { api } from "@/lib/api";
 import { busEta, fmt, pad2 } from "@/lib/format";
@@ -88,7 +88,7 @@ export function LeaveSheet({ open, onClose }: { open: boolean; onClose: () => vo
     setBusy("scene");
     try {
       const r = await api<{ count: number }>("POST", `/api/scenes/${scene.id}/run`);
-      toast.success(r.count ? `「${scene.name}」：改了 ${r.count} 個插座` : `「${scene.name}」：插座本來就是這樣`);
+      toast.success(r.count ? `「${scene.name}」：改了 ${r.count} 個插座` : `「${scene.name}」：插座本來就是這樣`, r.count ? UNDO : undefined);
       onClose();
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });

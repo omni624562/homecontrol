@@ -292,11 +292,13 @@ export function PageHeader({ title, sub, actions, chips, chipsClassName, hideTit
         {hideTitle ? <h1 className="sr-only">{title}</h1> : (
           <div data-ph="title" className="min-w-36 flex-1 xl:max-w-full xl:flex-none">
             <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
-            {sub && <div className="text-sm leading-relaxed text-muted-foreground">{sub}</div>}
+            {sub && <div className="text-sm leading-relaxed text-muted-foreground max-sm:hidden">{sub}</div>}
           </div>
         )}
         {/* 手機、平板：標題右邊，小標籤在下一列（放不下就左右滑）；寬螢幕：全部同一列 */}
         {(actions || askBtn) && <div data-ph="actions" className="ml-auto flex shrink-0 items-center gap-2 self-start xl:order-last xl:self-center">{askBtn}{actions}</div>}
+        {/* 手機：副標題自己一整列，不要被右邊的按鈕擠成兩三行 */}
+        {!hideTitle && sub && <div data-ph="sub" className="-mt-1 w-full text-sm leading-relaxed text-muted-foreground sm:hidden">{sub}</div>}
         {chips && <div data-ph="chips" className={cn("-mx-4 flex w-[calc(100%+2rem)] items-center gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] max-xl:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] xl:mx-0 xl:w-auto xl:min-w-0 xl:flex-1 xl:justify-end xl:px-0", chipsClassName)}>{chips}</div>}
       </div>
     </header>

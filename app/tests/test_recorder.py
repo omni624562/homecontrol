@@ -251,10 +251,11 @@ def test_build_summary():
            {"id": "d", "t": ts(20, 0), "camera": "大門口", "kind": "stranger"},
            {"id": "e", "t": datetime(2026, 11, 24, 1, 0).timestamp(), "camera": "大門口", "kind": "stranger"}]  # 隔天：不算
     vis = {"cams": {"g": {"visits": [{"start": ts(3, 12), "end": ts(3, 13)}, {"start": ts(22, 40), "end": ts(22, 43)}, {"start": ts(10, 0), "end": ts(10, 0)}],
-                          "counts": {"dog": 1}}}}
+                          "counts": {"dog": 1, "car": 4, "kite": 2}}}}
     s = build_summary(d, cams, log, vis)
     c = s["cams"][0]
     assert c["counts"]["電梯開了"] == 2 and c["counts"]["陌生人"] == 1 and c["counts"]["有人來"] == 3 and c["counts"]["狗"] == 1
+    assert c["counts"]["車子"] == 4 and "car" not in c["counts"] and c["counts"]["kite"] == 2  # 認得的講中文；沒列到的照原樣
     assert [h["kind"] for h in c["highlights"]] == ["night", "object", "stranger", "linger"]
     assert s["indexed"] and build_summary(d, cams, log, None)["cams"][0]["indexed"] is False
     assert sum(c["hours"]) == 7 and c["hours"][9] == 2 and c["hours"][3] == 1

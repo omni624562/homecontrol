@@ -118,7 +118,7 @@ export function NextPanel({ state, now, className, handle }: { state: HubState; 
                 {x.timer && <Timer className="mr-1 inline size-3.5 -translate-y-px" />}{x.time}
               </span>
               <span className="min-w-0 flex-1 truncate text-sm">{x.text}</span>
-              <span className={cn("shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] text-muted-foreground", x.on && "border-amber-400/60 text-amber-600 dark:text-amber-400")}>{x.tag}</span>
+              <span className={cn("shrink-0 rounded-md border px-1.5 py-0.5 text-xs font-medium text-muted-foreground", x.on && "border-amber-400/60 text-amber-700 dark:text-amber-400")}>{x.tag}</span>
             </li>
           ))}
         </ul>
@@ -178,10 +178,10 @@ export function PeoplePanel({ state, now, className, handle }: { state: HubState
                   )}
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className={cn("block text-[13px] font-medium", unsure ? "text-orange-700 dark:text-orange-300" : x.home ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+                  <span className={cn("block text-[13px] font-medium", unsure ? "text-orange-700 dark:text-orange-300" : x.home ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
                     {personStatus(x)}
                   </span>
-                  {ago && x.home !== null && <span className="block text-[11px] tabular-nums text-muted-foreground">{ago}</span>}
+                  {ago && x.home !== null && <span className="block text-xs tabular-nums text-muted-foreground">{ago}</span>}
                 </span>
               </button>
             </li>

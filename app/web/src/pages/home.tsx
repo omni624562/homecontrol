@@ -16,7 +16,8 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/app-shell";
 import { useAsk } from "@/components/ask-sheet";
-import { DeviceSheet, needsConfirm } from "@/components/device-sheet";
+import { BatchConfirm, type BatchAsk } from "@/components/batch-confirm";
+import { DeviceSheet } from "@/components/device-sheet";
 import { WalkIn, playFx, useFun } from "@/components/fx";
 import { mdiIcon, weatherIcon } from "@/components/icons";
 import { AskPanel, NextPanel, PeoplePanel } from "@/components/home-side";
@@ -27,6 +28,7 @@ import { LifeSheet, type LifeTopic } from "@/components/life-sheet";
 import { RoomCard, type DragHandle, type Group } from "@/components/room-card";
 import { WeatherSheet } from "@/components/weather-sheet";
 import { api } from "@/lib/api";
+import { UNDO, needsConfirm, sceneHits } from "@/lib/batch";
 import { busEta, dayPart, fmt, pad2 } from "@/lib/format";
 import { useHub, useMedia, useTick } from "@/lib/hub";
 import { useLook } from "@/lib/look";
@@ -137,6 +139,7 @@ export function HomePage() {
   useTick(30000);
   const [device, setDevice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Plug | null>(null);
+  const [batchAsk, setBatchAsk] = useState<BatchAsk | null>(null);
   const [allOff, setAllOff] = useState(false);
   const [sheet, setSheet] = useState<"weather" | LifeTopic | null>(null);
   const todos = useTodos();
@@ -330,24 +333,22 @@ export function HomePage() {
     if (needsConfirm(p, isOn(p))) setConfirm(p);
     else setPower(p, target);
   };
-  const runScene = async (id: string, name: string) => {
+  const doScene = async (id: string, name: string) => {
     setRunning(id);
     try {
       const res = await api<{ count: number }>("POST", `/api/scenes/${id}/run`);
-      toast.success(res.count ? `「${name}」：改了 ${res.count} 個插座` : `「${name}」：插座本來就是這樣`, res.count ? { action: { label: "復原", onClick: undo } } : undefined);
+      toast.success(res.count ? `「${name}」：改了 ${res.count} 個插座` : `「${name}」：插座本來就是這樣`, res.count ? UNDO : undefined);
     } catch (err) {
       toast.error("沒有成功", { description: (err as Error).message });
     } finally {
       setRunning(null);
     }
   };
-  const undo = async () => {
-    try {
-      const r = await api<{ count: number }>("POST", "/api/restore");
-      toast(r.count ? "已經復原" : "已經是原本的樣子了");
-    } catch (err) {
-      toast.error("沒有成功", { description: (err as Error).message });
-    }
+  // 情境一按就做（常用的捷徑）；只有會動到設了「開關前確認」的插座時才先問
+  const runScene = (id: string, name: string) => {
+    const hits = sceneHits(state.scenes.find((s) => s.id === id), state.plugs, isOn);
+    if (hits.length) setBatchAsk({ title: `執行「${name}」？`, plugs: hits, verb: "執行", go: () => doScene(id, name) });
+    else doScene(id, name);
   };
   const doAllOff = async () => {
     setRunning("all");
@@ -356,7 +357,7 @@ export function HomePage() {
       if (!res.count) toast("沒有開著的插座");
       else {
         playFx("lights-out");
-        toast.success(`已關閉 ${res.count} 個插座`, { action: { label: "復原", onClick: undo }, duration: 8000 });
+        toast.success(`已關閉 ${res.count} 個插座`, UNDO);
       }
     } catch (err) {
       toast.error("沒有成功", { description: (err as Error).message });
@@ -430,11 +431,11 @@ export function HomePage() {
   if (g && g.today.length > 0 && !g.done) {
     const coming = !!truck && !truck.none && (truck.stops ?? -1) >= 0;
     const passed = !!truck && !truck.none && !coming;
-    it("tr", Truck, coming ? <><b>{truck!.stops}</b><small>站</small>{truck!.eta_min != null && <span className="tech-item-sub">約 {truck!.eta_min} 分</span>}</> : <b>{passed ? "已過" : g.usual || g.stop.time}</b>,
+    it("tr", Truck, coming ? <><b>{truck!.stops}</b><small>站</small>{truck!.eta_min != null && <span className="tech-item-sub">約 {truck!.eta_min} 分</span>}</> : <><span className="tech-item-sub !ml-0">垃圾車{!passed && g.usual ? " 約" : ""}</span><b>{passed ? "已過" : g.usual || g.stop.time}</b></>,
       { onClick: () => setSheet("garbage"), tone: coming ? "on" : undefined, title: `垃圾車：${g.today.join("、")}` });
   }
   if (soonList[0])
-    it("bus", Bus, <><span className="tech-item-sub !ml-0">{soonList[0][0]}</span><b>{soonList[0][1] < 60 ? "進站" : Math.round(soonList[0][1] / 60)}</b>{soonList[0][1] >= 60 && <small>分</small>}</>,
+    it("bus", Bus, <><span className="tech-item-sub !ml-0">{soonList[0][0]}</span><b>{soonList[0][1] < 60 ? "進站" : Math.round(soonList[0][1] / 60)}</b>{soonList[0][1] >= 60 && <small>分後</small>}</>,
       { onClick: () => setSheet("bus"), title: soonList.map(([n, sec]) => `${n} ${busEta(sec)}`).join("・") });
   if (people.length > 0)
     it("pp", HomeIcon, <><b>{home}</b><small>人</small>{arrived && fun && <WalkIn />}</>, { href: away ? undefined : "#net", tone: home ? "ok" : undefined, title: home ? `${home} 人在家` : "都出門了" });
@@ -606,6 +607,8 @@ export function HomePage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <BatchConfirm ask={batchAsk} onClose={() => setBatchAsk(null)} />
 
       <AlertDialog open={!!confirm} onOpenChange={(v) => !v && setConfirm(null)}>
         <AlertDialogContent>

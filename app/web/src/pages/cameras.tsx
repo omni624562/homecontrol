@@ -103,6 +103,11 @@ function todos(c: Cam, faces: FaceRep | null): { text: string; tab: Tab }[] {
   return out;
 }
 
+function readSel(): { id: string; tab: Tab } | null {
+  const [, kind, id, tab] = location.hash.slice(1).split("/");
+  return kind === "cam" && id ? { id: decodeURIComponent(id), tab: SECTIONS.some(([id]) => id === tab) ? (tab as Tab) : "c-view" } : null;
+}
+
 // 從推播通知點進來：網址是 #cameras/clip/攝影機/時間，直接打開那段錄影
 function DeepClip() {
   const read = (): ClipTarget | null => {
@@ -125,7 +130,14 @@ export function CamerasPage() {
   const [faces, setFaces] = useState<FaceRep | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [rules, setRules] = useState<MotionRule[]>([]);
-  const [sel, setSel] = useState<{ id: string; tab: Tab } | null>(null);
+  // 選了哪一台放在網址（#cameras/cam/<id>/<段落>）：手機的返回鍵回得到清單，選單點「攝影機」也回得來
+  const [sel, setSelState] = useState(readSel);
+  useEffect(() => {
+    const on = () => setSelState(readSel());
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  const setSel = (v: { id: string; tab: Tab } | null) => { location.hash = v ? `#cameras/cam/${encodeURIComponent(v.id)}/${v.tab}` : "#cameras"; };
   const can = !!acc?.can_view;
 
   const loadCams = useCallback(() => api<{ cameras: Cam[]; access: CamAccess }>("GET", "/api/cameras").then((r) => { setCams(r.cameras); setAcc(r.access); }).catch(() => {}), []);
@@ -166,7 +178,7 @@ export function CamerasPage() {
   }
   return (
     <>
-      <PageHeader title="攝影機" sub="即時畫面、這台要幫我做什麼、紀錄；影像只在樹莓派上處理、不存檔" />
+      <PageHeader title="攝影機" sub="即時畫面、這台要幫我做什麼、紀錄；影像只在家裡處理，有事的照片和錄影留 7 天" />
       <DeepClip />
       <div className="mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
         {acc && !acc.can_view && <Card className="gap-0 py-0 pb-3"><CamAccessBox acc={acc} onChange={(a) => { setAcc(a); loadCams(); }} /></Card>}
@@ -279,9 +291,9 @@ function CamDetail(p: DetailProps) {
   const log = <LogTab faces={p.faces} cam={cam} setFaces={p.setFaces} />;
   return (
     <>
-      <PageHeader title={cam.name} sub={`${cam.model ? `${cam.model}・` : ""}${cam.host}`}
-        lead={<Button variant="ghost" className="-ml-2 h-9" onClick={p.onBack}><ChevronLeft />全部攝影機</Button>}
-        actions={<Button variant="ghost" className="h-9 max-lg:hidden" onClick={p.onBack}><ChevronLeft />全部攝影機</Button>}
+      {/* 回清單放在標題下面（跟設定、管理的子頁同一種）：手機和電腦都看得到；型號和位址是管理用的，手機上不佔位置 */}
+      <PageHeader title={cam.name}
+        sub={<><button type="button" onClick={p.onBack} className="inline-flex items-center text-primary hover:underline"><ChevronLeft className="-ml-1 size-4" aria-hidden />全部攝影機</button><span className="max-lg:hidden">・{cam.model ? `${cam.model}・` : ""}{cam.host}</span></>}
         chips={<JumpChips sections={SECTIONS} />} chipsClassName="lg:hidden" />
       <div className="mx-auto grid max-w-[112rem] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[1.25fr_1fr] lg:px-8">
         <div className="min-w-0 space-y-4">
@@ -414,7 +426,19 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: Det
         {photoBusy === pp.id ? <Loader2 className="animate-spin" /> : <ImagePlus />}用相片
       </Button>
       {(pp.samples > 0 || pp.kind === "guest") && (
-        <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" aria-label={`刪除 ${pp.name} 的臉`} onClick={() => facesCall("DELETE", `/api/faces/${pp.id}`, undefined, "已刪除")}><Trash2 /></Button>
+        <AlertDialog>
+          <AlertDialogTrigger asChild><Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" aria-label={`刪除 ${pp.name} 的臉`}><Trash2 /></Button></AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>刪除「{pp.name}」登記的臉？</AlertDialogTitle>
+              <AlertDialogDescription>{pp.samples ? `已經登記的 ${pp.samples} 個角度會全部刪掉，` : ""}之後攝影機就認不出他，要重新登記才行。</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>取消</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={() => facesCall("DELETE", `/api/faces/${pp.id}`, undefined, "已刪除")}>刪除</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </div>
   );
@@ -484,7 +508,7 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: Det
 
       {!entry && (
         <Task icon={HeartPulse} title="家裡有人但很久沒動，通知我" on={!!sl.on} onChange={(v) => setSl({ on: v }, v ? "很久沒動會通知" : "不會通知")}
-          hint="有人在家（手機在家）、設定的時段裡比平常久都沒看到人走動，傳 LINE 給家人；坐著手有動不算沒動">
+          hint="有人在家（手機在家）、設定的時段裡比平常久都沒看到人走動，通知家人；坐著手有動不算沒動">
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="flex items-center gap-2 text-sm"><span className="w-16 shrink-0 text-muted-foreground">時段</span>
               <Select value={sl.window} onValueChange={(v) => setSl({ window: v })}>
@@ -538,7 +562,7 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: Det
       {grp === "auto" && (
         <>
       <Task icon={ScanFace} title="認出家人" on={cam.faces !== false} onChange={(v) => upd({ faces: v }, v ? "會認臉" : "不認臉，只認有沒有人")}
-        hint={<>認臉用來分辨家人和陌生人{entry ? "，門口認出家人可以通知大家" : ""}。回家要開什麼，在 <a href="#schedule/arrive" className="font-medium text-primary underline-offset-2 hover:underline">設定 → 回家自動開</a>（看手機連上 Wi-Fi）</>}>
+        hint={<>認臉用來分辨家人和陌生人{entry ? "，門口認出家人可以通知大家" : ""}。回家要開什麼，在 <a href="#schedule/arrive" className="font-medium text-primary underline-offset-2 hover:underline">自動化 → 回家自動開</a>（看手機連上 Wi-Fi）</>}>
         {faces?.family.length ? faces.family.map((pp) => {
           const a = faces.actions[pp.id] || {};
           return (
@@ -598,7 +622,7 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: Det
             </Select>
           </label>
         </div>
-        <label className="flex items-center gap-2 text-sm"><Switch checked={eo.ask} onCheckedChange={(v) => setEo({ ask: v })} aria-label="關之前先傳 LINE" />關之前先傳 LINE，5 分鐘內可以按「不要關」</label>
+        <label className="flex items-center gap-2 text-sm"><Switch checked={eo.ask} onCheckedChange={(v) => setEo({ ask: v })} aria-label="關之前先通知" />關之前先通知，5 分鐘內可以按「不要關」</label>
       </Task>
         </>
       )}

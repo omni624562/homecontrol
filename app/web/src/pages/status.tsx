@@ -102,12 +102,15 @@ function useStatusCards() {
   const wan = cs("wan");
   const lat = w?.lat[w.lat.length - 1];
   const big = (ev || []).filter((e) => e.kind !== "plug").sort((a, b) => b.start - a.start)[0];
-  const nTone: Tone = !w ? "wait" : worst(checkTone(wan), checkTone(cs("quality")));
+  const quality = cs("quality");
+  const nTone: Tone = !w ? "wait" : worst(checkTone(wan), checkTone(quality));
   const people = state?.people || [];
   const netRows: Row[] = [
     ...(people.length ? [["在家", `${people.filter((p) => p.home).length}／${people.length} 人`] as Row] : []),
     ["外網", !w ? "…" : `${chk("wan", "外網")?.detail || "—"}${lat?.wan != null ? `・延遲 ${Math.round(lat.wan)} ms` : ""}`],
     ["路由器檢查", !w ? "…" : notOk(wan).length ? `${notOk(wan).length} 項要看：${notOk(wan)[0].label}` : `${wan.length} 項都正常`, notOk(wan).length ? "warn" : undefined],
+    // 網路監測（DNS、延遲…）有要看的也列出來：右邊的標籤把它算進去了，這裡不講的話，上面那句會說「都正常」、標籤卻寫「要注意」
+    ...(notOk(quality).length ? [["網路監測", `${notOk(quality).length} 項要看：${notOk(quality)[0].label}`, checkTone(quality) === "bad" ? "bad" : "warn"] as Row] : []),
     ["最近斷線", !ev ? "…" : big ? `${md(big.start)} ${EVENT[big.kind] || "斷線"}${big.end ? ` ${mins(big.end - big.start)}` : "（還沒好）"}` : "30 天都沒斷"],
   ];
 

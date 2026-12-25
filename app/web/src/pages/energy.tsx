@@ -60,7 +60,7 @@ function Kpi({ label, value, sub, tone, extra, cell }: { label: string; value: R
     <>
       {extra}
       <div className="text-sm text-muted-foreground">{label}</div>
-      <div className={cn("font-bold tracking-tight tabular-nums", cell ? "text-2xl" : "text-2xl sm:text-3xl", tone === "up" && "text-orange-600 dark:text-orange-400", tone === "down" && "text-emerald-600 dark:text-emerald-400")}>{value}</div>
+      <div className={cn("font-bold tracking-tight tabular-nums", cell ? "text-2xl" : "text-2xl sm:text-3xl", tone === "up" && "text-orange-700 dark:text-orange-400", tone === "down" && "text-emerald-700 dark:text-emerald-400")}>{value}</div>
       <div className={cn("text-sm text-muted-foreground", cell ? "leading-snug" : "leading-relaxed")}>{sub}</div>
     </>
   );
@@ -111,7 +111,7 @@ function DayDetail({ e, i, onClose, onOpen }: { e: Energy; i: number; onClose: (
                 <button onClick={() => onOpen(p.id)} className="truncate text-left font-medium hover:text-primary focus-visible:underline focus-visible:outline-none">{p.name}</button>
                 <span className="hidden h-2 overflow-hidden rounded-full bg-muted sm:block"><span className="block h-full rounded-full bg-primary/75" style={{ width: `${Math.max(2, (m / max) * 100)}%` }} /></span>
                 <span className="text-right whitespace-nowrap tabular-nums">{fmtMin(m)}</span>
-                <span className={cn("min-w-12 text-right text-xs whitespace-nowrap tabular-nums", d == null || Math.abs(d) < 10 ? "text-muted-foreground" : d > 0 ? "text-orange-600 dark:text-orange-400" : "text-emerald-600 dark:text-emerald-400")}>
+                <span className={cn("min-w-12 text-right text-xs whitespace-nowrap tabular-nums", d == null || Math.abs(d) < 10 ? "text-muted-foreground" : d > 0 ? "text-orange-700 dark:text-orange-400" : "text-emerald-700 dark:text-emerald-400")}>
                   {d == null ? "" : Math.abs(d) < 10 ? "差不多" : `${d > 0 ? "+" : "−"}${fmtMin(Math.abs(d))}`}
                 </span>
               </Fragment>
@@ -229,7 +229,7 @@ export function EnergyPage() {
         {/* 科技感：同一條、細線隔開；原本：四張卡片 */}
         <div className={tech ? "grid grid-cols-2 overflow-hidden rounded-xl border bg-card lg:grid-cols-4 [&>*]:border-border max-lg:[&>*:nth-child(-n+2)]:border-b [&>*:not(:last-child)]:lg:border-r max-lg:[&>*:nth-child(odd)]:border-r" : "grid grid-cols-2 gap-3 lg:grid-cols-4"}>
           <Kpi cell={tech} label="本月至今" value={<>{fmt(e.month.hours, 0)}<span className="ml-1 text-base font-normal text-muted-foreground">小時</span></>} sub={`${e.day_of_month} 天・所有插座加起來`} />
-          <Kpi cell={tech} label="平均每天" value={<>{fmt(e.month.hours / days, 0)}<span className="ml-1 text-base font-normal text-muted-foreground">小時</span></>} sub="本月到今天的平均" />
+          <Kpi cell={tech} label="平均每天" value={<>{fmt(e.month.hours / days, 0)}<span className="ml-1 text-base font-normal text-muted-foreground">小時</span></>} sub="所有插座加起來・本月到今天的平均" />
           <Kpi cell={tech}
             extra={party && <Confetti />}
             label="比上月同期"
@@ -244,7 +244,7 @@ export function EnergyPage() {
             }
             sub={delta == null ? "沒有上個月的資料" : `${delta > 0.02 ? "比上月同期多" : delta < -0.02 ? "比上月同期少" : "和上月同期差不多"}・上月同期 ${fmt(e.same_period.hours, 0)} 小時`}
           />
-          <Kpi cell={tech} label="今天" value={<>{fmt(e.today.hours, 0)}<span className="ml-1 text-base font-normal text-muted-foreground">小時</span></>} sub={onNow != null ? `目前 ${onNow} 個開著` : "到現在"} />
+          <Kpi cell={tech} label="今天" value={<>{fmt(e.today.hours, 0)}<span className="ml-1 text-base font-normal text-muted-foreground">小時</span></>} sub={onNow != null ? `所有插座加起來・目前 ${onNow} 個開著` : "所有插座加起來・到現在"} />
         </div>
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -390,7 +390,7 @@ export function EnergyPage() {
                       {p.known && <span>平均每天 {fmt(p.month_min / 60 / days, 1)} 小時</span>}
                       {ch != null && (
                         Math.abs(ch) < 0.05 ? <span>持平</span> : (
-                          <span className={cn("inline-flex items-center font-medium", ch > 0 ? "text-orange-600 dark:text-orange-400" : "text-emerald-600 dark:text-emerald-400")}>
+                          <span className={cn("inline-flex items-center font-medium", ch > 0 ? "text-orange-700 dark:text-orange-400" : "text-emerald-700 dark:text-emerald-400")}>
                             {ch > 0 ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}{fmt(Math.abs(ch) * 100)}%
                           </span>
                         )

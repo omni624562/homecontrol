@@ -124,11 +124,11 @@ const TONE: Record<Highlight["kind"], string> = { object: "bg-amber-500", strang
 function tiles(c: CamSummary): [string, number][] {
   const out: [string, number][] = [];
   const zone = Object.entries(c.counts).filter(([k]) => !["有人來", "陌生人"].includes(k) && !k.startsWith("認出")).sort((a, b) => b[1] - a[1]);
-  if (zone[0]) out.push(zone[0]);
+  // 人先講（有人來、陌生人），其他看到的東西（包包、車子…）排後面
   if ("有人來" in c.counts) out.push(["有人來", c.counts["有人來"]]);
   out.push(["陌生人", c.counts["陌生人"] || 0]);
-  for (const z of zone.slice(1)) if (out.length < 4) out.push(z);
-  return out.slice(0, 4);
+  for (const z of zone) if (out.length < 4) out.push(z);
+  return out;
 }
 
 const short = (label: string, cam: string) => label.replace(new RegExp(`^${cam}`), "").replace(/^：/, "") || label;

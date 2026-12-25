@@ -12,7 +12,7 @@ interface HubCtx {
   failed: boolean;
   isOn: (p: Plug) => boolean;
   isPending: (id: string) => boolean;
-  setPower: (p: Plug, on: boolean) => Promise<void>;
+  setPower: (p: Plug, on: boolean) => Promise<boolean>;  // 回傳有沒有成功（沒成功已經講過了）
   now: () => number;
 }
 
@@ -83,7 +83,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
         return n;
       });
       toast.error(`${p.name}沒有回應`, { description: (err as Error).message });
-      return;
+      return false;
     }
     // 萬一伺服器沒推新狀態，5 秒後也清掉
     setTimeout(() => {
@@ -94,6 +94,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
         return n;
       });
     }, 5000);
+    return true;
   }, []);
 
   const now = useCallback(() => Date.now() / 1000 + skew.current, []);

@@ -11,6 +11,9 @@ NIGHT = (0, 4)  # 0:00～4:59 算半夜（5 點多常是鄰居出門上班）
 MERGE_S = 180  # 半夜經過：跟上一次相隔不到 3 分鐘算同一次（同一個人來回、追蹤斷掉又接上）
 LINGER_S = 120  # 待超過 2 分鐘才列出來
 MAX_ITEMS = 10
+# 錄影裡認到的東西：畫面上講中文（沒列到的照原樣顯示）
+CLASS_ZH = {"dog": "狗", "cat": "貓", "bird": "鳥", "suitcase": "行李箱", "backpack": "背包", "handbag": "包包", "umbrella": "雨傘",
+            "bicycle": "腳踏車", "motorcycle": "機車", "car": "車子", "bus": "公車", "truck": "卡車"}
 
 
 def _day_range(d: date) -> tuple[float, float]:
@@ -62,7 +65,7 @@ def build_summary(d: date, cams: list[dict[str, Any]], log: list[dict[str, Any]]
                 elif dur >= LINGER_S:
                     highlights.append({"t": vi["start"], "kind": "linger", "text": f"有人待了 {round(dur / 60)} 分鐘", "end": vi["end"]})
             for cls, n in (v.get("counts") or {}).items():
-                counts[{"dog": "狗", "cat": "貓", "suitcase": "行李箱", "backpack": "背包", "handbag": "包包", "bicycle": "腳踏車"}.get(cls, cls)] = n
+                counts[CLASS_ZH.get(cls, cls)] = n
         highlights.sort(key=lambda h: h["t"])
         out.append({"id": c["id"], "name": name, "role": c.get("role"), "counts": counts, "hours": hours, "highlights": highlights[:MAX_ITEMS],
                     "more": max(0, len(highlights) - MAX_ITEMS), "indexed": v is not None})

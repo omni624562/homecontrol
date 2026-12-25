@@ -36,10 +36,15 @@ export function SunCard() {
   const nowLit = fresh && c ? c.now.lit : 0;
   const on = nowLit >= (d?.lit ?? 0.02);
 
-  const big = !d ? (err ? "讀不到" : "讀取中…") : !c ? (up ? "還沒有紀錄" : "太陽還沒出來") : !up && !fresh ? "太陽下山了" : on ? "現在有陽光照進來" : "現在沒有直射";
+  const O = d?.outside;
+  const oLast = O?.points[O.points.length - 1];
+  // 攝影機說有照到、氣象站卻說外面沒出太陽（30 分鐘內的資料）：不要講得那麼肯定
+  const doubt = on && !!oLast && oLast.sunny === false && Date.now() / 1000 - oLast.t < 30 * 60;
+
+  const big = !d ? (err ? "讀不到" : "讀取中…") : !c ? (up ? "還沒有紀錄" : "太陽還沒出來") : !up && !fresh ? "太陽下山了" : on ? (doubt ? "可能有陽光照進來" : "現在有陽光照進來") : "現在沒有直射";
+  const day = !c ? "" : c.first ? `今天 ${hhmm(c.first)} 開始照到・共約 ${dur(c.minutes)}・最多照到畫面 ${pct(c.peak)}（${hhmm(c.peak_t)}）` : "今天還沒有陽光照進來";
   const small = !c ? (d && !S ? "要先在設定裡填家裡的位置，才算得出太陽在哪" : "太陽出來後每 5 分鐘看一次室內攝影機")
-    : c.first ? `今天 ${hhmm(c.first)} 開始照到・共約 ${dur(c.minutes)}・最多照到畫面 ${pct(c.peak)}（${hhmm(c.peak_t)}）`
-    : "今天還沒有陽光照進來";
+    : doubt ? `攝影機看到亮的條紋，但外面現在${oLast?.text || "沒出太陽"}，也可能是反光` : day;
 
   // 時間軸（沒有日出日落的話用 6～18 點）
   const day0 = new Date(); day0.setHours(0, 0, 0, 0);
@@ -52,8 +57,6 @@ export function SunCard() {
   const nowMin = (Date.now() / 1000 - t0) / 60;
   const xOf = (t: number) => `${(((t - t0) / 60 - from) / span) * 100}%`;
   const inDay = (t: number) => { const m = (t - t0) / 60; return m >= from && m <= to; };
-  const O = d?.outside;
-  const oLast = O?.points[O.points.length - 1];
   const sunnyMin = (O?.points.filter((p) => p.sunny).length ?? 0) * 10;
   const ir = c && d?.ir?.[c.cam];
 
@@ -65,14 +68,14 @@ export function SunCard() {
         {d && d.cams.length > 1 && <Segmented label="攝影機" value={c?.cam || ""} onChange={setPick} options={d.cams.map((x) => [x.cam, x.name])} />}
         <div className="flex h-[84px] shrink-0 items-center gap-4 rounded-xl bg-muted/60 px-4">
           <div className="min-w-0 flex-1">
-            <div className={cn("truncate text-xl font-bold tracking-tight", on && "text-amber-600 dark:text-amber-400")}>{big}</div>
+            <div className={cn("truncate text-xl font-bold tracking-tight", on && "text-amber-700 dark:text-amber-400")}>{big}</div>
             <div className="line-clamp-2 text-sm leading-snug text-muted-foreground">{small}</div>
           </div>
-          {fresh && c && <div className="shrink-0 text-right"><div className="text-2xl font-bold tabular-nums">{pct(nowLit)}</div><div className="text-xs text-muted-foreground">{hhmm(c.now.t)}</div></div>}
+          {fresh && c && <div className="shrink-0 text-right"><div className="text-2xl font-bold tabular-nums">{pct(nowLit)}</div><div className="text-xs text-muted-foreground">畫面照到・{hhmm(c.now.t)}</div></div>}
         </div>
 
         <div>
-          <div className="relative h-36 border-b" role="img" aria-label={c ? `今天的日照：${small}` : "今天還沒有日照紀錄"}>
+          <div className="relative h-36 border-b" role="img" aria-label={c ? `今天的日照：${day}` : "今天還沒有日照紀錄"}>
             {/* 2% 門檻線：超過才算照到 */}
             <div className="absolute inset-x-0 border-t border-dashed border-muted-foreground/30" style={{ bottom: `${((d?.lit ?? 0.02) / max) * 100}%` }} />
             {nowMin > from && nowMin < to && <div className="absolute inset-y-0 w-px bg-primary/50" style={{ left: `${((nowMin - from) / span) * 100}%` }} title="現在" />}
@@ -127,13 +130,22 @@ export function SunCard() {
           )}
         </div>
 
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {S?.sunrise != null && S?.sunset != null && <>日出 {mm(S.sunrise)}・日落 {mm(S.sunset)}。</>}
-          長條：橘色是攝影機看到陽光直射（畫面 2% 以上又亮、又有窗框影子那種明暗條紋；整面牆被照亮或開燈不算），每 5 分鐘看一次亮度，只記數字、不存照片。
-          {O?.station && <>「外面」是氣象署{O.station}站，橘色是那 10 分鐘有出太陽{oLast?.text ? `，現在${oLast.text}` : ""}{oLast?.uv != null ? `、紫外線 ${oLast.uv}` : ""}；今天出太陽約 {dur(sunnyMin)}。</>}
-          {ir && <>「夜視燈」是攝影機覺得太暗、打開紅外線的時段（現在{ir.on ? "開著" : "關著"}）。</>}
-          這兩條先記下來對照，還不會拿來開關燈。
-        </p>
+        {/* 平常只留一行；怎麼看收起來，想知道再點開 */}
+        <div className="text-xs leading-relaxed text-muted-foreground">
+          {c?.first != null && doubt && <p>{day}</p>}
+          {S?.sunrise != null && S?.sunset != null && <p>日出 {mm(S.sunrise)}・日落 {mm(S.sunset)}{O?.station ? `・外面今天出太陽約 ${dur(sunnyMin)}` : ""}</p>}
+          <details className="group mt-1">
+            <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1 font-medium text-primary [&::-webkit-details-marker]:hidden">
+              這張圖怎麼看<span className="transition-transform group-open:rotate-90" aria-hidden="true">›</span>
+            </summary>
+            <ul className="mt-1 flex list-disc flex-col gap-1 pl-4">
+              <li>橘色長條：攝影機看到陽光直射（畫面 2% 以上又亮、又有窗框影子那種明暗條紋；整面牆被照亮或開燈不算）。每 5 分鐘看一次亮度，只記數字、不存照片。</li>
+              {O?.station && <li>「外面」是氣象署{O.station}站，橘色是那 10 分鐘有出太陽{oLast?.text ? `；現在${oLast.text}` : ""}{oLast?.uv != null ? `、紫外線 ${oLast.uv}` : ""}。</li>}
+              {ir && <li>「夜視燈」是攝影機覺得太暗、打開紅外線的時段（現在{ir.on ? "開著" : "關著"}）。</li>}
+              <li>下面這兩條先記下來對照，還不會拿來開關燈。</li>
+            </ul>
+          </details>
+        </div>
       </div>
     </Sheet>
   );

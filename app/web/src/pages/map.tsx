@@ -14,7 +14,7 @@ import { PageHeader } from "@/components/app-shell";
 import { MapCanvas, ROOM_ACTIVE, ROOM_STRONG, type MapGhost, type MapLayer, type MapPerson, type MapSel, type MapTool } from "@/components/map-canvas";
 import { COV_TEXT, bestApSpot, covColor, covQ, coverage, farApHints, fitModel, gapSpots, type ApSuggest } from "@/lib/coverage";
 import { WeekHeat } from "@/components/week-heat";
-import { needsConfirm } from "@/components/device-sheet";
+import { needsConfirm } from "@/lib/batch";
 import { Segmented } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
 import { fmt } from "@/lib/format";
@@ -145,6 +145,10 @@ export function MapPage() {
   const away = useOutside();
   const { state, isOn, setPower } = useHub();
   const [confirmPw, setConfirmPw] = useState<Plug | null>(null);
+  // 地圖縮小時圓點沒有名字：開關之後講動到哪一個，按錯可以馬上改回來
+  const powerSay = async (p: Plug, on: boolean) => {
+    if (await setPower(p, on)) toast(`${p.name}：${on ? "打開了" : "關掉了"}`, { action: { label: "復原", onClick: () => { setPower(p, !on); } }, duration: 6000 });
+  };
   const narrow = !useMedia("(min-width: 1024px)");
   const [fp, setFpState] = useState<Floorplan | null>(null);
   const [failed, setFailed] = useState(false);
@@ -922,7 +926,11 @@ export function MapPage() {
 
   const tray = devs.filter((d) => !fp.items[d.key]);
   const weakDevs = devs.filter((d) => d.online && d.rssi != null && d.rssi < -70);
-  const off = devs.filter((d) => !d.online);
+  // 家人的手機沒連線、而且那個人出門了：那是出門，不是離線
+  const outMacs = new Set((state?.people || []).filter((x) => x.home === false).flatMap((x) => x.macs.map((m) => m.toLowerCase())));
+  const isOut = (d: { key: string }) => outMacs.has(d.key.toLowerCase());
+  const off = devs.filter((d) => !d.online && !isOut(d));
+  const outDevs = devs.filter((d) => !d.online && isOut(d));
   const far = model && covFp ? farApHints(covFp, model, links) : [];
   const good = links.filter((l) => l.q === "good");
   const hot = links.filter((l) => (motion[l.dev.key] ?? 0) > 0.15).sort((a, b) => motion[b.dev.key]! - motion[a.dev.key]!);
@@ -1034,7 +1042,7 @@ export function MapPage() {
               onPower={(p) => {
                 if (p.protect === "lock") return toast(`「${p.name}」已鎖定`, { description: "要先在裝置詳細解鎖" });
                 if (needsConfirm(p, isOn(p))) return setConfirmPw(p);
-                setPower(p, !isOn(p));
+                powerSay(p, !isOn(p));
               }}
             />
           </div>
@@ -1095,6 +1103,7 @@ export function MapPage() {
                   </Note>
                 ))}
                 {off.length > 0 && <Note icon={WifiOff} tone="warn">{off.length} 台離線：{off.map((d) => d.name).join("、")}</Note>}
+                {outDevs.length > 0 && <p className="text-sm text-muted-foreground">跟著人出門了：{outDevs.map((d) => d.name).join("、")}</p>}
                 {layer === "coverage" && model && (
                   <CoveragePanel model={model} rooms={roomCov} aps={fp.aps.filter((a) => fp.items[`ap:${a.id}`])} sug={apSug}
                     onFind={() => setApSug(covFp!.aps.filter((a) => fp.items[`ap:${a.id}`]).map((a) => bestApSpot(covFp!, model, a.id)).filter((x): x is ApSuggest => !!x))} />
@@ -1122,7 +1131,7 @@ export function MapPage() {
                     {links.length ? (
                       <Note><b className="text-foreground">{good.length} 條線適合偵測走動</b>{good.length ? `：${good.map((l) => l.dev.name).join("、")}` : ""}。實線穿過人的腰到胸的高度，有人走過去訊號會明顯跳動；虛線大多貼著地面、太短，或隔了兩道以上的牆{(fp.walls || []).length ? "" : "（畫上實牆會算得更準）"}。</Note>
                     ) : (
-                      <Note>在「編輯」裡加上 Wi-Fi 基地台、選它是哪一台和放的高度，就會畫出每台裝置到基地台的訊號線，看得出哪幾條適合偵測走動。電視、電腦也能當感測器：到「設定 → 網路裝置」點它、打開「放到訊號地圖」。</Note>
+                      <Note>在「編輯」裡加上 Wi-Fi 基地台、選它是哪一台和放的高度，就會畫出每台裝置到基地台的訊號線，看得出哪幾條適合偵測走動。電視、電腦也能當感測器：到「管理 → 網路」點它、打開「放到訊號地圖」。</Note>
                     )}
                   </Fold>
                 )}
@@ -1143,7 +1152,7 @@ export function MapPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={() => confirmPw && setPower(confirmPw, !isOn(confirmPw))}>{confirmPw && (isOn(confirmPw) ? "關閉" : "打開")}</AlertDialogAction>
+            <AlertDialogAction onClick={() => confirmPw && powerSay(confirmPw, !isOn(confirmPw))}>{confirmPw && (isOn(confirmPw) ? "關閉" : "打開")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

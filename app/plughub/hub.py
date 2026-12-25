@@ -1312,6 +1312,8 @@ class Hub(PresenceMixin, OwedMixin):
             if not pl.get("known"):
                 continue
             weight = pl["avg7_h"]
+            if pl["avg7_h"] >= 20 and self.store.meta(pl["id"]).keep_on:
+                continue  # 設成「常開」的整天開著是對的，不提
             if pl["avg7_h"] >= 20:
                 insights.append({"kind": "always", "plug": pl["id"], "weight": weight,
                                  "text": f"{pl['name']} 幾乎整天開著（最近 7 天平均每天 {pl['avg7_h']:g} 小時）"})
@@ -3705,7 +3707,7 @@ def same_hints(clients: list[dict[str, Any]], hosts: dict[str, str], no: set[tup
             for ta in names(a):
                 for tb in names(b):
                     if len(ta) >= 2 and ta == tb:
-                        why = "名字一樣"
+                        why = "用過一樣的名字"
                     elif why is None and len(ta & tb) >= 2 and any(any(ch.isdigit() for ch in w) for w in ta & tb):
                         why = "名字很像"
             if not why:

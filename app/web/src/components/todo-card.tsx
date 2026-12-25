@@ -120,8 +120,24 @@ export function useTodos() {
     }
     for (const a of guard)
       all.push({ key: a.key, tone: a.tone, title: a.title, why: a.why, snoozable: a.tone !== "bad", act: <Go href={secUrl("story")}>看分析</Go> });
-    for (const p of plugs.filter((x) => x.level === "bad"))
-      all.push({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/system">看建議</Go> });
+    // 常斷線的插座：一個一件的話，十幾件都是同一句，真正不一樣的那件會被淹掉 → 兩個以上合成一件。
+    // 以前一個一個按過「先不用提醒」的照舊安靜（還是各自一件，會排到「先不提醒的」那邊）
+    const flaky = plugs.filter((x) => x.level === "bad");
+    const hushed = (p: PlugHealth) => { const s = snooze[`plug-${p.id}`]; return !!s && p.drops <= s.n; };
+    const loud = flaky.filter((p) => !hushed(p));
+    const one = (p: PlugHealth): Todo => ({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/system/plugs">看建議</Go> });
+    for (const p of flaky.filter(hushed)) all.push(one(p));
+    if (loud.length === 1) all.push(one(loud[0]));
+    else if (loud.length > 1) {
+      const top = [...loud].sort((a, b) => b.drops - a.drops);
+      // 超過一半的插座都在斷：比較像 Wi-Fi、基地台的事，不要叫人一個一個換插座
+      const many = flaky.length * 2 > state.plugs.length;
+      all.push({
+        key: "plugs-flaky", tone: "info", n: loud.length, snoozable: true, title: `${loud.length} 個插座最近常斷線`,
+        why: `${top.slice(0, 3).map((p) => p.name).join("、")}${loud.length > 3 ? " 等" : ""}・30 天共斷了 ${loud.reduce((a, p) => a + p.drops, 0)} 次。${many ? "這麼多個一起斷，比較像 Wi-Fi 或基地台的問題，先不用換插座" : "每一個的狀況和建議在「看建議」"}`,
+        act: <Go href="#status/system/plugs">看建議</Go>,
+      });
+    }
     for (const c of cams)
       for (const k of c.stuck || []) {
         const min = Math.round((Date.now() / 1000 - k.since) / 60);

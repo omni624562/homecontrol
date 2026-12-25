@@ -51,7 +51,7 @@ def test_hints_by_name(app_module):
     tv = h("EE", "TV", label="Living TV")
     out = hints([lap_wifi, lap_lan, tab_old, tab_new, tv], {"BB": "LAPTOP-NAN"}, set())
     got = {(x["main"], x["sub"]): x["why"] for x in out}
-    assert got[("AA", "BB")].startswith("名字一樣") and "有線" in got[("AA", "BB")]
+    assert got[("AA", "BB")].startswith("用過一樣的名字") and "有線" in got[("AA", "BB")]
     assert got[("CC", "DD")].startswith("名字很像")  # tab + s11（有數字的型號）
     assert len(out) == 2
     assert hints([lap_wifi, lap_lan], {"BB": "LAPTOP-NAN"}, {("BB", "AA")}) == []  # 按過「不是」

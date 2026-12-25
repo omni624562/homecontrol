@@ -158,8 +158,9 @@ export function LifePage() {
 
   const bar = (id: CardId, ci: number, i: number, col: CardId[]) => {
     const hidden = lay.hidden.includes(id);
+    // 手機也留著「往上、往下」：不想拖的人可以用按的
     const btn = (I: React.ElementType, label: string, onClick: () => void, disabled?: boolean) => (
-      <Button size="icon" variant="ghost" className="size-8 max-sm:hidden" onClick={onClick} disabled={disabled} aria-label={`${NAMES[id]}${label}`} title={label}><I /></Button>
+      <Button size="icon" variant="ghost" className="size-9 sm:size-8" onClick={onClick} disabled={disabled} aria-label={`${NAMES[id]}${label}`} title={label}><I /></Button>
     );
     return (
       <Bar key={id} id={id}>
@@ -171,7 +172,7 @@ export function LifePage() {
             {btn(ArrowUp, "往上", () => move(id, "up"), i === 0)}
             {btn(ArrowDown, "往下", () => move(id, "down"), i === col.length - 1)}
             {n === 3 && btn(ArrowRight, "往右一欄", () => move(id, "right"), ci === 2)}
-            <Button size="icon" variant="ghost" className="size-9" onClick={() => toggleHide(id)} aria-label={`${NAMES[id]}${hidden ? "顯示" : "藏起來"}`} title={hidden ? "顯示" : "藏起來"}>{hidden ? <Eye /> : <EyeOff />}</Button>
+            <Button size="icon" variant="ghost" className="size-9" onClick={() => toggleHide(id)} aria-label={`${NAMES[id]}${hidden ? "顯示" : "藏起來"}`} title={hidden ? "顯示" : "藏起來"}>{hidden ? <EyeOff /> : <Eye />}</Button>
           </div>
         )}
       </Bar>

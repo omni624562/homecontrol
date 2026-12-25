@@ -95,7 +95,7 @@ export function NetLog() {
       {evs.length > 8 && (
         <Button type="button" variant="ghost" size="sm" className="-ml-2" onClick={() => setAll((v) => !v)}>{all ? "收起" : `看全部 ${evs.length} 筆`}</Button>
       )}
-      <p className="text-xs text-muted-foreground">外網每 30 秒試連一次公用位址；基地台超過 10 分鐘沒有裝置連、外網恢復時都會用 LINE 通知你。</p>
+      <p className="text-xs text-muted-foreground">外網每 30 秒試連一次公用位址；基地台超過 10 分鐘沒有裝置連、外網恢復時都會通知你。</p>
     </div>
   );
 }

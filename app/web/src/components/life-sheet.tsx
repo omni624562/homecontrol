@@ -81,7 +81,7 @@ export function LifeSheet({ open, onClose, topic = "garbage", inline }: { open: 
           ? { big: "垃圾車已經過了", small: `最後在${t.at_stop}附近` }
           : g.watching
             ? { big: `今天${when}`, small: `還沒看到這條路線的車子出勤${usualNote}` }
-            : { big: `今天${when}`, small: `${g.today.join("、")}・表定時間前 45 分鐘開始追蹤車子${usualNote}` };
+            : { big: `今天${when}`, small: g.usual ? `表定 ${g.stop.time}，最近實際大約 ${g.usual} 到・45 分鐘前開始追蹤車子` : `${g.today.join("、")}・表定時間前 45 分鐘開始追蹤車子` };
   const running = !!g && g.today.length > 0 && !g.done && !!t && !t.none && (t.stops ?? -1) >= 0;
   const T = TOPICS.find((x) => x.key === tab)!;
   const days = (d: number[]) => (d.length ? d.map((i) => DN[i]).join("") : "不收");
@@ -108,9 +108,9 @@ export function LifeSheet({ open, onClose, topic = "garbage", inline }: { open: 
       rows: [
         ...(g?.next || []).map((n) => (
           <Row key={n.date} title={`${dayLabel(n.date)} ${md(n.date)}`} sub={n.kinds.join("、")} subClass={n.off ? "line-through" : undefined}
-            value={n.off || g!.stop.time} valueClass={n.off ? "text-base text-destructive" : undefined} />
+            value={n.off || (g!.usual ? `約 ${g!.usual}` : g!.stop.time)} valueClass={n.off ? "text-base text-destructive" : undefined} />
         )),
-        ...(ms.length >= 2 ? [<Row key="hist" title={`最近 ${ms.length} 次幾點到`} sub={`表定 ${g!.stop.time}`} value={`${hm(ms[0])}–${hm(ms[ms.length - 1]).slice(3)}`} />] : []),
+        ...(ms.length >= 2 ? [<Row key="hist" title={`最近 ${ms.length} 次幾點到`} sub={`表定 ${g!.stop.time}`} value={`${hm(ms[0])}～${hm(ms[ms.length - 1])}`} />] : []),
       ],
       empty: "沒有收運資料",
       more: g && hist.length >= 2 ? <ArrivalHistory rows={hist} sched={g.stop.time} /> : undefined,
@@ -437,7 +437,7 @@ function BusPicker({ names, nearby, save }: { names: string[]; nearby: { name: s
                   title={`最近的站牌：${x.stop}・${x.m} 公尺`}
                 >
                   <span>{x.name}</span>
-                  <span className={cn("text-xs font-normal tabular-nums", on ? "opacity-80" : "text-muted-foreground")}>{x.stop}・{x.m}m</span>
+                  <span className={cn("text-xs font-normal tabular-nums", on ? "opacity-80" : "text-muted-foreground")}>{x.stop}・{x.m} 公尺</span>
                 </Button>
               );
             })}
