@@ -7,7 +7,9 @@ import { mdiIcon } from "@/components/icons";
 import { PlugRow } from "@/components/plug-row";
 import { CollapseBtn } from "@/components/collapse-btn";
 import { useCollapsed } from "@/lib/collapse";
+import { BatchConfirm, type BatchAsk } from "@/components/batch-confirm";
 import { api } from "@/lib/api";
+import { UNDO, guardedHits } from "@/lib/batch";
 import { useHub } from "@/lib/hub";
 import type { Plug, Room } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -28,16 +30,27 @@ export function RoomCard({ g, onOpen, onToggle, handle, className }: { g: Group;
   const canOff = on.some((p) => !p.keep_on);
   const canOn = g.plugs.some((p) => p.online && !isOn(p));
 
+  const [ask, setAsk] = useState<BatchAsk | null>(null);
   const all = async (turnOn: boolean) => {
     setBusy(true);
     try {
       const res = await api<{ count: number }>("POST", turnOn ? "/api/on" : "/api/off", { room: g.id });
+      // 做了什麼要講，按錯可以復原（跟「全部關閉」一樣）
       if (!res.count) toast(turnOn ? "沒有可以打開的插座" : "沒有開著的插座");
+      else toast.success(`${g.name}：${turnOn ? "打開" : "關閉"}了 ${res.count} 個`, UNDO);
     } catch (err) {
       toast.error("沒有成功", { description: (err as Error).message });
     } finally {
-      setBusy(false);
+      // 按鈕做完會原地從「全關」變成「全開」：多鎖 1 秒，連按兩下才不會變成整間又打開
+      setTimeout(() => setBusy(false), 1000);
     }
+  };
+  // 這間有設了「開關前確認」的插座會被動到：先問一次
+  const press = () => {
+    const turnOn = !canOff;
+    const hits = guardedHits(g.plugs, isOn, (p) => (turnOn ? (p.max_on_s ? null : true) : false));
+    if (hits.length) setAsk({ title: `${g.name}${turnOn ? "全開" : "全關"}？`, plugs: hits, verb: turnOn ? "全開" : "全關", go: () => all(turnOn) });
+    else all(turnOn);
   };
 
   return (
@@ -53,7 +66,7 @@ export function RoomCard({ g, onOpen, onToggle, handle, className }: { g: Group;
           {on.length}／{g.plugs.length} 開著
         </span>
         {g.id && (canOff || canOn) && (
-          <Button variant="outline" size="sm" className="ml-auto bg-background" disabled={busy} onClick={() => all(!canOff)}
+          <Button variant="outline" size="sm" className="ml-auto bg-background" disabled={busy} onClick={press}
             onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
             {busy ? <Loader2 className="animate-spin" /> : <Power />}
             {canOff ? "全關" : "全開"}
@@ -70,6 +83,7 @@ export function RoomCard({ g, onOpen, onToggle, handle, className }: { g: Group;
           ))}
         </div>
       )}
+      <BatchConfirm ask={ask} onClose={() => setAsk(null)} />
     </Card>
   );
 }

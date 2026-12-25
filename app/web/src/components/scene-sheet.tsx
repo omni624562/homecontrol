@@ -80,12 +80,13 @@ export function SceneSheet({ open, onClose }: { open: string | null; onClose: ()
     const I2 = deviceIcon(p);
     return (
       <div key={p.id} className={cn("flex items-center gap-3 rounded-xl px-2 py-2", act === "on" && "bg-amber-50 dark:bg-amber-500/10")}>
-        <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground", act === "on" && "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300")}><I2 className="size-5" /></span>
+        {/* 手機上空間不夠：圖示收起來、名字可以折兩行，才看得出是哪一個 */}
+        <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground max-sm:hidden", act === "on" && "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300")}><I2 className="size-5" /></span>
         <div className="min-w-0 flex-1">
-          <div className="truncate font-medium">{p.name}</div>
+          <div className="line-clamp-2 font-medium leading-snug sm:truncate">{p.name}</div>
           {p.keep_on && <div className="text-xs text-muted-foreground">常開</div>}
         </div>
-        <div className="w-48 shrink-0">
+        <div className="w-44 shrink-0 sm:w-48">
           <SceneSeg value={act} keepOn={p.keep_on} onChange={(v) => up({ actions: { ...d!.actions, [p.id]: v } })} />
         </div>
       </div>

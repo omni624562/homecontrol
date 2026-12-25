@@ -224,6 +224,21 @@ def test_anomaly_from_energy_log(hub):
 
 
 
+def test_energy_report_skips_keep_on_always(hub):
+    """設成「常開」的插座整天開著是對的：使用時間的「值得注意」不提它，別的照提。"""
+    from datetime import date, timedelta
+
+    add_plug(hub, "nas", "NAS", on=True)
+    add_plug(hub, "lamp", "立燈", on=True)
+    hub.store.meta("nas").keep_on = True
+    today = date.today()
+    full = {(today - timedelta(days=i)).isoformat(): 24 * 60 for i in range(1, 8)}
+    hub._usage = {"nas": {"days": dict(full), "months": {}}, "lamp": {"days": dict(full), "months": {}}}
+    hub.anomalies = []
+    always = [i["plug"] for i in hub.energy_report()["insights"] if i["kind"] == "always"]
+    assert always == ["lamp"]
+
+
 def test_discover_survives_bad_sysinfo(app_module, monkeypatch):
     """插座回的資料少了 relay_state：不能讓啟動整個失敗，先當離線。"""
     import asyncio

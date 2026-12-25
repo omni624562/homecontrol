@@ -584,7 +584,8 @@ export function SchedulePage() {
         sub="家裡會自動做的事：排程、回家、出門、睡前"
         chips={chips.length ? chips : undefined}
         chipsClassName="xl:justify-start xl:[&>:first-child]:ml-auto"
-        actions={<Button className="h-10 transition-all active:scale-95" onClick={() => setSched({})}><Plus />新增排程</Button>}
+        // 手機上進到回家、出門這些子頁時不放「新增排程」：那一頁做的不是排程
+        actions={<Button className={cn("h-10 transition-all active:scale-95", content && view !== "list" && "max-lg:hidden")} onClick={() => setSched({})}><Plus />新增排程</Button>}
       />
       <div className="mx-auto grid max-w-[112rem] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:px-8">
         <div className={cn("min-w-0", content && "max-lg:hidden")}>{overview}</div>

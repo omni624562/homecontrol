@@ -54,18 +54,21 @@ export function Hint({ children }: { children: ReactNode }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [children, open]);
+  // 被切掉的時候後面放一個看得到的「更多」：只有「…」看不出來可以點開
   return (
     <div className="text-sm leading-relaxed text-muted-foreground">
-      <div ref={ref} className={cn(!open && "line-clamp-1", (more || open) && "cursor-pointer")}
-        onClick={(e) => { if ((more || open) && !(e.target as HTMLElement).closest("a,button")) setOpen(!open); }}>
-        {children}
+      <div className={cn(more && !open && "flex items-baseline gap-1.5")}>
+        <div ref={ref} className={cn("min-w-0", !open && "line-clamp-1 flex-1", (more || open) && "cursor-pointer")}
+          onClick={(e) => { if ((more || open) && !(e.target as HTMLElement).closest("a,button")) setOpen(!open); }}>
+          {children}
+        </div>
+        {(more || open) && (
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+            className="shrink-0 rounded text-[13px] font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {open ? "收起" : "更多"}
+          </button>
+        )}
       </div>
-      {(more || open) && (
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-          className="sr-only focus-visible:not-sr-only focus-visible:rounded focus-visible:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          {open ? "收起說明" : "看完整說明"}
-        </button>
-      )}
     </div>
   );
 }

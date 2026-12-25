@@ -1441,7 +1441,7 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
   const recOn = Object.values(rec?.cams || {}).filter((c) => c.recording).length;
   // 綠＝正常、橘＝該處理、灰＝自己關的、AI＝會送畫面出去
   const chip: Record<CatKey, [string, "ok" | "warn" | "ai" | "off"] | null> = {
-    notify: state.notify?.error ? ["LINE 沒送出去", "warn"] : state.notify?.line ? ["LINE 正常", "ok"] : ["LINE 還沒設定", "warn"],
+    notify: state.notify?.error && state.notify?.line_on !== false ? ["LINE 沒送出去", "warn"] : !state.notify?.line ? ["LINE 還沒設定", "warn"] : state.notify.line_on === false ? ["只用手機推播", "off"] : ["LINE 正常", "ok"],
     cam: rec?.configured ? [`${recOn} 台在錄`, recOn ? "ok" : "warn"] : null,
     home: [`${state.plugs.filter((p) => p.online).length}/${state.plugs.length} 個插座在線`, state.plugs.every((p) => p.online) ? "ok" : "warn"],
     services: cv ? (cv.on ? ["看畫面：開", "ai"] : ["看畫面：關", "off"]) : null,
@@ -1500,39 +1500,57 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
 }
 
 // 隱私：每個會把資料送出家門的功能
+// 讀不到的時候是 "err"、還在讀是 null：兩種都不能寫成「不會送」
+type Got<T> = T | null | "err";
+type Sends = "send" | "no" | "home" | "wait" | "err";
+const SENDS: Record<Sends, { label: string; dot: string; text: string }> = {
+  send: { label: "會送", dot: "bg-amber-500", text: "text-amber-700 dark:text-amber-400" },
+  no: { label: "不會送", dot: "bg-muted-foreground/35", text: "text-muted-foreground" },
+  home: { label: "只在家裡", dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400" },
+  wait: { label: "讀取中…", dot: "bg-muted-foreground/35", text: "text-muted-foreground" },
+  err: { label: "讀不到", dot: "bg-red-500", text: "text-red-700 dark:text-red-400" },
+};
+const ERR_HINT = "讀不到現在的設定，不確定有沒有送；重新整理再看一次";
+
 function PrivacyView({ go }: { go: (to: string) => void }) {
   const away = useOutside();
   const { state } = useHub();
-  const [cv, setCv] = useState<{ on: boolean; cams: string[] } | null>(null);
-  const [ask, setAsk] = useState<{ configured: boolean } | null>(null);
-  const [gd, setGd] = useState<{ ai: boolean } | null>(null);
+  const [cv, setCv] = useState<Got<{ on: boolean; cams: string[] }>>(null);
+  const [ask, setAsk] = useState<Got<{ configured: boolean }>>(null);
+  const [gd, setGd] = useState<Got<{ ai: boolean }>>(null);
   useEffect(() => {
-    api<typeof gd>("GET", "/api/guard").then(setGd).catch(() => {});
-    api<typeof cv>("GET", "/api/claude-vision").then(setCv).catch(() => {});
-    api<typeof ask>("GET", "/api/assistant").then(setAsk).catch(() => {});
+    api<{ ai: boolean }>("GET", "/api/guard").then(setGd).catch(() => setGd("err"));
+    api<{ on: boolean; cams: string[] }>("GET", "/api/claude-vision").then(setCv).catch(() => setCv("err"));
+    api<{ configured: boolean }>("GET", "/api/assistant").then(setAsk).catch(() => setAsk("err"));
   }, []);
   const bound = state ? cloudBound(state.plugs).length : 0;
-  const tone = { home: "bg-emerald-500", ai: "bg-orange-500", out: "bg-amber-500" };
-  const Row = ({ t, title, hint, right }: { t: keyof typeof tone; title: string; hint: string; right: ReactNode }) => (
+  const of = <T,>(x: Got<T>, sends: (v: T) => boolean): Sends => (x === null ? "wait" : x === "err" ? "err" : sends(x) ? "send" : "no");
+  const say = <T,>(x: Got<T>, text: (v: T) => string) => (x === null ? "讀取中…" : x === "err" ? ERR_HINT : text(x));
+  const Row = ({ t, title, hint, right }: { t: Sends; title: string; hint: string; right?: ReactNode }) => (
     <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
-      <span className={cn("size-2.5 shrink-0 rounded-full", tone[t])} aria-hidden />
-      <span className="min-w-0 flex-1"><span className="block font-medium">{title}</span><span className="block text-sm text-muted-foreground">{hint}</span></span>
+      <span className={cn("size-2.5 shrink-0 rounded-full", SENDS[t].dot)} aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-baseline gap-x-2"><span className="font-medium">{title}</span><span className={cn("text-[13px] font-semibold", SENDS[t].text)}>{SENDS[t].label}</span></span>
+        <span className="block text-sm text-muted-foreground">{hint}</span>
+      </span>
       {right}
     </div>
   );
   const link = (to: string, label: string) => <Button variant="ghost" size="sm" onClick={() => go(to)}>{label}<ChevronRight /></Button>;
+  const cvOn = cv !== null && cv !== "err" && cv.on, gdOn = gd !== null && gd !== "err" && gd.ai;
+  const lineOn = !!state?.notify?.line && state.notify.line_on !== false;
   return (
     <SCard id="s-privacy" icon={EyeOff} title="哪些資料會離開家裡">
       <div className="divide-y">
-        <Row t="ai" title="問家裡（Claude）" hint={ask?.configured ? "你問的話、需要的家裡資料（裝置名稱、開關狀態、誰在家）送到 Anthropic" : "沒設定金鑰：不會送"} right={link("s-ask", "設定")} />
-        <Row t="ai" title="Claude 看攝影機畫面" hint={cv?.on ? `開著：事件那幾張（縮小）送到 Anthropic・可以送的攝影機 ${cv.cams.length} 台` : "關著：不會送任何畫面"} right={link("s-ask", cv?.on ? "去關掉" : "設定")} />
-        <Row t="ai" title="Claude 判讀可疑連線" hint={gd?.ai ? "開著：有可疑連線時，紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic" : "關著：不會送"} right={away ? <span className="shrink-0 text-xs text-muted-foreground">回家或連 VPN 再改</span> : link("s-guard", gd?.ai ? "去關掉" : "設定")} />
-        <Row t="out" title="Google Home" hint={state?.matter?.commissioned ? "插座名稱和開關狀態（Matter，家裡網路）；Google 帳號那邊看得到" : "沒連結"} right={link("s-google", "設定")} />
-        <Row t="out" title="LINE 通知" hint={state?.notify?.line ? "通知的文字（不含照片）經過 LINE 送到手機" : "沒設定：不會送"} right={link("notify", "到通知")} />
-        <Row t="out" title="手機推播" hint="通知的文字經過 Google／Apple 的推播伺服器轉送；加密過，它們看不到內容" right={link("notify", "到通知")} />
-        <Row t="out" title="天氣、垃圾車、停水停電" hint="只送大概的位置去查，不送家裡的資料" right={link("s-life", "設定")} />
-        <Row t="out" title="TP-Link 雲端" hint={bound ? `${bound} 個插座還綁著 TP-Link 帳號` : "已解除綁定：插座不會連到 TP-Link"} right={link("s-dev", "到插座")} />
-        <Row t="home" title="攝影機畫面、錄影、聲音" hint="錄影在 Jetson、辨識在 Jetson 和樹莓派；只有有權限的裝置看得到" right={<span className="text-sm text-muted-foreground">只在家裡</span>} />
+        <Row t={of(ask, (v) => v.configured)} title="問家裡（Claude）" hint={say(ask, (v) => (v.configured ? "你問的話、需要的家裡資料（裝置名稱、開關狀態、誰在家）送到 Anthropic" : "沒設定金鑰"))} right={link("s-ask", "設定")} />
+        <Row t={of(cv, (v) => v.on)} title="Claude 看攝影機畫面" hint={say(cv, (v) => (v.on ? `開著：事件那幾張（縮小）送到 Anthropic・可以送的攝影機 ${v.cams.length} 台` : "關著：任何畫面都不送"))} right={link("s-ask", cvOn ? "去關掉" : "設定")} />
+        <Row t={of(gd, (v) => v.ai)} title="Claude 判讀可疑連線" hint={say(gd, (v) => (v.ai ? "開著：有可疑連線時，紀錄（時間、對方的 IP、被試的網址、裝置名稱）送到 Anthropic" : "關著"))} right={away ? <span className="shrink-0 text-xs text-muted-foreground">回家或連 VPN 再改</span> : link("s-guard", gdOn ? "去關掉" : "設定")} />
+        <Row t={!state ? "wait" : state.matter?.commissioned ? "send" : "no"} title="Google Home" hint={state?.matter?.commissioned ? "插座名稱和開關狀態（Matter，家裡網路）；Google 帳號那邊看得到" : "沒連結"} right={link("s-google", "設定")} />
+        <Row t={!state ? "wait" : lineOn ? "send" : "no"} title="LINE 通知" hint={!state?.notify?.line ? "沒設定" : state.notify.line_on === false ? "關著（通知只用手機推播）" : "通知的文字（不含照片）經過 LINE 送到手機"} right={link("notify", "到通知")} />
+        <Row t="send" title="手機推播" hint="通知的文字經過 Google／Apple 的推播伺服器轉送；加密過，它們看不到內容" right={link("notify", "到通知")} />
+        <Row t="send" title="天氣、垃圾車、停水停電" hint="只送大概的位置去查，不送家裡的資料" right={link("s-life", "設定")} />
+        <Row t={!state ? "wait" : bound ? "send" : "no"} title="TP-Link 雲端" hint={bound ? `${bound} 個插座還綁著 TP-Link 帳號` : "已解除綁定：插座不會連到 TP-Link"} right={link("s-dev", "到插座")} />
+        <Row t="home" title="攝影機畫面、錄影、聲音" hint="錄影在 Jetson、辨識在 Jetson 和樹莓派；只有有權限的裝置看得到" />
       </div>
     </SCard>
   );

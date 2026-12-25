@@ -14,6 +14,7 @@ import { daysText, showT, sunLabel } from "@/components/schedule-bits";
 import { Row, Section } from "@/components/settings-bits";
 import { DEVICE_ICONS, deviceIcon, guessIcon } from "@/components/icons";
 import { api } from "@/lib/api";
+import { needsConfirm } from "@/lib/batch";
 import { fmtDur, fmtLeft, fmtSec, pad2 } from "@/lib/format";
 import { useHub, useTick } from "@/lib/hub";
 import type { KasaRule, Plug, Protect } from "@/lib/types";
@@ -117,12 +118,14 @@ function DeviceSub({ p }: { p: Plug }) {
 
 // 標題列右邊的狀態：開著多久、還有多久關、關著、連不上
 function DeviceState({ p }: { p: Plug }) {
-  const { isOn, now } = useHub();
+  const { isOn, now, setPower } = useHub();
+  const [ask, setAsk] = useState(false);
   useTick(1000);
   const t = now();
   const on = p.online && isOn(p);
   const text = !p.online ? "連不上" : !on ? "關著" : p.timer ? `${fmtLeft(p.timer - t)}後關閉` : p.on_since ? `開著・${t - p.on_since < 60 ? "剛打開" : `已開 ${fmtDur(t - p.on_since)}`}` : "開著";
   return (
+    <>
     <span
       className={cn(
         "inline-flex h-8 items-center gap-1.5 rounded-full border bg-background px-3 text-sm font-medium whitespace-nowrap text-muted-foreground tabular-nums",
@@ -133,6 +136,25 @@ function DeviceState({ p }: { p: Plug }) {
       <i className={cn("size-2 rounded-full bg-neutral-400", on && "bg-amber-500", !p.online && "bg-destructive")} />
       {text}
     </span>
+    {/* 面板裡也能直接開關（跟清單上那顆一樣：要確認的先問，鎖定的不能按） */}
+    {p.online && p.protect !== "lock" && (
+      <Switch size="lg" checked={on} aria-label={on ? `關閉${p.name}` : `打開${p.name}`}
+        onCheckedChange={(v) => (needsConfirm(p, on) ? setAsk(true) : setPower(p, v))}
+        className="data-[state=checked]:bg-amber-500 data-[state=unchecked]:bg-neutral-300 dark:data-[state=unchecked]:bg-neutral-600" />
+    )}
+    <AlertDialog open={ask} onOpenChange={setAsk}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{on ? `關閉「${p.name}」？` : `打開「${p.name}」？`}</AlertDialogTitle>
+          <AlertDialogDescription className="leading-relaxed">這個裝置設定了開關前確認，避免誤按。</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogAction onClick={() => setPower(p, !on)}>{on ? "關閉" : "打開"}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }
 
@@ -187,11 +209,14 @@ function DeviceBody({ p }: { p: Plug }) {
       setBusy(null);
     }
   };
-  const setTimer = (seconds: number) =>
+  const doTimer = (seconds: number) =>
     run(`t${seconds}`, async () => {
       await api("POST", `/api/plugs/${encodeURIComponent(p.id)}/timer`, { seconds });
       setCustom(false);
     }, `${fmtSec(seconds)}後自動關閉`);
+  // 關著的時候按定時會先把它打開：設了「開關都確認」的先問
+  const [askTimer, setAskTimer] = useState<number | null>(null);
+  const setTimer = (seconds: number) => (!on && needsConfirm(p, false) ? setAskTimer(seconds) : doTimer(seconds));
   const stopTimer = () => run("stop", () => api("DELETE", `/api/plugs/${encodeURIComponent(p.id)}/timer`), "已取消定時");
 
   const choices = p.max_on_s ? [...new Set([...SHORT_OPTIONS.filter((x) => x < max), max])].slice(-4) : TIMER_OPTIONS;
@@ -273,6 +298,18 @@ function DeviceBody({ p }: { p: Plug }) {
       {/* 定時 */}
       {p.online && p.protect !== "lock" && (
         <Section title={on ? "定時關閉" : "打開，並在多久後關閉"}>
+          <AlertDialog open={askTimer != null} onOpenChange={(v) => !v && setAskTimer(null)}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>打開「{p.name}」？</AlertDialogTitle>
+                <AlertDialogDescription className="leading-relaxed">會先打開，{askTimer != null ? fmtSec(askTimer) : ""}後自動關閉。這個裝置設定了開關前確認，避免誤按。</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>取消</AlertDialogCancel>
+                <AlertDialogAction onClick={() => askTimer != null && doTimer(askTimer)}>打開</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
           {on && p.timer && (
             <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-500/30 dark:bg-amber-500/10">
               <Timer className="size-4 shrink-0 text-amber-600" />
@@ -332,7 +369,7 @@ function DeviceBody({ p }: { p: Plug }) {
           </form>
           <ShortName p={p} patch={patch} />
           <IconPick p={p} patch={patch} />
-          <div className="space-y-1">
+          <div className="space-y-1 max-sm:col-span-2">
             <div className="text-sm font-medium">區域</div>
             <Select value={p.room || "none"} onValueChange={(v) => patch({ room: v === "none" ? null : v })}>
               <SelectTrigger className="w-full bg-background" aria-label="區域"><SelectValue /></SelectTrigger>
@@ -488,11 +525,6 @@ function DeviceBody({ p }: { p: Plug }) {
   );
 }
 
-// 設了防呆的插座：開關前先確認
-export function needsConfirm(p: Plug, on: boolean) {
-  return p.protect === "confirm" || (p.protect === "confirm_off" && on);
-}
-
 // 地圖上的名字（短一點，地圖上才不會疊字）；空白就用自動建議的
 // 圖示：預設照名稱猜；按「換」展開圖庫自己選，選了馬上存
 function IconPick({ p, patch }: { p: Plug; patch: (body: Record<string, unknown>, ok?: string) => Promise<unknown> }) {
@@ -506,7 +538,7 @@ function IconPick({ p, patch }: { p: Plug; patch: (body: Record<string, unknown>
   const cell = "flex flex-col items-center gap-0.5 rounded-lg border px-0.5 pt-2 pb-1 text-[0.7rem] text-muted-foreground transition-colors hover:bg-accent";
   const on = "border-primary bg-primary/10 font-bold text-primary";
   return (
-    <div className="space-y-1">
+    <div className="space-y-1 max-sm:col-span-2">
       <div className="text-sm font-medium">圖示</div>
       <div className={cn("flex items-center gap-2.5 rounded-md border px-2.5 py-1.5", open && "border-primary ring-2 ring-primary/15")}>
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-400/15 dark:text-amber-400"><I className="size-5" /></span>

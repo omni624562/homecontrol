@@ -575,3 +575,24 @@ html.dark .tech-item-warn svg {
     inset: -11px -4px;
   }
 }
+
+/* 家庭中控：手機上開關和小按鈕「點得到的範圍」加大，看起來的大小不變。
+   放在 base 層：元件自己寫了 absolute 之類的定位時，以元件的為準 */
+@layer base {
+  @media (pointer: coarse) {
+    html:not(.sec) [data-slot="switch"],
+    html:not(.sec) [data-slot="button"][data-size="sm"] {
+      position: relative;
+    }
+    html:not(.sec) [data-slot="switch"]::after {
+      content: "";
+      position: absolute;
+      inset: -11px -4px;
+    }
+    html:not(.sec) [data-slot="button"][data-size="sm"]::after {
+      content: "";
+      position: absolute;
+      inset: -5px -2px;
+    }
+  }
+}

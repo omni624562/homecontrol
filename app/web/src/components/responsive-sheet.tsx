@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { PanelHead } from "@/components/panel-head";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import { X } from "lucide-react";
+import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { useMedia } from "@/lib/hub";
 import { cn } from "@/lib/utils";
 
@@ -32,7 +33,8 @@ export function Sheet({
   const head = (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-left">
       {icon && <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background text-foreground/70 [&_svg]:size-5">{icon}</div>}
-      <div className="min-w-0 flex-1">
+      {/* basis：右邊的東西太寬時（例如狀態＋開關）它換到下一列，標題不會被擠成一字一行 */}
+      <div className="min-w-0 flex-1 basis-32">
         {desktop ? <DialogTitle className="text-lg">{title}</DialogTitle> : <DrawerTitle className="text-lg">{title}</DrawerTitle>}
         {description &&
           (desktop ? (
@@ -61,7 +63,13 @@ export function Sheet({
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent className="max-h-[92vh]">
-        <DrawerHeader className="border-b pt-2 pb-3">{head}</DrawerHeader>
+        {/* 手機：除了往下拖，右上角也有一顆看得到的關閉（編輯既有項目時底下只有「刪除」「儲存」，要有出口） */}
+        <DrawerHeader className="relative border-b pt-2 pr-12 pb-3">
+          {head}
+          <DrawerClose aria-label="關閉" className="absolute top-1.5 right-2 inline-flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <X className="size-5" />
+          </DrawerClose>
+        </DrawerHeader>
         <div className="scroll-area min-h-0 overflow-y-auto px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">{children}</div>
       </DrawerContent>
     </Drawer>
