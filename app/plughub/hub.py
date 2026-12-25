@@ -1229,6 +1229,8 @@ class Hub(PresenceMixin, OwedMixin):
         news = []
         for item in self.find_anomalies():
             key = f"anomaly:{item['plug']}:{item['kind']}"
+            if self.store.meta(item["plug"]).keep_on:  # 常開的不提醒（能源頁照樣列出來）
+                continue
             if now - sent.get(key, 0) >= 7 * 86400:
                 sent[key] = now
                 news.append(item["text"])

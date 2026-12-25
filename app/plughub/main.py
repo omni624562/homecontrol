@@ -615,6 +615,15 @@ ADMIN_EXACT = {"/api/assistant", "/api/evidence.csv"}
 ADMIN_OPEN = {"/api/tls/ca.crt", "/api/net/plug-health"}  # 根憑證公開；插座連線狀況是日常的
 
 
+def admin_write(method: str, path: str) -> bool:
+    """日常也會讀、但「改」算管理的：家人名單（決定哪些手機在家不用配對）、LINE 通知設定。「其實在家／已經出門」是日常的，不算。"""
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return False
+    if path.startswith("/api/auth/devices/") or path == "/api/notify":
+        return True
+    return path == "/api/people" or (path.startswith("/api/people/") and not path.endswith("/presence"))
+
+
 def admin_only(path: str) -> bool:
     """這個位址是不是管理用的（外面不能用，要在家裡或連 VPN）。"""
     if path in ADMIN_OPEN:
@@ -771,7 +780,7 @@ async def require_pairing(request: Request, call_next):
             auth.save()
         request.state.device = device
         # 舊的裝置位址（改名、開外面權限、刪掉）跟 /api/devices 一樣：在外面只能看
-        if admin_only(path) or (request.method != "GET" and path.startswith("/api/auth/devices/")):
+        if admin_only(path) or admin_write(request.method, path):
             return JSONResponse({"detail": "這是管理用的，只能在家裡或連 VPN 用", "outside": True, "admin": True}, status_code=403)
     elif guarded and path not in OPEN_PATHS and not _is_local(request):
         device = auth.check(token)
@@ -891,6 +900,9 @@ async def auth_invite(request: Request, body: dict = Body(...)) -> dict[str, Any
     if not host or u.scheme != "https" or (u.hostname or "").lower() != host.lower():
         raise HTTPException(400, "要用家庭中控的網址（路由器的 DDNS）才能邀請")
     by = getattr(request.state, "device", None)
+    if not _is_local(request) and not (by and "hash" in by):
+        # 只靠「這支手機的 MAC 在家人名單裡」認得的裝置可以日常使用，但不能幫別的裝置開門（MAC 可以冒用）
+        raise HTTPException(403, "這台裝置要先配對過，才能邀請新裝置")
     token = auth.invite_new(str(body.get("name") or ""), remote=bool(body.get("remote", True)), view=bool(body.get("view")))
     url = f"{base}/?handoff={token}#settings/s-devices"
     out = io.BytesIO()
@@ -3788,8 +3800,10 @@ async def cloud_unbind(body: dict = Body(...)) -> dict[str, Any]:
 
 
 @app.put("/api/settings")
-async def set_settings(body: dict = Body(...)) -> dict[str, Any]:
+async def set_settings(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     settings = store.data["settings"]
+    if isinstance(body.get("router"), dict) and request.client and remotemod.is_outside(request.client.host):
+        raise HTTPException(403, "路由器的位址只能在家裡或連 VPN 改")
     limits = {
         "household_monthly_kwh": (0, 5000),
         "standby_watts": (0, 100),

@@ -33,10 +33,16 @@ SKIP = {
     "alerts_cache.json", "bus_routes.json", "garbage_arrivals.json", "garbage_lines.json",
     "roads.json", "usage_cache.json", "weather_cache.json", "pair_code.json",
     "secret.key",  # 帳密的金鑰不放進備份：備份被拿走也解不開攝影機帳密（還原後要重新輸入）
+    # 明文的金鑰也不放（2026-12-25 紅隊審查）：NAS 上的備份被拿走，不能連 API 金鑰、LINE 權杖、NAS 密碼、推播簽名金鑰一起送出去。
+    # 還原後要到設定重新貼上；手機的推播要重新打開一次
+    "secrets.json", "push.json",
     "tor-exits.txt",  # Tor 出口清單：每天重新下載
     "dnsflows.json",  # 每台裝置查了哪些網站：每小時從 AdGuard 重算，瀏覽去向不放進備份
 }
 SKIP_DIRS = {"geo"}  # 地圖用的 IP 位置資料庫（120 MB）：重新啟動會再下載
+# 憑證的私鑰：家用根憑證的私鑰可以簽出任何網站的憑證，手機都信任它，絕對不能跟著備份出去。
+# 還原後會自己重新簽一張；手機要重新安裝根憑證
+SKIP_KEYS_IN = "tls"
 
 
 def target_dir() -> Path | None:
@@ -69,7 +75,7 @@ def make_backup(data_dir: Path, dest: Path, today: date | None = None, keep: int
     with tarfile.open(tmp, "w:gz") as tar:
         for path in sorted(data_dir.rglob("*")):
             rel = path.relative_to(data_dir)
-            if not path.is_file() or rel.name in SKIP or rel.parts[0] in SKIP_DIRS or rel.suffix in (".tmp", ".part") or rel.name.endswith(("-wal", "-shm", "-journal")):
+            if not path.is_file() or rel.name in SKIP or rel.parts[0] in SKIP_DIRS or (rel.parts[0] == SKIP_KEYS_IN and rel.suffix == ".key") or rel.suffix in (".tmp", ".part") or rel.name.endswith(("-wal", "-shm", "-journal")):
                 continue
             if rel.suffix == ".db":
                 blob = _sqlite_copy(path)

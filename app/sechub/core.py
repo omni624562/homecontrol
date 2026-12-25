@@ -450,6 +450,16 @@ class Core:
         self._an_ttl = min(300.0, max(60.0, 30 * (time.time() - began)))
         return self._an[1]
 
+    def tell_new24(self) -> None:
+        """新封了一整段（同一段有 3 個以上攻擊者）：講一聲。整段封會連裡面沒做壞事的位址一起擋，家人剛好用到那一段會連不進來。"""
+        self.blocked_fn()  # 照現在的清單算一次
+        new, self.fw.new24 = self.fw.new24, []
+        if not new:
+            return
+        self.fw.save()
+        self.bridge.notify("封了一整段位址", f"{'、'.join(new[:3])}{' 等' if len(new) > 3 else ''}：同一段有 3 個以上的攻擊者，整段 256 個位址進出都擋。"
+                           "家人在外面突然連不進來的話，到「自動防禦」把其中一個按「不要封」就會解開。", "default", "fw")
+
     def blocked_fn(self) -> Callable[[str], str | None]:
         """路由器現在有沒有封這個來源；有的話回傳是哪一份清單。照真的送到路由器的那份清單算（routerfw.lists）：
         過期的、家人用過的那一段、你說「不要封」的都不在裡面；還沒設定路由器就是都沒封。"""
@@ -1013,6 +1023,8 @@ class Core:
                 await self.analyze(now)
         await step("家裡的狀況", 60, lambda: asyncio.to_thread(self.bridge.refresh, now))
         await step("補送通知", 60, lambda: asyncio.to_thread(self.bridge.flush))
+        if self.router:
+            await step("整段封鎖", 60, lambda: asyncio.to_thread(self.tell_new24))
         await step("誘餌", 300, lambda: asyncio.to_thread(self.intel.ingest_decoy))
         if self.router:
             await step("擋下的連線", 60, lambda: self.fw_watch_once(now))
