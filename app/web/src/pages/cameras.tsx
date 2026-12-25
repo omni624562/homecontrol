@@ -298,7 +298,7 @@ function CamDetail(p: DetailProps) {
       <div className="mx-auto grid max-w-[112rem] items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[1.25fr_1fr] lg:px-8">
         <div className="min-w-0 space-y-4">
           <section id="c-view" className="scroll-mt-28 space-y-4"><DetectEditor cam={cam} scenes={p.scenes} setCams={p.setCams} upd={upd} /></section>
-          <section id="c-replay" className="scroll-mt-28 space-y-4"><ReplayCard cam={cam.id} camName={cam.name} /><HeatCard cam={cam} /></section>
+          <section id="c-replay" className="scroll-mt-28 space-y-4"><div className="space-y-2"><div className="px-1 text-lg font-bold">回放</div><ReplayCard cam={cam.id} camName={cam.name} /></div><HeatCard cam={cam} /></section>
           <div className="max-lg:hidden">{log}</div>
         </div>
         <div className="min-w-0 space-y-4">
@@ -663,8 +663,9 @@ function LogTab({ faces, cam, setFaces }: { faces: FaceRep | null; cam: Cam; set
   const tone = (k: string) => (k === "stranger" || k === "fall" ? "bg-orange-500" : k === "family" ? "bg-emerald-500" : k === "door" || k === "zone" ? "bg-primary" : k === "sound" ? "bg-red-500" : "bg-muted-foreground");
   const text = (x: (typeof items)[number]) => x.picked ? x.name || "" : x.kind === "stranger" ? (x.name ? `不認得的人・${x.name}` : "不認得的人") : x.kind === "guest" ? `${x.name}（訪客）` : x.kind === "pet" ? `看到${x.name}` : x.kind === "fall" ? "可能有人跌倒" : x.kind === "visit" ? "有人來" : x.kind === "door" ? "門打開了" : x.kind === "zone" || x.kind === "sound" ? x.name || "偵測到" : `認出 ${x.name}`;
   return (
+    <div className="space-y-2">
+    <div className="px-1 text-lg font-bold">紀錄<span className="ml-2 text-sm font-normal text-muted-foreground">最近 7 天</span></div>
     <Card className="gap-0 py-0">
-      <div className="border-b px-4 py-3 font-semibold">紀錄<span className="ml-2 text-sm font-normal text-muted-foreground">最近 7 天</span></div>
       {items.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground">還沒有紀錄。</p> : (
         <ul className="divide-y">
           {items.map((x) => (
@@ -699,6 +700,7 @@ function LogTab({ faces, cam, setFaces }: { faces: FaceRep | null; cam: Cam; set
       <ClipPlayer target={play} onClose={() => setPlay(null)} />
       {faces && <WhoDialog item={who} faces={faces} busy={busy} onPick={(b) => who && pick(who, b)} onClose={() => setWho(null)} />}
     </Card>
+    </div>
   );
 }
 

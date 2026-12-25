@@ -124,14 +124,32 @@ export function ScheduleSheet({ open, onClose, onOpen }: { open: SchedOpen; onCl
   const { state } = useHub();
   const existing = open?.id ? state?.schedules.find((x) => x.id === open.id) : undefined;
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [base, setBase] = useState(""); // 打開時（或上次存好時）的樣子：不一樣就是有沒存的修改
   useEffect(() => {
-    if (open) setDraft(initDraft(open, existing, state));
-    else setDraft(null);
+    const d0 = open ? initDraft(open, existing, state) : null;
+    setDraft(d0);
+    setBase(JSON.stringify(d0));
     // 只在打開時建立草稿；之後伺服器更新不覆蓋正在編輯的內容
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  // 啟用／暫停一按就存（跟清單上那顆開關一樣），不用再按「儲存」；其他還在改的內容不動
+  const toggle = async (v: boolean) => {
+    if (!draft || !open?.id) return;
+    const before = draft.enabled;
+    setDraft({ ...draft, enabled: v });
+    try {
+      await api("PUT", `/api/schedules/${open.id}`, { enabled: v });
+      setBase((b) => { try { return JSON.stringify({ ...JSON.parse(b), enabled: v }); } catch { return b; } });
+      toast.success(v ? "排程已啟用" : "排程已暫停");
+    } catch (e) {
+      setDraft((d) => (d ? { ...d, enabled: before } : d));
+      toast.error("沒有成功", { description: (e as Error).message });
+    }
+  };
+  const dirty = !!draft && JSON.stringify(draft) !== base;
   return (
     <Sheet
+      dirty={dirty}
       open={!!open && !!draft}
       onOpenChange={(v) => !v && onClose()}
       title={open?.id ? "編輯排程" : open?.copy ? "複製的排程" : "新增排程"}
@@ -147,7 +165,7 @@ export function ScheduleSheet({ open, onClose, onOpen }: { open: SchedOpen; onCl
         open?.id && draft ? (
           <label className="flex items-center gap-2 text-sm font-medium">
             {draft.enabled ? "啟用中" : "已暫停"}
-            <Switch size="lg" checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} aria-label="啟用排程" />
+            <Switch size="lg" checked={draft.enabled} onCheckedChange={toggle} aria-label="啟用排程" />
           </label>
         ) : undefined
       }

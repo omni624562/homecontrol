@@ -61,6 +61,22 @@ def test_plug_health():
     assert [h["id"] for h in routine.plug_health(drops, plugs, now)][0] == "a"
 
 
+def test_plug_health_flaky_needs_many_drops():
+    """訊號不差的：斷 3 次（每次幾秒）不算常斷線；10 次以上，或加起來斷超過 30 分鐘才算。"""
+    now = 100 * 86400.0
+    drops: dict = {}
+    for i in range(3):
+        routine.add_drop(drops, "few", now - 5000 * (i + 1), now - 5000 * (i + 1) + 10)
+    for i in range(10):
+        routine.add_drop(drops, "many", now - 7000 * (i + 1), now - 7000 * (i + 1) + 10)
+    routine.add_drop(drops, "long", now - 90000, now - 90000 + 40 * 60)
+    plugs = [{"id": x, "name": x, "rssi": -50} for x in ("few", "many", "long", "q1", "q2", "q3")]
+    out = {h["id"]: h for h in routine.plug_health(drops, plugs, now)}
+    assert out["few"]["level"] == "ok" and "不用處理" in out["few"]["tip"]
+    assert out["many"]["level"] == "bad"
+    assert out["long"]["level"] == "bad" and out["long"]["drops"] == 1
+
+
 def _hub(app_module, monkeypatch, plugs):
     hub = app_module.hub
     for pid, on in plugs.items():

@@ -18,7 +18,7 @@ const dayHm = (t: number, now: number) => {
   return days === 0 ? hm(t) : days === 1 ? `昨天 ${hm(t)}` : `${d.getMonth() + 1}/${d.getDate()} ${hm(t)}`;
 };
 
-export const personStatus = (p: Person) => (p.home ? (p.stay ? "先當作在家" : "在家") : p.home === false ? "出門" : "不確定");
+export const personStatus = (p: Person) => (p.home ? (p.stay ? "先當作在家" : "在家") : p.home === false ? "不在家" : "不確定");
 
 export function PersonSheet({ person: p, state, now, onClose }: { person: Person | null; state: HubState; now: number; onClose: () => void }) {
   const [canView, setCanView] = useState(false);
@@ -36,7 +36,7 @@ export function PersonSheet({ person: p, state, now, onClose }: { person: Person
     setBusy(true);
     try {
       await api("POST", `/api/people/${encodeURIComponent(p.id)}/presence`, { home });
-      toast.success(`${p.name}已改成${home ? "在家" : "出門"}`);
+      toast.success(`${p.name}已改成${home ? "在家" : "不在家"}`);
       onClose();
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });

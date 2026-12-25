@@ -12,6 +12,10 @@ DROPS_KEEP = 300
 MASS_DROP_RATIO = 0.5  # 同一時間這麼多插座一起斷，算 Wi-Fi 或停電，不算插座自己的問題
 MASS_DROP_WINDOW = 180  # 秒
 WEAK_RSSI = -70  # dBm 以下算訊號弱
+# 訊號不差的插座：30 天斷這麼多次（大約三天一次）或加起來斷這麼久，才算「常斷線」。
+# 之前 3 次就算，17 個裡有 13 個被標，每次其實只斷幾秒（2026-12 UX 審查後調高）
+FLAKY_DROPS = 10
+FLAKY_SEC = 30 * 60
 NIGHT_WINDOW_H = 3  # 晚安檢查時間過後幾小時內還會補做（例如樹莓派剛好在重開）
 AWAY_AUTO_H = 4  # 大家出門超過幾小時，自動打開離家模式（預設）
 
@@ -71,12 +75,12 @@ def plug_health(drops: dict[str, list[list[float]]], plugs: list[dict[str, Any]]
         weak = rssi is not None and rssi <= WEAK_RSSI
         if len(own) >= 3 and weak:
             level, tip = "bad", "常斷線而且訊號弱：換一個離基地台近一點的插孔，或在附近加基地台"
-        elif len(own) >= 3:
+        elif len(own) >= FLAKY_DROPS or sec >= FLAKY_SEC:
             level, tip = "bad", "訊號不差卻常斷：可能是插座本身或電源不穩，試試拔掉重插、換插孔，還是一樣就考慮換插座"
         elif weak:
             level, tip = "warn", "訊號偏弱，目前還算穩；如果開始斷線，換近一點的插孔"
         elif own:
-            level, tip = "ok", "偶爾斷一下，不用處理"
+            level, tip = "ok", "偶爾斷一下，每次很短，不用處理"
         else:
             level, tip = "ok", ""
         out.append({"id": p["id"], "name": p["name"], "rssi": rssi, "online": p.get("online"), "ssid": p.get("ssid"),

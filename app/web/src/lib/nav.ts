@@ -13,7 +13,7 @@ function read(): NavStyle {
   } catch {
     // 無痕視窗之類
   }
-  return mem ?? "menu";
+  return mem ?? "tabs"; // 沒選過的裝置用下方分頁：常用的頁一按就到（2026-12 UX 審查後改的預設）
 }
 
 export function setNavStyle(v: NavStyle) {
@@ -34,7 +34,7 @@ function subscribe(f: () => void) {
 }
 
 export function useNavStyle(): NavStyle {
-  return useSyncExternalStore(subscribe, read, () => "menu");
+  return useSyncExternalStore(subscribe, read, () => "tabs");
 }
 
 // 下方分頁要直接放哪幾頁（最多 4 個，其他放進「更多」）；照主選單的順序排

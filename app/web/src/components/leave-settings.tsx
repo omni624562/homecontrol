@@ -11,9 +11,9 @@ export function LeaveSettings({ s }: { s: HubState }) {
   const sceneOpts = [["none", "不做事"], ...s.scenes.map((x) => [x.id, `執行「${x.name}」`])];
   const risky = s.plugs.filter((p) => p.risky).map((p) => p.name);
   return (
-    <SCard id="s-leave" icon={Wand2} title="出門時">
+    <SCard id="s-leave" icon={Wand2} title="大家都出門時">
       {!s.people?.length && <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">要先在「管理 → 網路」新增家人、選他的手機，才知道大家是不是都出門了。</p>}
-      <SRow wrap label="大家都出門時" hint={`最後一個人離開 ${pres.grace_min || 10} 分鐘後`}>
+      <SRow wrap label="要執行的情境" hint={`最後一個人離開 ${pres.grace_min || 10} 分鐘後執行`}>
         <PSelect value={pres.away_scene || "none"} opts={sceneOpts} onChange={(v) => putPres({ away_scene: v === "none" ? null : v })} label="大家都出門時" />
       </SRow>
       <SRow wrap label="沒人在家還有電器開著" hint="設成「常開」的、「出門」情境裡設成不動的不算；同一次出門只講一次">
