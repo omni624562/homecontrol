@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, ChevronRight, Loader2, Minus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { WhatIs } from "@/components/sec-ui";
+import { Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Card } from "@/sec/card";
@@ -18,7 +18,7 @@ function Study({ l, facts, done, onDone }: { l: Lesson; facts: Facts; done: bool
   const [pick, setPick] = useState<number | null>(null);
   const real = l.real?.(facts);
   return (
-    <div className="space-y-4 px-5 py-4 text-[15px] leading-relaxed">
+    <div className="space-y-4 px-4 sm:px-5 py-4 text-[15px] leading-relaxed">
       {l.text.map((t) => <p key={t}>{t}</p>)}
       {real && <p className="rounded-lg bg-muted px-4 py-3">{real}</p>}
       <div><h4 className="mb-1 font-semibold">你可以做的</h4><ul className="list-disc space-y-1 pl-5">{l.do.map((t) => <li key={t}>{t}</li>)}</ul></div>
@@ -46,7 +46,7 @@ export function DrillView() {
   const [busy, setBusy] = useState(false);
   const [cur, setCur] = useState<string | null>(null);  // 答對之後留在同一課，不要馬上跳走
   useEffect(() => { api<Data>("GET", "/api/drill").then((r) => { setD(r); setCur((LESSONS.find((l) => !r.lessons[l.id]) || LESSONS[0]).id); }).catch(() => {}); }, []);
-  if (!d) return <div className="h-48 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return <Wait className="h-48" />;
   const post = async (path: string, body: object, ok?: string) => {
     setBusy(true);
     try {
@@ -69,7 +69,7 @@ export function DrillView() {
         {run ? (
           <ul className="divide-y">
             {run.rows.map((r) => (
-              <li key={r.key} className="flex items-start gap-3 px-5 py-3 text-sm">
+              <li key={r.key} className="flex items-start gap-3 px-4 sm:px-5 py-3 text-sm">
                 {r.ok ? <Check className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="過了" /> : r.ok === false ? <X className="mt-0.5 size-4 shrink-0 text-red-700 dark:text-red-400" aria-label="沒過" /> : <Minus className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-label="沒試" />}
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{r.label}</p>
@@ -81,22 +81,22 @@ export function DrillView() {
               </li>
             ))}
           </ul>
-        ) : <p className="px-5 py-4 text-sm text-muted-foreground">按「現在做一次」，大約半分鐘。之後每個月 1 號晚上 8 點自己做。</p>}
+        ) : <p className="px-4 sm:px-5 py-4 text-sm text-muted-foreground">按「現在做一次」，大約半分鐘。之後每個月 1 號晚上 8 點自己做。</p>}
         {d.runs.length > 1 && (
           <details className="group border-t">
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 text-sm font-medium hover:bg-muted/60 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />以前的</summary>
-            <ul className="divide-y border-t">{d.runs.slice(1).map((r) => <li key={r.t} className="flex gap-3 px-5 py-2.5 text-sm"><span className="tabular-nums text-muted-foreground">{hhmm(r.t)}</span>{sum(r)}</li>)}</ul>
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 sm:px-5 py-3 text-sm font-medium hover:bg-muted/60 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />以前的</summary>
+            <ul className="divide-y border-t">{d.runs.slice(1).map((r) => <li key={r.t} className="flex gap-3 px-4 sm:px-5 py-2.5 text-sm"><span className="tabular-nums text-muted-foreground">{hhmm(r.t)}</span>{sum(r)}</li>)}</ul>
           </details>
         )}
         <WhatIs><p>真的去碰一下每個偵測器，看它有沒有反應，再發一則測試通知到手機。只碰自己家的東西，外面只連一次公共 DNS（1.1.1.1），不碰攻擊者。演習的紀錄不算事件。有一項沒過會通知。</p></WhatIs>
       </Card>
       <Card title="一分鐘小課" note={`學了 ${n}／${LESSONS.length}`}>
-        <h3 className="px-5 pt-4 text-lg font-bold">{lesson.title}</h3>
+        <h3 className="px-4 sm:px-5 pt-4 text-lg font-bold">{lesson.title}</h3>
         <Study key={lesson.id} l={lesson} facts={d.facts} done={!!d.lessons[lesson.id]} onDone={() => post("/api/drill/lesson", { id: lesson.id, on: true })} />
         <ul className="divide-y border-t">
           {LESSONS.map((l) => (
             <li key={l.id}>
-              <button type="button" aria-current={l.id === lesson.id} onClick={() => setCur(l.id)} className={cn("flex min-h-11 w-full items-center gap-3 px-5 py-2 text-left text-sm hover:bg-muted/60", l.id === lesson.id && "bg-muted/70 font-semibold")}>
+              <button type="button" aria-current={l.id === lesson.id} onClick={() => setCur(l.id)} className={cn("flex min-h-11 w-full items-center gap-3 px-4 sm:px-5 py-2 text-left text-sm hover:bg-muted/60", l.id === lesson.id && "bg-muted/70 font-semibold")}>
                 <span className="flex-1">{l.title}</span>{d.lessons[l.id] && <Check className="size-4 text-emerald-700 dark:text-emerald-400" aria-label="學過了" />}
               </button>
             </li>

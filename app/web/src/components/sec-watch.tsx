@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-import { More, WhatIs } from "@/components/sec-ui";
+import { More, Wait, WhatIs } from "@/components/sec-ui";
 
 // 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
 
@@ -84,7 +84,7 @@ export function SecWatchView() {
     const t = setInterval(load, 30000);
     return () => clearInterval(t);
   }, [load]);
-  if (!d) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return <Wait className="h-40" />;
 
   const post = async (key: string, path: string, body: object, ok: string) => {
     setBusy(key);
@@ -240,7 +240,7 @@ export function SecWatchSettings({ extra }: { extra?: React.ReactNode }) {
       </details>
       {d.ai && (
         <div className="border-t">
-          <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 外部服務與隱私 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `一句白話，加上「要注意／應該是誤報／不確定」；外面來的攻擊判斷是真的，路由器會自動封鎖來源 30 天（標成誤報就解除）；每天早上再合起來看一次${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
+          <SRow label="每筆新紀錄請 Claude 看" hint={!d.ai.configured ? "要先在 設定 → 外部服務與隱私 → 問家裡 放 API 金鑰" : d.ai.error ? `上次沒成功：${d.ai.error}` : `打開後：Claude 判斷是真的攻擊，路由器會自動封鎖那個來源 30 天（標成誤報就解除）。每筆給一句白話，加上「要注意／應該是誤報／不確定」；每天早上再合起來看一次${d.ai.compared ? `・跟你標的一樣 ${d.ai.agree}／${d.ai.compared} 筆` : ""}`}>
             <Switch checked={d.ai.on} disabled={busy === "ai" || (!d.ai.configured && !d.ai.on)} aria-label="每筆新紀錄請 Claude 看"
               onCheckedChange={(on) => post("ai", "/api/secwatch/ai", { on }, on ? "好，新紀錄會請 Claude 看" : "好，不送了")} />
           </SRow>

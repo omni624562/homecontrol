@@ -479,7 +479,7 @@ class Guard:
             verdict, tone = f"{span}沒有人來敲門。" + (f"家人從外面登入 {login_n} 次。" if login_n else ""), "ok"
         else:
             auth = cats.get("auth", 0)
-            verdict = f"沒有人闖進來。{span}擋下 {blocked} 次，" + ("幾乎都是網路上的自動掃描，不是衝著你家來的。" if auth * 5 <= blocked else f"其中 {auth} 次在試家裡的登入流程。")
+            verdict = f"沒有人闖進來。{span}你家 App 擋下 {blocked:,} 次，" + ("幾乎都是網路上的自動掃描，不是衝著你家來的。" if auth * 5 <= blocked else f"其中 {auth} 次在試家裡的登入流程。")
             if login_n:
                 verdict += f"家人從外面登入 {login_n} 次都正常。"
             if maybe:

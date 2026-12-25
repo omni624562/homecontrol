@@ -54,7 +54,7 @@ CMD_LEN, CMD_MAX = 400, 300  # 一行指令最多看這麼長、一個來源最�
 
 # 要的網址：(代號, 哪一步, 白話, 目的, 家裡有沒有這種設備（core 的 own）, 樣子)。照順序比，第一個對到的就用
 PATHS: list[tuple[str, int, str, str | None, str | None, re.Pattern[str]]] = [
-    ("proxy", USE, "測試能不能把你家當成代理（跳板）", "relay", None, re.compile(r"^(https?://|[\w.-]+:\d+$)", re.I)),
+    ("proxy", USE, "測試能不能經過誘餌連到別的主機（跳板）", "relay", None, re.compile(r"^(https?://|[\w.-]+:\d+$)", re.I)),
     ("mcp", TRY, "找 AI 工具的連接口（MCP）", "ai", None, re.compile(r"/mcp\b|/sse\b", re.I)),
     ("llm", TRY, "找沒上鎖的 AI 模型服務", "ai", None, re.compile(r"/v1/(models|chat)|ollama|/api/(tags|generate)", re.I)),
     ("read", TRY, "想偷讀系統檔案", "steal", None, re.compile(r"\.\./|%2e%2e|etc/passwd|win\.ini|boot\.ini", re.I)),

@@ -6,6 +6,7 @@ import { More, WhatIs } from "@/components/sec-ui";
 import { SecScore, type Score } from "@/components/sec-score";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Ip } from "@/sec/entity";
 
 const GuardMap = lazy(() => import("@/components/guard-map"));
 
@@ -24,7 +25,7 @@ const TAG: Record<Tag, [string, string, string]> = {
   research: ["研究掃描", "bg-blue-100 text-blue-800 dark:bg-blue-500/15 dark:text-blue-200", "公開的資安組織，會把有漏洞的主機通報給業者，不用緊張"],
   scan: ["自動掃描", "bg-orange-100 text-orange-800 dark:bg-orange-500/15 dark:text-orange-200", ""],
   cloud: ["雲端主機", "bg-muted text-foreground/80", "租來的雲端機器，多半是程式在亂掃"],
-  maybe_mine: ["可能是自己人", "bg-amber-200 text-amber-900 dark:bg-amber-500/25 dark:text-amber-100", "只在走家裡的登入流程：通常是家人手機的登入過期，或換了瀏覽器"],
+  maybe_mine: ["可能是家人", "bg-amber-200 text-amber-900 dark:bg-amber-500/25 dark:text-amber-100", "只在走家裡的登入流程：通常是家人手機的登入過期，或換了瀏覽器"],
   mine: ["家人", "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200", "你說過這是家人，不算進擋下的次數"],
 };
 const CAT_SHORT: Record<string, string> = { file: "偷讀系統檔案", device: "路由器、VPN 漏洞", ai: "AI 工具連接口", web: "網站程式、設定檔", auth: "家裡的登入流程", look: "隨便看看" };
@@ -33,7 +34,7 @@ const mins = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)} 小時` : `${M
 interface Daily { at?: number | null; unusual?: boolean | null; text?: string | null }
 
 /** 敲家裡 App 的人（後端 plughub/guard.py）。背景會去查來源的單位，15 秒後再拿一次才分得出來。 */
-function useGuard(days: number) {
+export function useGuard(days: number) {
   const [s, setS] = useState<GuardStats | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api<GuardStats>("GET", `/api/guard/stats?days=${days}`).then(setS).catch(() => {}), [days]);
@@ -46,7 +47,8 @@ function useGuard(days: number) {
     setBusy(true);
     try {
       setS(await api<GuardStats>("POST", "/api/guard/mine", { ip, on, days }));
-      toast.success(on ? "好，這個來源算家人" : "好，不再當成家人");
+      // 只是改標籤（不算進擋下的次數），不會因此放行；按錯可以馬上改回來
+      toast.success(on ? "好，這個來源算家人" : "好，不再當成家人", { description: on ? "只是記成家人，不會因此放行。" : undefined, action: { label: "復原", onClick: () => { void mine(ip, !on); } } });
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
     } finally {
@@ -64,36 +66,56 @@ function useGuard(days: number) {
       setBusy(false);
     }
   };
-  return { s, busy, mine, lookup };
+  const unban = async (ip: string) => {
+    setBusy(true);
+    try {
+      await api("DELETE", `/api/guard/bans/${encodeURIComponent(ip)}`);
+      await load();
+      toast.success("解除了");
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { s, busy, mine, lookup, unban };
 }
+export type Guard = ReturnType<typeof useGuard>;
+/** 有幾件在等家人回答（可能是家人的來源、有人拿通行證在試）：總覽和事件頁最上面那句話要算進去。 */
+export const decideCount = (s: GuardStats | null) => (s ? s.alerts.length + s.sources.filter((g) => g.tag === "maybe_mine").length : 0);
 const Wait = <div className="h-40 animate-pulse rounded-xl bg-muted" />;
 
-/** 要家人決定的：可能是自己人的來源、有人拿通行證在試、封鎖中的。沒有就不畫。 */
-export function GuardDecide() {
-  const { s, busy, mine, lookup } = useGuard(30);
+/** 要家人決定的：可能是家人的來源、有人拿通行證在試、封鎖中的。沒有就不畫。 */
+export function GuardDecide({ g }: { g: Guard }) {
+  const { s, busy, mine, unban } = g;
   if (!s) return null;
   const maybe = s.sources.filter((g) => g.tag === "maybe_mine");
   if (!s.alerts.length && !maybe.length && !s.active.length) return null;
   return (
     <section className="overflow-hidden rounded-xl border bg-card">
-      <h2 className="border-b px-5 py-3 font-semibold">要你決定</h2>
+      <h2 className="border-b px-4 py-3 font-semibold sm:px-5">要你決定</h2>
       <ul className="divide-y">
         {s.alerts.map((x) => (
-          <li key={x.key} className="px-5 py-3">
+          <li key={x.key} className="px-4 py-3 sm:px-5">
             <div className={cn("font-semibold", x.tone === "bad" ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300")}>{x.title}</div>
             <div className="text-sm text-muted-foreground">{x.why}</div>
           </li>
         ))}
-        {maybe.map((g) => <SourceRow key={g.key} g={g} busy={busy} onLookup={lookup} onMine={mine} />)}
-        {s.active.length > 0 && <li className="px-5 py-3 text-sm text-muted-foreground">封鎖中：{s.active.map((b) => `${b.ip}${b.org ? `（${b.org}）` : ""} 還有 ${mins(b.left)}`).join("、")}。要解除到<a href="#vault" className="text-primary underline underline-offset-2">證據保險箱</a>。</li>}
+        {maybe.map((x) => <AskRow key={x.key} g={x} busy={busy} onMine={mine} />)}
+        {s.active.map((b) => (
+          <li key={b.ip} className="flex items-center gap-3 px-4 py-3 text-sm sm:px-5">
+            <span className="min-w-0 flex-1"><span className="block">試太多次，家庭中控暫時封鎖了 <Ip ip={b.ip} /></span><span className="block text-muted-foreground">{b.org ? `${b.org}・` : ""}還有 {mins(b.left)}自動解除。是家人的話可以先解除。</span></span>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => unban(b.ip)}>解除</Button>
+          </li>
+        ))}
       </ul>
     </section>
   );
 }
 
 /** 安全分數、一句話結論、今天的總結（Claude 每天看一次）。 */
-export function GuardScore() {
-  const { s } = useGuard(30);
+export function GuardScore({ g }: { g: Guard }) {
+  const { s } = g;
   const [sec, setSec] = useState<{ score: Score; daily?: Daily } | null>(null);
   useEffect(() => { api<{ score: Score; daily?: Daily }>("GET", "/api/secwatch").then((d) => setSec({ score: d.score, daily: d.daily })).catch(() => {}); }, []);
   if (!s || !sec) return Wait;
@@ -102,7 +124,7 @@ export function GuardScore() {
       <SecScore s={sec.score} verdict={s.verdict} bad={s.tone === "bad"} go={(k) => { location.hash = k === "net" ? "#net" : k === "home" ? "#inside" : "#story"; }} />
       {sec.daily?.text && (
         <p className="rounded-xl border bg-card px-4 py-3 text-sm leading-relaxed text-muted-foreground sm:px-5">
-          <span className={cn("mr-1.5 font-semibold", sec.daily.unusual ? "text-red-700 dark:text-red-400" : "text-foreground")}>{sec.daily.unusual ? "今天不尋常" : "今天的總結"}：</span>{sec.daily.text}
+          <span className="block max-w-3xl"><span className={cn("mr-1.5 font-semibold", sec.daily.unusual ? "text-red-700 dark:text-red-400" : "text-foreground")}>{sec.daily.unusual ? "今天不尋常" : "今天的總結"}：</span>{sec.daily.text}</span>
         </p>
       )}
     </div>
@@ -227,6 +249,19 @@ export function OutsideView() {
   );
 }
 
+/** 「要你決定」裡的一題：先講問題，再講按了會怎樣；不是家人就不用按。 */
+function AskRow({ g, busy, onMine }: { g: Source; busy: boolean; onMine: (ip: string, on: boolean) => void }) {
+  const single = g.ips.length === 1 ? g.ips[0] : null;
+  return (
+    <li className="space-y-1.5 bg-amber-50 px-4 py-3 sm:px-5 dark:bg-amber-500/5">
+      <div className="font-semibold">有人從外面試著登入 {g.n} 次，沒有成功。是家人嗎？</div>
+      <div className="text-sm text-muted-foreground">{g.org ? `${g.org}・` : ""}{single ? <Ip ip={single} /> : `${g.ips.length} 個 IP`}{g.banned > 0 && `・封鎖過 ${g.banned} 次`}</div>
+      <div className="text-sm text-amber-900 dark:text-amber-200">通常是家人手機的登入過期，或換了瀏覽器。不是家人就不用按：試太多次會自動封鎖。</div>
+      {single && <Button size="sm" variant="outline" className="bg-background" disabled={busy} onClick={() => onMine(single, true)}>是家人</Button>}
+    </li>
+  );
+}
+
 function SourceRow({ g, busy, onLookup, onMine }: { g: Source; busy: boolean; onLookup: (ip: string) => void; onMine: (ip: string, on: boolean) => void }) {
   const [label, cls] = TAG[g.tag];
   const finds = Object.entries(g.c).sort((a, b) => b[1] - a[1]).map(([k]) => CAT_SHORT[k] || k).join("、");
@@ -239,12 +274,12 @@ function SourceRow({ g, busy, onLookup, onMine }: { g: Source; busy: boolean; on
           <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", cls)}>{label}</span>
         </div>
         <div className="text-sm text-muted-foreground">
-          {g.org && single ? `${single}・` : g.ips.length > 1 ? `${g.ips.length} 個 IP・` : ""}在找：{finds || "—"}
+          {g.org && single ? <><Ip ip={single} />・</> : g.ips.length > 1 ? `${g.ips.length} 個 IP・` : ""}在找：{finds || "—"}
         </div>
         {(g.paths.length > 0 || g.abuse) && (
-          <div className="truncate text-xs text-muted-foreground" title={g.paths.join("、")}>
+          <div className="break-all text-xs text-muted-foreground">
             {g.paths.length > 0 && <>試了：{g.paths.join("、")}</>}
-            {g.abuse && <>{g.paths.length > 0 && "・"}<a className="underline underline-offset-2" href={`mailto:${g.abuse}`}>檢舉</a></>}
+            {g.abuse && g.tag !== "maybe_mine" && g.tag !== "mine" && <>{g.paths.length > 0 && "・"}<a className="underline underline-offset-2" href={`mailto:${g.abuse}`}>寫信檢舉</a></>}
           </div>
         )}
         {g.tag === "maybe_mine" && <div className="mt-1 text-sm text-amber-900 dark:text-amber-200">{TAG.maybe_mine[2]}</div>}
@@ -252,9 +287,9 @@ function SourceRow({ g, busy, onLookup, onMine }: { g: Source; busy: boolean; on
         {single && g.tag === "maybe_mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => onMine(single, true)}>是家人</Button>}
         {single && g.tag === "mine" && <Button size="sm" variant="outline" className="mt-2 bg-background" disabled={busy} onClick={() => onMine(single, false)}>不是家人</Button>}
       </div>
-      <div className="w-14 shrink-0 text-right">
-        <div className="text-xl font-extrabold tabular-nums">{g.n}</div>
-        <div className={cn("text-xs", g.banned ? "text-red-700 dark:text-red-300" : "text-muted-foreground")}>{g.banned ? `封鎖 ${g.banned}` : "沒封"}</div>
+      <div className="w-20 shrink-0 text-right">
+        <div className="font-semibold tabular-nums">{g.n.toLocaleString()} 次</div>
+        <div className={cn("text-xs", g.banned ? "text-red-700 dark:text-red-300" : "text-muted-foreground")}>{g.banned ? `封鎖過 ${g.banned} 次` : "沒到要封鎖"}</div>
       </div>
     </li>
   );

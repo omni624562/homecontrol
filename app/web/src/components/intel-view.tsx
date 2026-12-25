@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { More, WhatIs } from "@/components/sec-ui";
+import { More, Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Ip } from "@/sec/entity";
@@ -47,7 +47,7 @@ const TAG: Record<string, string> = { blde: "blocklist.de", ipsum: "IPsum", clau
 function Box({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
   return (
     <div className={cn("overflow-hidden rounded-xl border bg-card", className)}>
-      <div className="px-4 py-3 font-medium sm:px-5">{title}</div>
+      <div className="px-4 py-3 font-semibold sm:px-5">{title}</div>
       <div className="border-t">{children}</div>
     </div>
   );
@@ -115,7 +115,7 @@ export function IntelView() {
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState("");
   useEffect(() => { api<Intel>("GET", `/api/intel?days=${days}`).then(setD).catch(() => {}); }, [days]);
-  if (!d) return <div className="h-32 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return <Wait className="h-32" />;
   const run = async (fn: () => Promise<Intel>, ok: string) => {
     setBusy(true);
     try {
@@ -129,9 +129,9 @@ export function IntelView() {
   };
   const s = d.stats;
   const rep = d.reports[0];
-  const svc = Object.entries(s.services).map(([k, n]) => `${SVC[k] || k} ${n}`).join("・") || "還沒有人碰";
+  const svc = Object.entries(s.services).map(([k, n]) => `${SVC[k] || k} ${n.toLocaleString()} 次`).join("・") || "還沒有人碰";
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* 週報 */}
       <Box title={rep ? `這週的攻擊情報（${when(rep.t)}）` : "攻擊情報週報"}>
         {rep ? (
@@ -160,7 +160,7 @@ export function IntelView() {
       </Box>
 
       {/* 即時分析 */}
-      <Box title="即時分析（每 3 小時，Claude 看新出現的東西）">
+      <Box title="Claude 的即時分析・每 3 小時">
         {d.analyses.length ? (
           <More items={d.analyses} n={3} what="次" render={(a) => {
             const notable = a.items.filter((i) => i.severity !== "info");
@@ -197,9 +197,10 @@ export function IntelView() {
           <Button key={n} size="sm" variant={days === n ? "default" : "outline"} onClick={() => setDays(n)}>{n === 1 ? "24 小時" : `${n} 天`}</Button>
         ))}
         <span className="text-muted-foreground">
-          {s.ips} 個來源・敲門 {s.knock_ips}・誘餌 {s.decoy_ips}（{svc}）・試登入 {s.logins} 次・帶攻擊內容 {s.exploit_ips} 個
+          {s.ips.toLocaleString()} 個 IP：敲門 {s.knock_ips.toLocaleString()} 個、碰誘餌 {s.decoy_ips.toLocaleString()} 個、帶攻擊內容 {s.exploit_ips.toLocaleString()} 個・試登入 {s.logins.toLocaleString()} 次
         </span>
       </div>
+      <p className="-mt-3 text-xs text-muted-foreground">誘餌被碰的次數：{svc}</p>
 
       {/* 攻擊者像哪一種 */}
       <WhoBox who={s.who} />
@@ -219,8 +220,8 @@ export function IntelView() {
         <Box title="試的帳號密碼（誘餌）">
           <Top items={s.pairs} empty="還沒有人試" />
         </Box>
-        <Box title={`在假系統裡打的指令（進來 ${s.shells} 次、${s.shell_ips} 個 IP）`}>
-          <Top items={s.commands} empty="還沒有人進到假的指令畫面" />
+        <Box title={`在誘餌裡打的指令（進到裡面 ${s.shells.toLocaleString()} 次、${s.shell_ips.toLocaleString()} 個 IP）`}>
+          <Top items={s.commands} empty="還沒有人進到誘餌的指令畫面" />
           {s.urls.length > 0 && <p className="break-all border-t px-4 py-3 text-sm sm:px-5"><span className="font-medium">想下載的（沒有下載，不要打開）：</span><span className="font-mono text-[13px]">{s.urls.slice(0, 6).map(([u]) => u).join("、")}</span></p>}
           {s.relays.length > 0 && <p className="break-all border-t px-4 py-3 text-sm sm:px-5"><span className="font-medium">想當跳板連到（都拒絕了）：</span><span className="font-mono text-[13px]">{s.relays.slice(0, 6).map(([u]) => u).join("、")}</span></p>}
         </Box>

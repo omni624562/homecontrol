@@ -210,9 +210,14 @@ def test_blocked_follows_the_real_list_and_is_fresh(live):
     live._stale()
     assert live.entity_ip(BAD, now)["blocked"] is None and live.entity_ip(BAD, now)["can_block"]
     asyncio.run(live.block(BAD, "看過了"))
-    assert live.entity_ip(BAD, now)["blocked"] == "你自己封鎖的網段"  # 剛封完：面板馬上說封了
+    e = live.entity_ip(BAD, now)
+    assert e["blocked"] == "你自己封鎖的" and e["manual"] == BAD  # 剛封完：面板馬上說封了；只封一個位址不叫「網段」，面板上可以直接解除
     asyncio.run(live.unblock_net(BAD))
-    assert live.entity_ip(BAD, now)["blocked"] is None
+    e = live.entity_ip(BAD, now)
+    assert e["blocked"] is None and e["manual"] is None
+    live.fw.s["manual"] = {"79.124.49.0/24": {"t": 1, "why": "x"}}
+    live._stale()
+    assert live.entity_ip(BAD, now)["manual"] == "79.124.49.0/24"  # 在一整段裡：面板說是哪一段，不給「解除這一個」
 
 
 def test_new_command_rules_read_is_not_change():

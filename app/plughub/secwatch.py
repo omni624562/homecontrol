@@ -1397,7 +1397,7 @@ class SecWatch:
         fresh = [f for f in self.s["findings"] if f["t"] >= week and not f.get("bg")]
         real = [f for f in fresh if (f.get("mark") or {}).get("v") == "real"]
         todo = [f for f in fresh if not f.get("mark") and not only_note(f)]
-        cut(min(15, 5 * len(real)), f"7 天內有 {len(real)} 筆確認是真的事", "events", "看事件")
+        cut(min(15, 5 * len(real)), f"7 天內有 {len(real)} 筆紀錄你標成「真的」", "events", "看事件")
         cut(min(12, 3 * len(todo)), f"{len(todo)} 筆新紀錄還沒標「真的」或「誤報」", "events", "去標")
         nas = self._all_nas()
         for n in nas:

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -25,10 +25,29 @@ export function More<T>({ items, n = 5, render, className, what = "個" }: { ite
 export function WhatIs({ children, label = "這是什麼？" }: { children: ReactNode; label?: string }) {
   return (
     <details className="group border-t">
-      <summary className="cursor-pointer list-none px-4 py-2.5 text-xs font-medium text-muted-foreground hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
+      <summary className="cursor-pointer list-none px-4 py-2.5 text-[13px] font-medium text-muted-foreground hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
         <span className="underline decoration-dotted underline-offset-4">{label}</span>
       </summary>
-      <div className="space-y-1.5 px-4 pb-3 text-xs leading-relaxed text-muted-foreground sm:px-5">{children}</div>
+      <div className="max-w-3xl space-y-1.5 px-4 pb-3 text-sm leading-relaxed text-muted-foreground sm:px-5">{children}</div>
     </details>
+  );
+}
+
+/** 還在讀的灰色方塊。等了 10 秒還沒來就講一句、給「再試一次」（重新整理這一頁）。 */
+export function Wait({ className = "h-32" }: { className?: string }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLate(true), 10000);
+    return () => clearTimeout(t);
+  }, []);
+  return late ? <LoadFail retry={() => location.reload()} /> : <div className={cn("animate-pulse rounded-xl bg-muted", className)} />;
+}
+
+/** 第一次就讀不到資料：講一句、給一顆「再試一次」（不然整頁只有一塊灰色，分不出是還在讀還是壞了）。 */
+export function LoadFail({ retry }: { retry: () => void }) {
+  return (
+    <p className="rounded-xl border bg-card px-4 py-4 text-sm text-muted-foreground sm:px-5">
+      現在讀不到資料。<button type="button" className="tap ml-1 font-medium text-primary underline-offset-4 hover:underline" onClick={retry}>再試一次</button>
+    </p>
   );
 }

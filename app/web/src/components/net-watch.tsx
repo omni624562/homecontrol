@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { BarChart, type Bar } from "@/components/bar-chart";
 import { api } from "@/lib/api";
+import { Wait } from "@/components/sec-ui";
 import { cn } from "@/lib/utils";
 
 // 網路監測：健康、設定被改回去、外網品質、AdGuard（後端 plughub/netwatch.py）
@@ -31,7 +32,7 @@ export interface WatchData {
 const TONE: Record<Status, string> = {
   ok: "bg-emerald-500",
   info: "bg-sky-500",
-  warn: "bg-amber-500",
+  warn: "bg-amber-600",
   drift: "bg-orange-500",
   bad: "bg-red-500",
   unknown: "bg-muted-foreground/40",
@@ -92,7 +93,7 @@ export function NetWatch({ side }: { side?: ReactNode }) {
     }
   };
 
-  if (!d) return <p className="py-10 text-center text-muted-foreground">讀取中…</p>;
+  if (!d) return <Wait className="h-48" />;
   const problems = d.checks.filter((c) => c.status !== "ok");
   const groups = Object.entries(d.groups).map(([k, title]) => ({ k, title, list: d.checks.filter((c) => c.group === k && c.status === "ok") })).filter((g) => g.list.length);
   const okN = d.checks.length - problems.length;
@@ -199,7 +200,7 @@ export function NetWatch({ side }: { side?: ReactNode }) {
               </div>
             )}
             <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-5">
-              只讀，不會改路由器或主機的設定。「設定被改」是跟第一次看到的設定比；是你自己改的就按「這是我改的」。
+              只讀，不會改路由器或主機的設定。{d.checks.some((c) => c.status === "drift") && "「設定被改」是跟第一次看到的設定比；是你自己改的就按「這是我改的」。"}
             </p>
           </WCard>
           {side}

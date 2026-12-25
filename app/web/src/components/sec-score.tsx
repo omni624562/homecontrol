@@ -20,8 +20,8 @@ export function SecScore({ s, verdict, bad, go }: { s: Score | null; verdict?: s
         </svg>
         <div>
           <div className="text-sm text-muted-foreground">安全分數</div>
-          <div className="text-xl font-bold">{s.label}</div>
-          <div className="text-xs text-muted-foreground">自己算的參考分數・滿分 100</div>
+          <div className="text-base font-semibold">{s.label}</div>
+          <div className="text-xs text-muted-foreground">滿分 100，越高越好・自己算的參考分數</div>
         </div>
       </div>
       <div className="min-w-0 flex-1 space-y-3">

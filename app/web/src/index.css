@@ -551,3 +551,27 @@ html.dark .tech-item-warn b,
 html.dark .tech-item-warn svg {
   color: #f87171;
 }
+
+/* 資安中心（<html class="sec">）：手機上小按鈕、開關、可以點的 IP 和裝置名稱，
+   把「點得到的範圍」加大到大約 40px，看起來的大小不變（家庭中控不受影響） */
+@media (pointer: coarse) {
+  .sec [data-slot="button"][data-size="sm"],
+  .sec [data-slot="switch"],
+  .sec .tap {
+    position: relative;
+  }
+  .sec [data-slot="button"][data-size="sm"]::after,
+  .sec .tap::after {
+    content: "";
+    position: absolute;
+    inset: -5px -2px;
+  }
+  .sec .tap::after {
+    inset: -9px -3px;
+  }
+  .sec [data-slot="switch"]::after {
+    content: "";
+    position: absolute;
+    inset: -11px -4px;
+  }
+}

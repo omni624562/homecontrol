@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { More, WhatIs } from "@/components/sec-ui";
 import { GuardAi } from "@/components/guard-rows";
-import { GuardDecide } from "@/components/guard-stats";
+import { decideCount, GuardDecide, useGuard } from "@/components/guard-stats";
 import { SecEvents } from "@/components/sec-events";
 import { SecWatchSettings } from "@/components/sec-watch";
 import { api } from "@/lib/api";
@@ -29,7 +29,7 @@ function Timeline({ m }: { m: Incident }) {
       {m.steps.map((s, i) => (
         <li key={`${s.t}-${i}`} className="relative flex gap-3 text-sm">
           {i < m.steps.length - 1 && <span className="absolute top-4 -bottom-3 left-[4.5px] w-px bg-border" aria-hidden />}
-          <span className={cn("relative mt-1.5 size-2.5 shrink-0 rounded-full", s.act ? "bg-emerald-600" : s.done || s.level === "low" ? "bg-muted-foreground/40" : s.level === "high" ? "bg-red-600" : "bg-amber-500")} aria-hidden />
+          <span className={cn("relative mt-1.5 size-2.5 shrink-0 rounded-full", s.act ? "bg-emerald-600" : s.done || s.level === "low" ? "bg-muted-foreground/40" : s.level === "high" ? "bg-red-600" : "bg-amber-600")} aria-hidden />
           <div className="min-w-0 flex-1">
             <p className="break-words">{s.text}</p>
             <p className="text-xs tabular-nums text-muted-foreground">{hhmm(s.t)}{s.end && ` 到 ${hhmm(s.end)}`}・{s.by}</p>
@@ -42,7 +42,7 @@ function Timeline({ m }: { m: Incident }) {
 }
 
 function H({ children }: { children: string }) {
-  return <h4 className="mb-1.5 text-xs font-semibold text-muted-foreground">{children}</h4>;
+  return <h4 className="mb-1.5 text-[13px] font-semibold text-muted-foreground">{children}</h4>;
 }
 
 /** 一件事的全部：結論、做到哪一步和手法（外面來的）、風險的理由、經過、相關的 IP 和裝置。 */
@@ -59,12 +59,12 @@ function Body({ m }: { m: Incident }) {
           <div><H>用了什麼手法</H><TechList tech={an.tech.slice(0, 5)} /></div>
         </div>
       )}
-      {m.risk.why.length > 0 && <div><H>{`為什麼風險是「${m.risk.word}」`}</H><Why r={m.risk} /></div>}
+      {m.risk.why.length > 0 && <div><H>{`為什麼風險是「${m.risk.word}」${m.risk.score > 0 ? `（${m.risk.score} 分，滿分 100，越高越要注意）` : ""}`}</H><Why r={m.risk} /></div>}
       <div><H>經過</H><Timeline m={m} /></div>
       {(ips.length > 0 || dev || (an?.linked.length || 0) > 0) && (
         <div>
           <H>相關的（點了看全部）</H>
-          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-2 text-sm">
             {dev && <Dev name={dev} className="font-medium" />}
             {an?.linked.map((n) => <Dev key={n} name={n} className="font-medium text-red-700 dark:text-red-400" />)}
             {ips.slice(0, 8).map((ip) => <Ip key={ip} ip={ip} />)}
@@ -78,18 +78,18 @@ function Body({ m }: { m: Incident }) {
 }
 
 function Row({ m, focus }: { m: Incident; focus: boolean }) {
+  const [head, sub] = m.side === "out" ? [m.title, m.who] : [m.who, m.title];
   return (
     <li id={`s-${m.key}`} className="scroll-mt-28">
       <details className="group/s" open={focus || undefined}>
-        <summary className="flex cursor-pointer list-none items-start gap-2 px-5 py-3 hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-start gap-2 px-4 py-3 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
           <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-open/s:rotate-90" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 break-words font-medium">{m.who}</span><span className="shrink-0 text-xs tabular-nums text-muted-foreground max-sm:hidden">{hhmm(m.last)}</span></span>
-            <span className="block break-words text-sm text-muted-foreground">{m.title}</span>
+            <span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 break-words font-medium">{head}</span>{(m.risk.level === "high" || m.risk.level === "mid") && <RiskChip word={m.risk.word} level={m.risk.level} />}<span className="shrink-0 text-xs tabular-nums text-muted-foreground">{hhmm(m.last)}</span></span>
+            <span className="block break-words text-sm text-muted-foreground">{sub}</span>
           </span>
-          {m.side === "out" && m.risk.score > 0 && <RiskChip word={m.risk.word} score={m.risk.score} level={m.risk.level} />}
         </summary>
-        <div className="px-5 pb-4 pl-11"><Body m={m} /></div>
+        <div className="px-4 pb-4 pl-10 sm:px-5 sm:pl-11"><Body m={m} /></div>
       </details>
     </li>
   );
@@ -112,6 +112,7 @@ export function StoryView() {
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);
   const focus = useFocus();
+  const guard = useGuard(30);
   const load = useCallback(() => api<{ stories: Incident[]; days: number }>("GET", "/api/stories").then((r) => { setD(r); setErr(false); }).catch(() => setErr(true)), []);
   useEffect(() => {
     load();
@@ -145,18 +146,18 @@ export function StoryView() {
   const open = d.stories.filter((m) => m.open), rest = d.stories.filter((m) => !m.open);
   const list = (side: Incident["side"], none: string) => {
     const l = rest.filter((m) => m.side === side);
-    return l.length ? <More items={l} n={l.some((m) => m.key === focus) ? 99 : 8} what="件" render={(m) => <Row key={m.key} m={m} focus={m.key === focus} />} /> : <p className="px-5 py-4 text-sm text-muted-foreground">{none}</p>;
+    return l.length ? <More items={l} n={l.some((m) => m.key === focus) ? 99 : 8} what="件" render={(m) => <Row key={m.key} m={m} focus={m.key === focus} />} /> : <p className="px-4 py-4 text-sm text-muted-foreground sm:px-5">{none}</p>;
   };
 
   return (
     <div className="space-y-5">
-      <GuardDecide />
+      <GuardDecide g={guard} />
       {open.length ? (
         <Card title="要看一下的" note={`${open.length} 件`}>
           <ul className="divide-y">
             {open.map((m) => (
-              <li key={m.key} id={`s-${m.key}`} className="scroll-mt-28 space-y-4 px-5 py-4">
-                <h3 className="flex flex-wrap items-center gap-2 font-semibold"><RiskChip word={m.risk.word} score={m.risk.score} level={m.risk.level} /><span className="min-w-0 break-words">{m.who}：{m.title}</span></h3>
+              <li key={m.key} id={`s-${m.key}`} className="scroll-mt-28 space-y-4 px-4 py-4 sm:px-5">
+                <h3 className="flex flex-wrap items-center gap-2 font-semibold"><RiskChip word={m.risk.word} level={m.risk.level} /><span className="min-w-0 break-words">{m.side === "out" ? <>{m.title}<span className="font-normal text-muted-foreground">・{m.who}</span></> : <>{m.who}：{m.title}</>}</span></h3>
                 <Body m={m} />
                 <div className="flex flex-wrap gap-2">
                   {refs(m).length > 0 ? (
@@ -167,16 +168,17 @@ export function StoryView() {
             ))}
           </ul>
         </Card>
-      ) : (
-        <p className="flex items-center gap-2 rounded-xl border border-emerald-600/40 bg-emerald-50 px-5 py-4 font-semibold dark:bg-emerald-500/10"><ShieldCheck className="size-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />沒有要處理的事件</p>
+      ) : decideCount(guard.s) > 0 ? null : (  // 上面有「要你決定」的時候，不能緊接著說「沒有要處理的」
+        <p className="flex items-center gap-2 rounded-xl border border-emerald-600/40 bg-emerald-50 px-4 py-4 font-semibold sm:px-5 dark:bg-emerald-500/10"><ShieldCheck className="size-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />沒有要處理的事件</p>
       )}
       <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0">
         <Card title="外面來的" note="不用處理">
           {list("out", `${d.days} 天內沒有認真的攻擊。`)}
           <WhatIs>
-            <p>同一個來源、或用同一套工具的幾個 IP 合成一件：做到哪一步、用了什麼手法、想做什麼。最認真的排前面；只猜密碼、進到假系統什麼都沒做的合成最後一列；只敲門的不列，在「攻擊情報」看。</p>
-            <p>風險的分數看四件事：做到哪一步、是不是衝著你家、碰到的東西重不重要、擋下了沒。每一條理由都列出來，點開就看得到。分數只用來排順序，不是業界標準。</p>
-            <p>每一句都是照紀錄和固定的規則寫的，不是 AI 寫的。看最近 {d.days} 天。</p>
+            <p>這些都是外面的人在試：全部擋在門外，或只碰到誘餌，所以不用處理。要你看的會放在這一頁最上面。</p>
+            <p>同一個來源、或用同一套工具的幾個 IP 合成一件。試過你家真的入口的排前面；只猜密碼就走的合成一列；只敲門的不列，在「攻擊情報」看。看最近 {d.days} 天。</p>
+            <p>風險分成高、中、低，高和中才會請你看。看的是四件事：做到哪一步、是不是衝著你家、碰到的東西重不重要、擋下了沒。點開一件，每一條理由和分數都列在裡面。</p>
+            <p>這裡的每一句都是照紀錄和固定的規則寫的，不是 AI 寫的。</p>
           </WhatIs>
         </Card>
         <Card title="家裡的" note="處理過的、記錄用的">
