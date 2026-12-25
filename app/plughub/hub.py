@@ -1083,6 +1083,9 @@ class Hub(PresenceMixin, OwedMixin):
     # ---- 定時關閉 ----
 
     async def set_timer(self, plug_id: str, seconds: float) -> None:
+        if self.plugs[plug_id].is_on and self.store.meta(plug_id).protect == "lock":
+            # 鎖定、開著的插座：定時到了會硬關，等於繞過鎖定。要定時先解鎖
+            raise Locked(f"{self.name(self.plugs[plug_id])} 已鎖定")
         if not self.plugs[plug_id].is_on:
             await self.set_power(plug_id, True)
         self.store.data["timers"][plug_id] = time.time() + seconds

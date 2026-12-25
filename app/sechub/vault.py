@@ -28,7 +28,7 @@ def canon(row: dict[str, Any]) -> str:
 
 
 class Vault:
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, key_dir: Path | None = None) -> None:
         self.dir = data_dir
         self.lock = threading.Lock()
         self.db = sqlite3.connect(str(data_dir / "vault.db"), check_same_thread=False)
@@ -38,11 +38,29 @@ class Vault:
             CREATE TABLE IF NOT EXISTS file (day TEXT PRIMARY KEY, ver INTEGER NOT NULL, size INTEGER NOT NULL, last INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
         """)
-        p = data_dir / "vault.key"
+        self.key = self._load_key(data_dir, key_dir)
+
+    @staticmethod
+    def _load_key(data_dir: Path, key_dir: Path | None) -> bytes:
+        """金鑰放在只有資安中心掛得到的資料夾（SEC_KEY_DIR）；家庭中控讀得到 data_dir，所以不能放那裡。
+        以前放在 data_dir 的：搬過去，確認內容一樣才把舊的刪掉。"""
+        env = os.environ.get("SEC_KEY_DIR")
+        if key_dir is None and env and Path(env).is_dir() and os.access(env, os.W_OK):
+            key_dir = Path(env)
+        old = data_dir / "vault.key"
+        p = (key_dir or data_dir) / "vault.key"
+        if p != old and old.exists():
+            if not p.exists():
+                p.write_text(old.read_text("utf-8"), "utf-8")
+                os.chmod(p, 0o600)
+            if p.read_text("utf-8").strip() == old.read_text("utf-8").strip():
+                old.unlink()
+            else:  # 兩把不一樣：舊的那把才對得上以前的封條，不要動它
+                p = old
         if not p.exists():
             p.write_text(secrets.token_hex(32), "utf-8")
             os.chmod(p, 0o600)
-        self.key = p.read_text("utf-8").strip().encode()
+        return p.read_text("utf-8").strip().encode()
 
     def get(self, k: str, d: Any = None) -> Any:
         r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()

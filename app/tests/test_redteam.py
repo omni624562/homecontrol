@@ -291,3 +291,35 @@ def test_restart_remembers_motion_rule_and_empty_off(hub, data_dir):
     h2 = hubmod().Hub(hub.store, hub.notifier)
     assert h2._mrule["r1"]["own"] is True and h2._mrule["r1"]["busy"] is False and h2._mrule["r1"]["last"] == now - 30
     assert h2.cameras.state["cam1"]["empty"]["done"] is True and h2.cameras.state["cam1"]["seen"] == now - 4000
+
+
+# ---- 剩下的小項目 ----
+
+def test_no_countdown_on_locked_plug_that_is_on(hub):
+    dev = add_plug(hub, "p1", "魚缸", on=True)
+    hub.store.meta("p1").protect = "lock"
+    with pytest.raises(hubmod().Locked):
+        run(hub.set_timer("p1", 60))
+    assert "p1" not in hub.store.data["timers"] and dev.calls == []
+    hub.store.meta("p1").protect = None
+    run(hub.set_timer("p1", 60))
+    assert "p1" in hub.store.data["timers"]
+
+
+def test_vault_key_moves_out_of_shared_folder(tmp_path):
+    from sechub.vault import Vault
+
+    data, key = tmp_path / "data", tmp_path / "key"
+    data.mkdir()
+    key.mkdir()
+    v1 = Vault(data)  # 以前：金鑰跟資料放一起
+    old = v1.key
+    seal = v1.seal("0" * 32, 1, "row") if hasattr(v1, "seal") else None
+    v1.db.close()
+    v2 = Vault(data, key)
+    assert v2.key == old and not (data / "vault.key").exists() and (key / "vault.key").exists()
+    assert (key / "vault.key").stat().st_mode & 0o777 == 0o600
+    if seal is not None:
+        assert v2.seal("0" * 32, 1, "row") == seal
+    v2.db.close()
+    assert Vault(data, key).key == old  # 再開一次還是同一把

@@ -2071,6 +2071,8 @@ async def set_timer(plug_id: str, body: dict = Body(...)) -> dict[str, Any]:
         raise HTTPException(400, "定時要在 1 秒到 24 小時之間")
     try:
         await hub.set_timer(plug_id, seconds)
+    except Locked as err:
+        raise HTTPException(423, f"{err}，要先解鎖才能定時") from err
     except Exception as err:  # noqa: BLE001
         raise HTTPException(502, f"插座沒有回應：{err}") from err
     return {"ok": True}

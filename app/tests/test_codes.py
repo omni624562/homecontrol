@@ -41,7 +41,12 @@ def test_lock_after_too_many_wrong():
     for _ in range(4):
         assert c.try_(wrong(code)) == "wrong"
     clock.t += 500
-    code = c.new()  # 拿新的碼也會重算
+    code = c.new()  # 拿新的碼不會重算：不然一直要新的碼就能一直猜
+    assert c.try_(wrong(code)) == "void" and c.locked_for() == 300
+    clock.t += 301
+    code = c.new()
+    clock.t += 601  # 隔很久（超過碼的有效時間）才重算
+    code = c.new()
     assert c.try_(wrong(code)) == "wrong" and c.check(code)
 
 
