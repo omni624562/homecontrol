@@ -948,8 +948,10 @@ export function MapPage() {
     const v = cover.filter((c) => c.room === r.id).map((c) => c.v);
     return { r, min: v.length ? Math.min(...v) : null, avg: v.length ? v.reduce((a, b) => a + b, 0) / v.length : null };
   }).filter((x) => x.min != null).sort((a, b) => a.min! - b.min!) : [];
-  const wifiLayer = layer === "signal" || layer === "coverage";
-  const dflt = layer === "coverage" ? "預估每個角落收到的 Wi-Fi：藍色強、淡藍好、黃色普通、橘色弱（用插座實際量到的訊號校正）" : layer === "signal" ? "外圈顏色是訊號強弱；滑過或長按插座看數字" : sense?.enabled === false ? "Wi-Fi 感測已暫停（設定 → Wi-Fi 感測）" : "橘色光圈越大，那附近越可能有人在走動・每 10 秒更新";
+  // 立體地圖有自己的圖層選擇：旁邊的說明要跟著畫面上真的疊著的那一層
+  const eff = view3d && !edit ? layer3d : layer;
+  const wifiLayer = eff === "signal" || eff === "coverage";
+  const dflt = eff === "coverage" ? "預估每個角落收到的 Wi-Fi：藍色強、淡藍好、黃色普通、橘色弱（用插座實際量到的訊號校正）" : eff === "signal" ? "外圈顏色是訊號強弱；滑過或長按插座看數字" : sense?.enabled === false ? "Wi-Fi 感測已暫停（設定 → Wi-Fi 感測）" : "橘色光圈越大，那附近越可能有人在走動・每 10 秒更新";
 
   return (
     <>
@@ -1005,7 +1007,7 @@ export function MapPage() {
               {showLayers && view3d && <div className="max-w-full overflow-x-auto"><Segmented label="立體地圖上疊什麼" value={layer3d} onChange={setLayer3d} options={[["none", "不疊"], ["signal", "訊號強度"], ["coverage", "預估覆蓋"]]} /></div>}
               <div className={cn("max-w-full overflow-x-auto", (view3d || !showLayers) && "hidden")}><Segmented label="圖層" value={layer} onChange={setLayer} options={[["signal", "訊號強度"], ["coverage", "預估覆蓋"], ["motion", "動靜"], ["activity", "活動"]]} /></div>
               <div className={cn("ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground", view3d && "hidden")} aria-hidden>
-                {layer === "activity" ? (
+                {eff === "activity" ? (
                   <span className="inline-flex items-center gap-1">少{[0.15, 0.35, 0.6, 0.9].map((a) => <i key={a} className="size-3 rounded-sm bg-primary" style={{ opacity: a }} />)}常有人</span>
                 ) : layer === "coverage" ? (
                   <span className="inline-flex items-center gap-1.5">
@@ -1111,12 +1113,12 @@ export function MapPage() {
                 ))}
                 {off.length > 0 && <Note icon={WifiOff} tone="warn">{off.length} 台離線：{off.map((d) => d.name).join("、")}</Note>}
                 {outDevs.length > 0 && <p className="text-sm text-muted-foreground">跟著人出門了：{outDevs.map((d) => d.name).join("、")}</p>}
-                {layer === "coverage" && model && (
+                {eff === "coverage" && model && (
                   <CoveragePanel model={model} rooms={roomCov} aps={fp.aps.filter((a) => fp.items[`ap:${a.id}`])} sug={apSug}
                     onFind={() => setApSug(covFp!.aps.filter((a) => fp.items[`ap:${a.id}`]).map((a) => bestApSpot(covFp!, model, a.id)).filter((x): x is ApSuggest => !!x))} />
                 )}
-                {layer === "activity" && <ActivityPanel range={actRange} setRange={setActRange} data={act} rooms={fp.rooms} />}
-                {layer === "motion" && gaps.length > 0 && (
+                {eff === "activity" && <ActivityPanel range={actRange} setRange={setActRange} data={act} rooms={fp.rooms} />}
+                {eff === "motion" && gaps.length > 0 && (
                   <div className="space-y-1.5">
                     <Note icon={AlertCircle} tone="warn">
                       <b className="text-foreground">偵測死角</b>：{gaps.map((g) => g.roomName).join("、")} 幾乎沒有訊號線經過，在那裡走動抓不到。
@@ -1125,13 +1127,13 @@ export function MapPage() {
                     <Button type="button" variant="outline" className="h-9" onClick={() => setShowGaps((v) => !v)}><Plus />{showGaps ? "收起建議位置" : "在地圖上標出建議位置"}</Button>
                   </div>
                 )}
-                {layer === "motion" && (
+                {eff === "motion" && (
                   <RoomMotionList rooms={fp.rooms} heat={roomHeat} covered={past != null ? replay!.rooms : roomCover} past={past != null} cams={past != null ? {} : roomCover} />
                 )}
-                {layer === "motion" && hot.length > 0 && (
+                {eff === "motion" && hot.length > 0 && (
                   <Note tone="warn"><b className="text-foreground">現在有動靜</b>：{hot.map((l) => `${l.dev.name}${l.rooms.length ? `（${l.rooms.join("、")}）` : ""}`).join("；")}</Note>
                 )}
-                {layer === "motion" && (
+                {eff === "motion" && (
                   <Fold title={past == null ? "這週的走動、有人就開燈、訊號線說明" : "訊號線說明"}>
                     {past == null && <WeekHeat rooms={fp.rooms} />}
                     {past == null && <Note><b className="text-foreground">有人就開燈</b>：規則在 <a href="#schedule/motion" className="font-medium text-primary hover:underline">自動化 → 有人就開燈</a> 改。</Note>}
@@ -1142,7 +1144,7 @@ export function MapPage() {
                     )}
                   </Fold>
                 )}
-                {layer !== "motion" && !fp.aps.length && <Note>按右上角「編輯」可以把你的 Wi-Fi 基地台也擺上去，比較容易看出哪裡離基地台太遠。</Note>}
+                {eff !== "motion" && !fp.aps.length && <Note>按右上角「編輯」可以把你的 Wi-Fi 基地台也擺上去，比較容易看出哪裡離基地台太遠。</Note>}
                 <Fold title="怎麼操作這張地圖">
                   <Note>點一下插座就開關（實心是開著）；長按（電腦按右鍵）看詳細、設定放的高度。圓點外圈的顏色是 Wi-Fi 訊號：藍色強、淡藍普通、橘色弱（低於 -70，容易斷線），訊號弱的會直接標出數字。多孔插座每一孔各有一個點，編輯時可以拖到電器的位置；地圖可以兩指放大、拖曳，或按右下角的 ＋／－。</Note>
                 </Fold>

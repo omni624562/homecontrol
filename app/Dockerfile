@@ -29,4 +29,4 @@ EXPOSE 8443
 HEALTHCHECK --interval=60s --timeout=10s --start-period=90s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/api/health', timeout=8).status == 200 else 1)"
 # http 8100 只給樹莓派自己（Matterbridge 外掛、nginx、健康檢查）；手機、電腦一律走 HTTPS 8443
-CMD ["uvicorn", "plughub.main:app", "--host", "127.0.0.1", "--port", "8100", "--proxy-headers", "--timeout-graceful-shutdown", "3"]
+CMD ["uvicorn", "plughub.main:app", "--host", "127.0.0.1", "--port", "8100", "--no-proxy-headers", "--timeout-graceful-shutdown", "3"]

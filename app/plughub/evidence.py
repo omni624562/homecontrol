@@ -104,11 +104,15 @@ class Evidence:
         return out
 
     def csv(self, ip: str | None = None, since: float | None = None, until: float | None = None) -> str:
+        def cell(v: Any) -> Any:
+            # 對方可以在網址、瀏覽器名稱裡塞 =、+、-、@ 開頭的字：用試算表打開會被當成公式，前面加一個 ' 就只是文字
+            return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["time_utc", *COLS[1:]])
         for d in reversed(self.query(ip, since, until, limit=0)):
-            w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(d["t"])), *[json.dumps(d[k], ensure_ascii=False) if k == "extra" and k in d else d.get(k, "")
+            w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(d["t"])), *[json.dumps(d[k], ensure_ascii=False) if k == "extra" and k in d else cell(d.get(k, ""))
                                                                                     for k in COLS[1:]]])
         return buf.getvalue()
 

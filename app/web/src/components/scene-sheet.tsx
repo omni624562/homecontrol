@@ -19,6 +19,9 @@ export const SCENE_ICONS = ["mdi:logout", "mdi:home", "mdi:weather-night", "mdi:
 type Act = "on" | "off" | "keep";
 interface Draft { name: string; icon: string; actions: Record<string, Act>; others: "keep" | "off" }
 
+// 比對「有沒有改」用：「不動」跟沒設定算一樣
+const norm = (d: Draft) => JSON.stringify([d.name, d.icon, d.others, Object.entries(d.actions).filter(([, a]) => a !== "keep").sort(([a], [b]) => (a < b ? -1 : 1))]);
+
 // 情境內容摘要：「打開 2 個・關閉 9 個」
 export function sceneSummary(actions?: Record<string, Act>) {
   const acts = Object.values(actions || {});
@@ -42,7 +45,7 @@ export function SceneSheet({ open, onClose }: { open: string | null; onClose: ()
     setErr("");
     const d0: Draft = sc ? { name: sc.name, icon: sc.icon, actions: { ...(sc.actions || {}) }, others: sc.others || "keep" } : { name: "", icon: "mdi:star-outline", actions: {}, others: "keep" };
     setD(d0);
-    setBase(JSON.stringify(d0));
+    setBase(norm(d0));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const up = (x: Partial<Draft>) => {
@@ -97,7 +100,7 @@ export function SceneSheet({ open, onClose }: { open: string | null; onClose: ()
   };
 
   return (
-    <Sheet dirty={!!d && JSON.stringify(d) !== base} open={open !== null && !!d && (open === "" || !!sc)} onOpenChange={(v) => !v && onClose()} title={sc ? "編輯情境" : "新增情境"} description="按一下情境按鈕，一次設定好多個插座" icon={<I />} wide="xl">
+    <Sheet dirty={!!d && norm(d) !== base} open={open !== null && !!d && (open === "" || !!sc)} onOpenChange={(v) => !v && onClose()} title={sc ? "編輯情境" : "新增情境"} description="按一下情境按鈕，一次設定好多個插座" icon={<I />} wide="xl">
       {d && (
         <div className="space-y-5">
           <div className="grid gap-5 md:grid-cols-2">

@@ -158,7 +158,7 @@ class Router:
                 self.error = str(err)[:200]
                 _LOGGER.warning("路由器連線中斷：%s", err)
             self.ok = False
-            self._on_update("status")
+            self._tell("status")
             await self._kill()
             delay = 5 if time.monotonic() - started > 120 else min(300, delay * 2)
             await asyncio.sleep(delay)
@@ -197,6 +197,7 @@ class Router:
                     raise RuntimeError("路由器不接受金鑰（帳號名稱或授權金鑰不對）")
                 raise RuntimeError(err.splitlines()[-1] if err else "連線結束")
             line = raw.decode(errors="replace").rstrip("\n")
+            tick = False
             tag, _, rest = line.partition(" ")
             try:
                 if tag == "I":
@@ -231,9 +232,18 @@ class Router:
                         self.ok, self.error = True, None
                         _LOGGER.info("已連上路由器")
                     self.updated = time.time()
-                    self._on_update("tick")
+                    tick = True
             except (ValueError, KeyError) as err:
                 _LOGGER.debug("看不懂路由器的這行：%s（%s）", line[:80], err)
+            if tick:
+                self._tell("tick")
+
+    def _tell(self, what: str) -> None:
+        """通知家庭中控有新資料。那邊出錯要看得到，也不能讓路由器這條線斷掉。"""
+        try:
+            self._on_update(what)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("處理路由器資料（%s）的時候出錯", what)
 
     def _apply_live(self, live: dict[str, tuple[str, int]]) -> None:
         now = time.time()

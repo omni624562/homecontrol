@@ -922,6 +922,9 @@ class Hub(PresenceMixin, OwedMixin):
         meta = self.store.meta(plug.id)
         if meta.protect == "lock" or (was and meta.risky):  # 鎖定的不動；高風險電器不自動打開
             return
+        if was and (meta.max_on_s or plug.id in self.store.data["timers"]):
+            # 有定時、有最長開啟時間的（澆水）：斷線的時候它自己關了是對的，再打開就等於多跑一次
+            return
         self._restore_q[plug.id] = was
         if len(self._restore_q) == 1:
             self._spawn(self._restore_later())
@@ -1034,7 +1037,7 @@ class Hub(PresenceMixin, OwedMixin):
             targets.append(plug.id)
         results = await asyncio.gather(*(self.set_power(pid, False) for pid in targets), return_exceptions=True)
         done = [pid for pid, r in zip(targets, results) if not isinstance(r, Exception)]
-        if remember:
+        if remember and done:  # 什麼都沒關到就不要蓋掉上一次還能復原的
             self.store.data["remembered"][remember] = done
             self.store.save()
         return done
@@ -1048,7 +1051,7 @@ class Hub(PresenceMixin, OwedMixin):
         ]
         results = await asyncio.gather(*(self.set_power(pid, True) for pid in targets), return_exceptions=True)
         done = [pid for pid, r in zip(targets, results) if not isinstance(r, Exception)]
-        if remember:
+        if remember and done:
             self.store.data["remembered"][remember] = {pid: False for pid in done}
             self.store.save()
         return done
@@ -1062,8 +1065,8 @@ class Hub(PresenceMixin, OwedMixin):
         self.store.save()
         wanted = saved if isinstance(saved, dict) else {pid: True for pid in saved}
         targets = {pid: on for pid, on in wanted.items() if pid in self.plugs and self.plugs[pid].is_on is not on}
-        await asyncio.gather(*(self.set_power(pid, on) for pid, on in targets.items()), return_exceptions=True)
-        return list(targets)
+        results = await asyncio.gather(*(self.set_power(pid, on) for pid, on in targets.items()), return_exceptions=True)
+        return [pid for pid, r in zip(targets, results) if not isinstance(r, Exception)]  # 只算真的改回去的
 
     # ---- 定時關閉 ----
 
@@ -2222,7 +2225,7 @@ class Hub(PresenceMixin, OwedMixin):
             self._cam_quiet[cam["id"]] = now
         light = self.plugs.get(cam.get("light") or "")
         lit = ""
-        if late and light and light.online:
+        if late and light and light.online and not light.is_on and not self.store.meta(light.id).keep_on:
             async def go() -> None:
                 SOURCE.set("auto")
                 await self.set_power(light.id, True)
@@ -2403,7 +2406,8 @@ class Hub(PresenceMixin, OwedMixin):
         local = datetime.now()
         if now - last < cfg.get("min", 30) * 60 or (cfg.get("quiet") and _in_window(local.hour * 60 + local.minute, *cfg["quiet"].split("-"))):
             return
-        plugs = [self.plugs[p] for p in cfg.get("plugs") or [] if p in self.plugs and self.plugs[p].online and self.plugs[p].is_on]
+        plugs = [self.plugs[p] for p in cfg.get("plugs") or []
+                 if p in self.plugs and self.plugs[p].online and self.plugs[p].is_on and not self.store.meta(p).keep_on]
         if not plugs:
             e["done"] = True
             return
@@ -3140,7 +3144,7 @@ class Hub(PresenceMixin, OwedMixin):
         before = {pid: not on for pid, on in targets.items()}
         results = await asyncio.gather(*(self.set_power(pid, on) for pid, on in targets.items()), return_exceptions=True)
         done = [pid for pid, r in zip(targets, results) if not isinstance(r, Exception)]
-        if remember:
+        if remember and done:
             self.store.data["remembered"][remember] = {pid: before[pid] for pid in done}
             self.store.save()
         return done
@@ -3205,6 +3209,11 @@ class Hub(PresenceMixin, OwedMixin):
         if ok and self._schedule_done.get(key) != mark:
             self._schedule_done[key] = mark
             self._runtime_sig = ""  # 做過了要馬上記下來：不然當機重開會再做一次
+            save = self._save_runtime()
+            try:
+                self._spawn(save)
+            except RuntimeError:  # 沒有在跑的事件迴圈（測試直接呼叫）：下一輪定時存檔會存
+                save.close()
             return True
         return False
 
@@ -3496,7 +3505,8 @@ class Hub(PresenceMixin, OwedMixin):
             # 打開之後多久自動關閉（本來就開著的也算，從現在開始計時）
             until = time.time() + sched["duration_s"]
             for pid in sched["plugs"]:
-                if pid in self.plugs and self.plugs[pid].is_on:
+                meta = self.store.meta(pid)
+                if pid in self.plugs and self.plugs[pid].is_on and meta.protect != "lock" and not meta.keep_on:
                     self.store.data["timers"][pid] = until
                     self._cap_on_time(pid)
             self.store.save()

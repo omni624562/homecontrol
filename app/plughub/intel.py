@@ -177,9 +177,15 @@ class Intel:
         return len(rows)
 
     def ingest_decoy(self) -> list[dict[str, Any]]:
+        def _private(ip: Any) -> bool:  # 172. 開頭的不全是家裡的位址，要真的算
+            try:
+                return ipaddress.ip_address(str(ip)).is_private
+            except ValueError:
+                return False
+
         lan: list[dict[str, Any]] = []
         evs = [e for e in read_new(self.decoy_file, self.s.setdefault("decoy_pos", {}), lan)
-               if not (str(e.get("path") or "").startswith("/drill-") and str(e["ip"]).startswith(("10.", "172.", "192.168.", "127.")))]  # 資安中心每月演習敲的
+               if not (str(e.get("path") or "").startswith("/drill-") and _private(e["ip"]))]  # 資安中心每月演習敲的
         self.lan_add(lan)
         if evs:
             with self._lock:

@@ -534,12 +534,22 @@ class PresenceMixin:
     def _risky_left_on(self, cfg: dict[str, Any], notice: dict[str, Any]) -> None:
         """大家都出門了，高風險電器還開著：關掉（或只通知），緊急通知。同一次出門每個只處理一次。"""
         handled = notice.setdefault("risky", [])
+        # 「出門」情境裡設成「不動」的，代表出門時本來就要讓它開著
+        away = self.store.scene(cfg.get("away_scene") or "") or {}
+        keep = {pid for pid, act in (away.get("actions") or {}).items() if act == "keep"}
         on = [p for p in self.ordered() if p.online and p.is_on and self.store.meta(p.id).risky
-              and not self.store.meta(p.id).keep_on and p.id not in handled]
+              and not self.store.meta(p.id).keep_on and p.id not in keep and p.id not in handled]
         if not on:
             return
         notice["risky"] = sorted(set(handled) | {p.id for p in on})
         self._dirty = True
+        # 鎖定的不會自動關：只能通知，不能悶不吭聲
+        locked = [p for p in on if self.store.meta(p.id).protect == "lock"]
+        if locked and cfg.get("risky_off", True) is not False:
+            self.notifier.send("⚠️ 沒人在家，高風險電器還開著", f"{'、'.join(self.name(p) for p in locked)} 鎖定了，沒有自動關，請盡快處理", "urgent")
+            on = [p for p in on if p not in locked]
+            if not on:
+                return
         names = "、".join(self.name(p) for p in on)
         if cfg.get("risky_off", True) is False:
             self.notifier.send("⚠️ 沒人在家，高風險電器還開著", f"{names}，請盡快關掉", "urgent")

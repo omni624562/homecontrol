@@ -125,16 +125,20 @@ export function useTodos() {
     const flaky = plugs.filter((x) => x.level === "bad");
     const hushed = (p: PlugHealth) => { const s = snooze[`plug-${p.id}`]; return !!s && p.drops <= s.n; };
     const loud = flaky.filter((p) => !hushed(p));
-    const one = (p: PlugHealth): Todo => ({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/system/plugs">看建議</Go> });
+    const sum = loud.reduce((a, p) => a + p.drops, 0);
+    const group = snooze["plugs-flaky"];
+    const one = (p: PlugHealth): Todo => ({ key: `plug-${p.id}`, tone: "info", n: p.drops, snoozable: true, title: p.drops < 3 ? `${p.name} 斷線斷了很久` : `${p.name} 最近常斷線`, why: `30 天斷了 ${p.drops} 次${p.tip ? `。${p.tip}` : ""}`, act: <Go href="#status/system/plugs">看建議</Go> });
     for (const p of flaky.filter(hushed)) all.push(one(p));
-    if (loud.length === 1) all.push(one(loud[0]));
+    // 合起來那件已經按過「先不用提醒」：好了幾個、只剩一個時也照舊安靜，不要換個名字又跳出來
+    if (loud.length === 1 && !(group && sum <= group.n)) all.push(one(loud[0]));
+    else if (loud.length === 1) all.push({ ...one(loud[0]), key: "plugs-flaky", n: sum });
     else if (loud.length > 1) {
       const top = [...loud].sort((a, b) => b.drops - a.drops);
       // 超過一半的插座都在斷：比較像 Wi-Fi、基地台的事，不要叫人一個一個換插座
       const many = flaky.length * 2 > state.plugs.length;
       all.push({
-        key: "plugs-flaky", tone: "info", n: loud.length, snoozable: true, title: `${loud.length} 個插座最近常斷線`,
-        why: `${top.slice(0, 3).map((p) => p.name).join("、")}${loud.length > 3 ? " 等" : ""}・30 天共斷了 ${loud.reduce((a, p) => a + p.drops, 0)} 次。${many ? "這麼多個一起斷，比較像 Wi-Fi 或基地台的問題，先不用換插座" : "每一個的狀況和建議在「看建議」"}`,
+        key: "plugs-flaky", tone: "info", n: sum, snoozable: true, title: `${loud.length} 個插座最近常斷線`,
+        why: `${top.slice(0, 3).map((p) => p.name).join("、")}${loud.length > 3 ? " 等" : ""}・30 天共斷了 ${sum} 次。${many ? "這麼多個一起斷，比較像 Wi-Fi 或基地台的問題，先不用換插座" : "每一個的狀況和建議在「看建議」"}`,
         act: <Go href="#status/system/plugs">看建議</Go>,
       });
     }

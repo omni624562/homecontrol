@@ -20,6 +20,13 @@ import { cn } from "@/lib/utils";
 export type SchedOpen = { id?: string; template?: "night" | "leave" | "water"; sugg?: HabitSuggestion; copy?: Draft } | null;
 type Draft = Omit<Schedule, "id">;
 
+// 比對「有沒有改」用：沒填跟關掉算一樣，欄位順序不算
+function norm(d: Draft | null) {
+  if (!d) return "";
+  const o: Record<string, unknown> = { ...d, skip_holiday: !!d.skip_holiday, skip_rain: !!d.skip_rain, need_home: !!d.need_home, backup: !!d.backup, time_mode: d.time_mode || "clock", offset_min: d.offset_min || 0 };
+  return JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+}
+
 // 一行狀態說明
 export function StatLine({ icon: I, children, tone }: { icon: React.ElementType; children: ReactNode; tone?: "ok" | "bad" }) {
   return (
@@ -128,7 +135,7 @@ export function ScheduleSheet({ open, onClose, onOpen }: { open: SchedOpen; onCl
   useEffect(() => {
     const d0 = open ? initDraft(open, existing, state) : null;
     setDraft(d0);
-    setBase(JSON.stringify(d0));
+    setBase(norm(d0));
     // 只在打開時建立草稿；之後伺服器更新不覆蓋正在編輯的內容
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -139,14 +146,14 @@ export function ScheduleSheet({ open, onClose, onOpen }: { open: SchedOpen; onCl
     setDraft({ ...draft, enabled: v });
     try {
       await api("PUT", `/api/schedules/${open.id}`, { enabled: v });
-      setBase((b) => { try { return JSON.stringify({ ...JSON.parse(b), enabled: v }); } catch { return b; } });
+      setBase((b) => { try { return JSON.stringify((JSON.parse(b) as [string, unknown][]).map(([k, x]) => (k === "enabled" ? [k, v] : [k, x]))); } catch { return b; } });
       toast.success(v ? "排程已啟用" : "排程已暫停");
     } catch (e) {
       setDraft((d) => (d ? { ...d, enabled: before } : d));
       toast.error("沒有成功", { description: (e as Error).message });
     }
   };
-  const dirty = !!draft && JSON.stringify(draft) !== base;
+  const dirty = !!draft && norm(draft) !== base;
   return (
     <Sheet
       dirty={dirty}

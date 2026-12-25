@@ -430,7 +430,7 @@ async def _https(app_: FastAPI) -> tuple[uvicorn.Server, asyncio.Task] | None:
     try:
         p = await asyncio.to_thread(tlsmod.ensure, DATA_DIR, names=_tls_names())
         cfg = uvicorn.Config(app_, host="0.0.0.0", port=HTTPS_PORT, ssl_keyfile=str(p["key"]), ssl_certfile=str(p["crt"]),
-                             lifespan="off", proxy_headers=True, server_header=False, log_level="warning", timeout_graceful_shutdown=3)
+                             lifespan="off", proxy_headers=False, server_header=False, log_level="warning", timeout_graceful_shutdown=3)
         cfg.load()
         _sni.attach(cfg.ssl)  # 用外面網址連時換成路由器的 Let's Encrypt 憑證
         _sni.load(DATA_DIR, remote.sync_host())
@@ -734,7 +734,7 @@ async def require_pairing(request: Request, call_next):
     if guarded and request.method not in ("GET", "HEAD", "OPTIONS"):
         # 別的網站不能借瀏覽器的通行證來按開關
         origin = request.headers.get("origin")
-        if origin and origin != "null":
+        if origin:  # "null"（沙盒裡的框、被轉址過的表單）也算別的網站
             from urllib.parse import urlsplit
 
             if urlsplit(origin).netloc != request.headers.get("host", ""):
@@ -758,7 +758,9 @@ async def require_pairing(request: Request, call_next):
             await _guard_slow(request.client.host)
             return JSONResponse({"detail": "這台裝置不能在外面用", "unpaired": True, "outside": True}, status_code=401)
         # 還沒過關的裝置只能做「過關」要用的那幾件事：按指紋、要驗證碼、（被允許時）新增通行金鑰、用裝置金鑰簽名
-        opening = path in PASSKEY_OPEN or path in PROOF_PATHS or (path in PASSKEY_BOOT and auth.booting(device))
+        # 剛被邀請、還沒有通行金鑰的裝置只能「登記」，不能改通行金鑰的設定
+        boot = path in PASSKEY_BOOT and (path != "/api/passkeys" or request.method == "GET") and auth.booting(device)
+        opening = path in PASSKEY_OPEN or path in PROOF_PATHS or boot
         if not opening and device.get("dk") and not proofs.ok(request.cookies.get(devkeymod.COOKIE), device):
             # 通行證對，但這個瀏覽器沒有用裝置金鑰簽出來的短期通行證（被複製到別台的通行證會卡在這裡）
             return JSONResponse({"detail": "要先確認是原本那個瀏覽器", "unpaired": True, "outside": True, "proof": True}, status_code=401)
@@ -768,7 +770,8 @@ async def require_pairing(request: Request, call_next):
         if not opening and (request.method != "GET" or path == "/api/auth/active") and path != "/api/auth/logout" and passkeys.touch(device):
             auth.save()
         request.state.device = device
-        if admin_only(path):
+        # 舊的裝置位址（改名、開外面權限、刪掉）跟 /api/devices 一樣：在外面只能看
+        if admin_only(path) or (request.method != "GET" and path.startswith("/api/auth/devices/")):
             return JSONResponse({"detail": "這是管理用的，只能在家裡或連 VPN 用", "outside": True, "admin": True}, status_code=403)
     elif guarded and path not in OPEN_PATHS and not _is_local(request):
         device = auth.check(token)
@@ -2110,6 +2113,7 @@ async def update_plug(plug_id: str, body: dict = Body(...)) -> dict[str, Any]:
     # 「常開」和「最長開啟時間」互相矛盾，後設定的為準
     if body.get("keep_on"):
         meta.max_on_s = None
+        hub.store.data["timers"].pop(plug_id, None)  # 還在倒數的定時也取消，不然時間到了照樣被關
     elif meta.max_on_s:
         meta.keep_on = False
     if meta.max_on_s and hub.plugs[plug_id].is_on:
@@ -2749,6 +2753,8 @@ async def cameras_add(request: Request, body: dict = Body(...)) -> dict[str, Any
     host = str(body.get("host") or "").strip()
     if not host:
         raise HTTPException(400, "請填攝影機的 IP")
+    if not _lan_ip(host):
+        raise HTTPException(400, "攝影機要填家裡網路的 IP，例如 10.0.2.50")
     cam = {"host": host, "port": int(body.get("port") or 88), "user": str(body.get("user") or ""), "pwd": str(body.get("pwd") or "")}
     try:
         info = await asyncio.to_thread(camera_mod.dev_info, cam)
@@ -2957,6 +2963,19 @@ async def _segment_gpu(cam: dict[str, Any], x: float, y: float, fresh: bool) -> 
 CLIP_DIR = Path("/tmp/plughub-clips")
 
 
+def _lan_ip(host: str) -> bool:
+    """是不是家裡網路的 IPv4（不含本機、169.254.x.x）。"""
+    import ipaddress
+
+    if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private and not ip.is_loopback and not ip.is_link_local and not ip.is_unspecified
+
+
 def _lan_url(raw: Any) -> str:
     """家裡網路的 http://IP:port（空字串 = 不用）；其他的擋掉。"""
     import ipaddress
@@ -2964,11 +2983,7 @@ def _lan_url(raw: Any) -> str:
     url = str(raw or "").strip().rstrip("/")
     if url:
         m = re.fullmatch(r"http://(\d{1,3}(?:\.\d{1,3}){3}):(\d{2,5})", url)
-        try:
-            ok = bool(m) and ipaddress.ip_address(m.group(1)).is_private
-        except ValueError:
-            ok = False
-        if not ok:
+        if not (m and _lan_ip(m.group(1))):
             raise HTTPException(400, "要是家裡網路的位址，例如 http://10.0.2.99:8200")
     return url
 
@@ -4221,12 +4236,12 @@ async def ideas_drop(item_id: str, what: str) -> dict[str, Any]:
 
 
 @app.post("/api/assistant/chat")
-async def assistant_chat(body: dict = Body(...)) -> dict[str, Any]:
+async def assistant_chat(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     """{"messages": [{"role": "user"|"assistant", "content": 文字}]} → {"reply", "actions", "usd"}"""
     import anthropic  # noqa: PLC0415
 
     try:
-        result = await assistant.chat(list(body.get("messages") or []))
+        result = await assistant.chat(list(body.get("messages") or []), can_view=_can_view(request))
     except anthropic.AuthenticationError:
         raise HTTPException(401, "API 金鑰無效，請到設定重新貼上") from None
     except anthropic.PermissionDeniedError:

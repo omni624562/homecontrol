@@ -105,7 +105,12 @@ function todos(c: Cam, faces: FaceRep | null): { text: string; tab: Tab }[] {
 
 function readSel(): { id: string; tab: Tab } | null {
   const [, kind, id, tab] = location.hash.slice(1).split("/");
-  return kind === "cam" && id ? { id: decodeURIComponent(id), tab: SECTIONS.some(([id]) => id === tab) ? (tab as Tab) : "c-view" } : null;
+  if (kind !== "cam" || !id) return null;
+  try {
+    return { id: decodeURIComponent(id), tab: SECTIONS.some(([id]) => id === tab) ? (tab as Tab) : "c-view" };
+  } catch {
+    return null; // 網址裡的 % 寫壞了
+  }
 }
 
 // 從推播通知點進來：網址是 #cameras/clip/攝影機/時間，直接打開那段錄影

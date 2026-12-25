@@ -84,10 +84,8 @@ function Logo() {
   );
 }
 
-function MobileMenu({ tab, status }: { tab: string; status: ReactNode }) {
-  const open = useMenu();
-  const away = useOutside();
-  const tabs = useTabs();
+// 換頁、轉成電腦的寬度（電腦有左側選單）時把手機選單關掉
+function useMenuAutoClose() {
   useEffect(() => {
     const close = () => setMenu(false);
     addEventListener("hashchange", close);
@@ -96,6 +94,13 @@ function MobileMenu({ tab, status }: { tab: string; status: ReactNode }) {
     mq.addEventListener("change", close);
     return () => { removeEventListener("hashchange", close); mq.removeEventListener("change", close); };
   }, []);
+}
+
+function MobileMenu({ tab, status }: { tab: string; status: ReactNode }) {
+  const open = useMenu();
+  const away = useOutside();
+  const tabs = useTabs();
+  useMenuAutoClose();
   return (
     <Drawer direction="left" open={open} onOpenChange={setMenu}>
       <DrawerContent className="w-[17rem] max-w-[85vw] py-[max(1.25rem,env(safe-area-inset-top))] pr-3 pl-[max(0.75rem,env(safe-area-inset-left))] pb-[max(1.25rem,env(safe-area-inset-bottom))] lg:hidden">
@@ -152,6 +157,7 @@ function BottomTabs({ tab }: { tab: string }) {
   const more = tabs.filter((t) => !chosen.includes(t.key));
   const inMore = more.some((t) => t.key === tab);
   const away = useOutside();
+  useMenuAutoClose();
   const item = "flex h-16 flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted-foreground transition-colors active:bg-muted";
   return (
     <>
