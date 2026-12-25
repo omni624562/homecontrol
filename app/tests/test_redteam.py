@@ -260,3 +260,34 @@ def test_outside_cannot_change_family_or_notify_settings(app_module):
     for m, p in [("GET", "/api/people"), ("POST", "/api/people/p0/presence"), ("GET", "/api/notify/usage"), ("PUT", "/api/settings"),
                  ("GET", "/api/auth/devices"), ("POST", "/api/presence/away-now")]:
         assert not w(m, p), (m, p)
+
+
+# ---- 剩下三個低嚴重度的 ----
+
+def test_schedule_before_midnight_is_caught_up_after_midnight(hub):
+    from datetime import datetime, timedelta
+
+    now = datetime(2026, 12, 26, 0, 3, 0)
+    yday = now.date() - timedelta(days=1)
+    assert hub._due("s1", "23:58:00", now) is False  # 只看今天：以前就這樣漏掉
+    assert hub._due("s1", "23:58:00", now, yday) is False  # 沒有停機：那時候做過了，不補
+    hub._down = (datetime(2026, 12, 25, 23, 55).timestamp(), datetime(2026, 12, 26, 0, 2).timestamp())
+    assert hub._due("s1", "23:58:00", now, yday) is True
+    assert hub._due("s1", "23:58:00", now, yday) is False  # 只補一次
+    assert hub._due("s2", "23:40:00", now, yday) is False  # 超過 15 分鐘：不補
+    # 23:59:55 的排程、00:00:03 才輪到：算準時
+    hub._down = None
+    assert hub._due("s3", "23:59:55", datetime(2026, 12, 26, 0, 0, 3), yday) is True
+
+
+def test_restart_remembers_motion_rule_and_empty_off(hub, data_dir):
+    import json
+
+    now = time.time()
+    hub._mrule["r1"] = {"own": True, "last": now - 30, "busy": True, "fired": None, "muted": False}
+    hub.cameras.state["cam1"] = {"seen": now - 4000, "empty": {"done": True, "pending": None}}
+    (data_dir / "runtime.json").write_text(json.dumps(hub._runtime(), default=str), "utf-8")
+    hub.cameras.state.clear()
+    h2 = hubmod().Hub(hub.store, hub.notifier)
+    assert h2._mrule["r1"]["own"] is True and h2._mrule["r1"]["busy"] is False and h2._mrule["r1"]["last"] == now - 30
+    assert h2.cameras.state["cam1"]["empty"]["done"] is True and h2.cameras.state["cam1"]["seen"] == now - 4000
