@@ -276,7 +276,6 @@ export function ReplayCard({ cam, camName }: { cam: string; camName: string }) {
   if (!rec) return null; // 沒有錄影機：不顯示
   return (
     <Card className="gap-3 p-4">
-      <div className="font-semibold">回放</div>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); search(q); }}>
         <Input id="replay-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="打字找錄影，例如：穿紅衣服的人" className="bg-background" aria-label="找錄影" />
         <Button type="submit" disabled={busy || !q.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Search />}找</Button>

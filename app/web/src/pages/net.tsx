@@ -331,14 +331,14 @@ export function NetPage() {
                 <div className="divide-y">
                   {people.map((x) => {
                     const devs = x.macs.map(client).filter(Boolean) as NetClient[];
-                    const when = x.since ? `${netAgo(x.since, net.now)} ${x.home ? "回來" : "出門"}` : "";
+                    const when = x.since ? `${netAgo(x.since, net.now)} ${x.home ? "回來" : "離開"}` : "";
                     return (
                       <button key={x.id} onClick={() => setPerson(x.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none active:bg-muted sm:px-5">
                         <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-lg font-bold text-muted-foreground", x.home && "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300")}>{[...x.name][0] || "?"}</span>
                         <span className="min-w-0 flex-1 space-y-1">
                           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium">
                             {x.name}
-                            <Badge variant="secondary" className={cn(x.home && "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300")}>{x.home == null ? "—" : x.home ? "在家" : "出門"}</Badge>
+                            <Badge variant="secondary" className={cn(x.home && "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300")}>{x.home == null ? "—" : x.home ? "在家" : "不在家"}</Badge>
                             {when && <span className="text-sm font-normal text-muted-foreground">{when}</span>}
                             {x.home && whereText(x.where) && <span className="text-sm font-normal text-muted-foreground">・{whereText(x.where)}</span>}
                           </span>

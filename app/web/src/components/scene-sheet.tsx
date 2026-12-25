@@ -35,11 +35,14 @@ export function SceneSheet({ open, onClose }: { open: string | null; onClose: ()
   const sc = open ? state?.scenes.find((s) => s.id === open) : undefined;
   const [d, setD] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [base, setBase] = useState("");
   const [err, setErr] = useState("");
   useEffect(() => {
     if (open === null) return setD(null);
     setErr("");
-    setD(sc ? { name: sc.name, icon: sc.icon, actions: { ...(sc.actions || {}) }, others: sc.others || "keep" } : { name: "", icon: "mdi:star-outline", actions: {}, others: "keep" });
+    const d0: Draft = sc ? { name: sc.name, icon: sc.icon, actions: { ...(sc.actions || {}) }, others: sc.others || "keep" } : { name: "", icon: "mdi:star-outline", actions: {}, others: "keep" };
+    setD(d0);
+    setBase(JSON.stringify(d0));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const up = (x: Partial<Draft>) => {
@@ -94,7 +97,7 @@ export function SceneSheet({ open, onClose }: { open: string | null; onClose: ()
   };
 
   return (
-    <Sheet open={open !== null && !!d && (open === "" || !!sc)} onOpenChange={(v) => !v && onClose()} title={sc ? "編輯情境" : "新增情境"} description="按一下情境按鈕，一次設定好多個插座" icon={<I />} wide="xl">
+    <Sheet dirty={!!d && JSON.stringify(d) !== base} open={open !== null && !!d && (open === "" || !!sc)} onOpenChange={(v) => !v && onClose()} title={sc ? "編輯情境" : "新增情境"} description="按一下情境按鈕，一次設定好多個插座" icon={<I />} wide="xl">
       {d && (
         <div className="space-y-5">
           <div className="grid gap-5 md:grid-cols-2">

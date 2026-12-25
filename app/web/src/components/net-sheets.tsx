@@ -232,7 +232,7 @@ export function PersonSheet({ open, net, onClose, onSaved }: { open: string | nu
       description={person ? `${person.macs.length} 台裝置` : undefined}
       icon={<User />}
       wide
-      aside={person ? <StatePill on={!!person.home} text={person.home ? "在家" : "出門"} /> : undefined}
+      aside={person ? <StatePill on={!!person.home} text={person.home ? "在家" : "不在家"} /> : undefined}
     >
       <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); save(); }}>
         <Section title="名字">
