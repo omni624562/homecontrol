@@ -10,7 +10,7 @@ import { Ip } from "@/sec/entity";
 
 const GuardMap = lazy(() => import("@/components/guard-map"));
 
-// 資安中心：敲家裡 App 的人（GuardDecide 在「事件」、GuardScore 在「總覽」、OutsideView 在「攻擊情報」、OutsideLog 在「證據保險箱」）
+// 資安中心：敲家裡 App 的人（GuardAsk／GuardBans 在「事件」、GuardScore 在「總覽」、OutsideView 在「攻擊情報」、OutsideLog 在「證據保險箱」）
 
 type Tag = "research" | "cloud" | "scan" | "maybe_mine" | "mine";
 interface Source { key: string; org?: string; country?: string; abuse?: string; tag: Tag; n: number; ips: string[]; c: Record<string, number>; paths: string[]; banned: number }
@@ -85,31 +85,39 @@ export type Guard = ReturnType<typeof useGuard>;
 export const decideCount = (s: GuardStats | null) => (s ? s.alerts.length + s.sources.filter((g) => g.tag === "maybe_mine").length : 0);
 const Wait = <div className="h-40 animate-pulse rounded-xl bg-muted" />;
 
-/** 要家人決定的：可能是家人的來源、有人拿通行證在試、封鎖中的。沒有就不畫。 */
-export function GuardDecide({ g }: { g: Guard }) {
-  const { s, busy, mine, unban } = g;
+/** 封鎖中的來源有幾個（事件頁「看一下」那一塊要算進去）。 */
+export const banCount = (s: GuardStats | null) => (s ? s.active.length : 0);
+
+/** 「要處理」裡的幾列：有人拿通行證在試、可能是家人的來源。只有你能回答，所以放在要處理。沒有就不畫。 */
+export function GuardAsk({ g }: { g: Guard }) {
+  const { s, busy, mine } = g;
   if (!s) return null;
-  const maybe = s.sources.filter((g) => g.tag === "maybe_mine");
-  if (!s.alerts.length && !maybe.length && !s.active.length) return null;
   return (
-    <section className="overflow-hidden rounded-xl border bg-card">
-      <h2 className="border-b px-4 py-3 font-semibold sm:px-5">要你決定</h2>
-      <ul className="divide-y">
-        {s.alerts.map((x) => (
-          <li key={x.key} className="px-4 py-3 sm:px-5">
-            <div className={cn("font-semibold", x.tone === "bad" ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300")}>{x.title}</div>
-            <div className="text-sm text-muted-foreground">{x.why}</div>
-          </li>
-        ))}
-        {maybe.map((x) => <AskRow key={x.key} g={x} busy={busy} onMine={mine} />)}
-        {s.active.map((b) => (
-          <li key={b.ip} className="flex items-center gap-3 px-4 py-3 text-sm sm:px-5">
-            <span className="min-w-0 flex-1"><span className="block">試太多次，家庭中控暫時封鎖了 <Ip ip={b.ip} /></span><span className="block text-muted-foreground">{b.org ? `${b.org}・` : ""}還有 {mins(b.left)}自動解除。是家人的話可以先解除。</span></span>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => unban(b.ip)}>解除</Button>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <>
+      {s.alerts.map((x) => (
+        <li key={x.key} className="px-4 py-3 sm:px-5">
+          <div className={cn("font-semibold", x.tone === "bad" ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300")}>{x.title}</div>
+          <div className="text-sm text-muted-foreground">{x.why}</div>
+        </li>
+      ))}
+      {s.sources.filter((x) => x.tag === "maybe_mine").map((x) => <AskRow key={x.key} g={x} busy={busy} onMine={mine} />)}
+    </>
+  );
+}
+
+/** 「看一下」裡的幾列：家庭中控暫時封鎖的來源。已經擋下了，是家人的話才要解除。 */
+export function GuardBans({ g }: { g: Guard }) {
+  const { s, busy, unban } = g;
+  if (!s) return null;
+  return (
+    <>
+      {s.active.map((b) => (
+        <li key={b.ip} className="flex items-center gap-3 px-4 py-3 text-sm sm:px-5">
+          <span className="min-w-0 flex-1"><span className="block">試太多次，家庭中控暫時封鎖了 <Ip ip={b.ip} /></span><span className="block text-muted-foreground">{b.org ? `${b.org}・` : ""}還有 {mins(b.left)}自動解除。是家人的話可以先解除。</span></span>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => unban(b.ip)}>解除</Button>
+        </li>
+      ))}
+    </>
   );
 }
 
@@ -249,7 +257,7 @@ export function OutsideView() {
   );
 }
 
-/** 「要你決定」裡的一題：先講問題，再講按了會怎樣；不是家人就不用按。 */
+/** 「要處理」裡的一題：先講問題，再講按了會怎樣；不是家人就不用按。 */
 function AskRow({ g, busy, onMine }: { g: Source; busy: boolean; onMine: (ip: string, on: boolean) => void }) {
   const single = g.ips.length === 1 ? g.ips[0] : null;
   return (

@@ -86,7 +86,7 @@ export function RouterFw() {
           </div>
           <WhatIs>
             <p>這些都是路由器自己擋的，封包到不了樹莓派。App 只負責更新清單。</p>
-            <p>封鎖清單裡有：Spamhaus（犯罪集團控制的網段）{num(d.spam)} 段{Object.values(d.feeds || {}).map((f) => `、${f.label} ${num(f.n)} 個`).join("")}{d.nets24?.length ? `、好幾個攻擊者來自的整段 ${d.nets24.length} 段` : ""}、掉進陷阱又帶著攻擊的 {num(d.n_attack)} 個、Claude 判定的 {d.ai_block.length} 個{d.manual?.length ? `、你自己封的 ${d.manual.length} 筆` : ""}。同一個位址在好幾份裡只算一次。</p>
+            <p>封鎖清單裡有：Spamhaus（犯罪集團控制的網段）{num(d.spam)} 段{Object.values(d.feeds || {}).map((f) => `、${f.label} ${num(f.n)} 個`).join("")}{d.nets24?.length ? `、好幾個攻擊者來自的整段 ${d.nets24.length} 段` : ""}、進了 App 的誘餌又帶著攻擊的 {num(d.n_attack)} 個、Claude 判定的 {d.ai_block.length} 個{d.manual?.length ? `、你自己封的 ${d.manual.length} 筆` : ""}。同一個位址在好幾份裡只算一次。</p>
             {!!d.n_tw && <p>台灣清單 {num(d.n_tw)} 段，{when(d.tw_at)} 更新，每週一次。</p>}
             <p>Claude 只能讓一個來源被封鎖：封的是 App 自己記下的來源 IP，家人用過的 IP、公共 DNS 不會被封。封錯了按「解除」，或把那一筆紀錄標成「誤報」。</p>
           </WhatIs>

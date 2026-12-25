@@ -13,7 +13,7 @@ import { IntelView } from "@/components/intel-view";
 import { RouterFw } from "@/components/router-fw";
 import { NetWatch } from "@/components/net-watch";
 import { AttackAnalysis } from "@/sec/attack";
-import { EntitySheet, RiskChip } from "@/sec/entity";
+import { EntitySheet, NEED, NeedChip, type Need } from "@/sec/entity";
 import { DrillView } from "@/sec/drill";
 import { DevicesView } from "@/sec/devices";
 import { StoryView } from "@/sec/story";
@@ -33,7 +33,7 @@ const readTab = (): Tab => { const h = location.hash.slice(1).split("/")[0]; ret
 interface Auth { paired: boolean; device: { name: string } | null; app_port: number }
 interface Part { key: string; label: string; ok: boolean; text: string; at?: number | null }
 interface Overview {
-  now: number; parts: Part[]; alerts: { tab: Tab; text: string; word?: string; level?: "high" | "mid" | "low"; why?: string | null; key?: string }[]; ips: number; decoy_ips: number; logins: number; shells: number; blocked: number | null;
+  now: number; parts: Part[]; alerts: { tab: Tab; text: string; need?: Need; word?: string; level?: "high" | "mid" | "low"; why?: string | null; key?: string }[]; ips: number; decoy_ips: number; logins: number; shells: number; blocked: number | null;
   commands: [string, number][]; who: Record<"batch" | "person" | "agent" | "hybrid" | "unknown", number>; last: { t: number; summary: string } | null;
 }
 
@@ -42,6 +42,32 @@ interface Overview {
 const HUB_PORT = /^[\d.]+$|^\[|^localhost$|\.local$/.test(location.hostname) ? 8443 : 9443;
 const appUrl = `https://${location.hostname}:${HUB_PORT}/`;
 setHub(appUrl);
+
+// 每一頁上次捲到哪裡（只記這次打開網站的期間）：換到別頁再回來，接著原本的地方看
+const seen: Partial<Record<Tab, number>> = {};
+let stopRestore = () => {};
+
+/** 換頁之後捲回上次的位置。那一頁的資料是換過去才讀的，高度夠了才捲得到，所以內容長出來的時候再試；
+ * 你自己動了畫面、或過了 4 秒，就不再動它。 */
+function restore(y: number) {
+  stopRestore();
+  scrollTo(0, 0);
+  if (!y) return;
+  const put = () => { if (document.documentElement.scrollHeight - innerHeight >= y - 2) scrollTo(0, y); };
+  const ro = new ResizeObserver(put);
+  const keys = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+  const end = () => {
+    ro.disconnect();
+    clearTimeout(timer);
+    keys.forEach((k) => removeEventListener(k, end));
+    stopRestore = () => {};
+  };
+  const timer = setTimeout(end, 4000);
+  keys.forEach((k) => addEventListener(k, end, { passive: true }));
+  ro.observe(document.body);
+  stopRestore = end;
+  requestAnimationFrame(put);
+}
 
 export function SecApp() {
   const [auth, setAuth] = useState<Auth | "down" | null>(null);
@@ -52,15 +78,20 @@ export function SecApp() {
     check();
     const onHash = () => {
       const next = readTab();
-      if (next !== shown.current) scrollTo(0, 0);  // 換頁才回到最上面；同一頁裡跳到某一件、按上一頁關掉面板，位置都不動
+      const moved = next !== shown.current;
       shown.current = next;
       setTab(next);
+      // 換頁：回到那一頁上次看到的地方（連到某一件、某一區的網址除外，那邊自己會捲過去）。
+      // 同一頁裡跳到某一件、按上一頁關掉面板，位置都不動
+      if (moved) restore(location.hash.includes("/") ? 0 : seen[next] ?? 0);
     };
+    const onScroll = () => { if (!document.querySelector('[role="dialog"]')) seen[shown.current] = scrollY; };  // 面板開著的時候，有些瀏覽器會把頁面固定在 0：那不算
     const onFocus = () => check(); // 從家庭中控登入完回來：自動進去
     addEventListener("hashchange", onHash);
+    addEventListener("scroll", onScroll, { passive: true });
     addEventListener("focus", onFocus);
     addEventListener("plughub:unpaired", check);
-    return () => { removeEventListener("hashchange", onHash); removeEventListener("focus", onFocus); removeEventListener("plughub:unpaired", check); };
+    return () => { removeEventListener("hashchange", onHash); removeEventListener("scroll", onScroll); removeEventListener("focus", onFocus); removeEventListener("plughub:unpaired", check); };
   }, [check]);
   if (!auth) return null;
   if (auth === "down" || !auth.paired) {
@@ -85,7 +116,7 @@ export function SecApp() {
           <a href={appUrl} className="ml-auto flex items-center gap-1 py-3 text-sm text-muted-foreground hover:text-foreground lg:order-last">家庭中控<ArrowUpRight className="size-4" aria-hidden /></a>
           <nav className="-mx-2 grid w-[calc(100%+1rem)] grid-cols-8 lg:mx-0 lg:flex lg:w-auto lg:gap-1" aria-label="頁面">
             {TABS.map(([t, label, short, I]) => (
-              <a key={t} href={`#${t}`} aria-current={tab === t ? "page" : undefined}
+              <a key={t} href={`#${t}`} aria-current={tab === t ? "page" : undefined} onClick={() => { if (tab === t) { stopRestore(); scrollTo({ top: 0, behavior: "smooth" }); } }}
                 className={cn("flex flex-col items-center gap-1 border-b-2 py-2 text-xs whitespace-nowrap lg:flex-row lg:gap-1.5 lg:px-2 lg:py-3 lg:text-sm xl:px-3", tab === t ? "border-primary font-semibold" : "border-transparent text-muted-foreground hover:text-foreground")}>
                 <I className="size-5 lg:size-4" aria-hidden /><span className="lg:hidden" aria-hidden>{short}</span><span className="max-lg:sr-only">{label}</span>
               </a>
@@ -99,9 +130,9 @@ export function SecApp() {
         <EntitySheet />
         {tab === "intel" && (
           <div className="space-y-5">
-            <AttackAnalysis /><IntelView /><AttackNotes />
-            <Fold label="敲家裡 App 的人" hint="誘餌以外，直接來找家庭中控的：從哪裡來、在找什麼、是誰"><OutsideView /></Fold>
-            <Fold label="App 的陷阱、慢慢偵察" hint="掉進假網站的、好幾個星期一點一點試的"><div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0"><TrapView /><ReconView /></div></Fold>
+            <AttackAnalysis /><IntelView />
+            <Fold label="敲家裡 App 的人" hint="誘餌以外，直接來找家庭中控的：Claude 每週的筆記、從哪裡來、在找什麼"><div className="space-y-4"><AttackNotes /><OutsideView /></div></Fold>
+            <Fold label="App 的誘餌、慢慢偵察" hint="直接敲 IP、被送進假登入頁的；好幾個星期一點一點試的"><div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0"><TrapView /><ReconView /></div></Fold>
           </div>
         )}
         {tab === "fw" && <RouterFw />}
@@ -146,30 +177,32 @@ function Home() {
   }, []);
   if (!d) return err ? <p className="text-muted-foreground">讀不到資料，等一下會再試。</p> : <div className="h-48 animate-pulse rounded-xl bg-muted" />;
   const bad = d.parts.filter((p) => !p.ok);
-  const calm = !bad.length && !d.alerts.length;
-  const ask = decideCount(guard.s);  // 在等你回答的（事件頁最上面「要你決定」）：有的話這裡不能說「不用做什麼」
+  const ask = decideCount(guard.s);  // 在等你回答的（事件頁最上面「要處理」）
+  // 三級說法：有要處理的才用黃色；只有「看一下」的還是綠色（沒有人進來，有空看一眼就好）
+  const need = (a: Overview["alerts"][number]): Need => a.need ?? "look";
+  const dos = d.alerts.filter((a) => need(a) === "do").length + bad.length + ask;
+  const looks = d.alerts.filter((a) => need(a) === "look").length;
+  const head = dos ? (dos === ask ? `沒有人闖進來，有 ${ask} 件${NEED.do}` : `有 ${dos} 件${NEED.do}`) : looks ? `沒有${NEED.do}的，有 ${looks} 件${NEED.look}就好` : `現在沒事，${NEED.none}`;
   return (
     <div className="space-y-5">
-      <section className={cn("rounded-xl border px-4 py-4 sm:p-5", calm ? "border-emerald-600/40 bg-emerald-50 dark:bg-emerald-500/10" : "border-amber-500/50 bg-amber-50 dark:bg-amber-500/10")}>
+      <section className={cn("rounded-xl border px-4 py-4 sm:p-5", dos ? "border-amber-500/50 bg-amber-50 dark:bg-amber-500/10" : "border-emerald-600/40 bg-emerald-50 dark:bg-emerald-500/10")}>
         <h1 className="flex items-center gap-2 text-xl font-bold">
-          {calm ? <ShieldCheck className="size-6 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden /> : <TriangleAlert className="size-6 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />}
-          {!calm ? "有事情可以看一下" : ask ? `沒有人闖進來，有 ${ask} 件要你決定` : "現在沒事，不用做什麼"}
+          {dos ? <TriangleAlert className="size-6 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden /> : <ShieldCheck className="size-6 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />}
+          {head}
         </h1>
-        {calm ? (
-          <p className="mt-1 text-sm text-muted-foreground">
-            {ask ? <a href="#story" className="text-foreground underline decoration-dotted underline-offset-4">到「事件」回答</a> : "外面一直有人在敲門和試密碼，那是平常的；他們碰到的是誘餌，不是你家。"}
-          </p>
+        {dos + looks === 0 ? (
+          <p className="mt-1 text-sm text-muted-foreground">外面一直有人在敲門和試密碼，那是平常的；他們碰到的是誘餌，不是你家。</p>
         ) : (
-          <ul className="mt-2 space-y-1.5">
+          <ul className="mt-2.5 space-y-2">
+            {ask > 0 && <li className="flex flex-wrap items-baseline gap-x-2"><NeedChip need="do" /><a href="#story" className="underline decoration-dotted underline-offset-4">有 {ask} 個問題在等你回答</a></li>}
+            {bad.map((p) => <li key={p.key} className="flex flex-wrap items-baseline gap-x-2"><NeedChip need="do" /><span>{p.label}：{p.text}</span></li>)}
             {d.alerts.map((a) => (
               <li key={a.text} className="flex flex-wrap items-baseline gap-x-2">
-                {a.word && <RiskChip word={a.word} level={a.level} />}
-                <a href={a.key ? `#story/${encodeURIComponent(a.key)}` : `#${a.tab}`} className="underline decoration-dotted underline-offset-4">{a.text}</a>
+                <NeedChip need={need(a)} />
+                <a href={a.key ? `#story/${encodeURIComponent(a.key)}` : `#${a.tab}`} className="min-w-0 break-words underline decoration-dotted underline-offset-4">{a.text}</a>
                 {a.why && <span className="basis-full text-sm text-muted-foreground sm:basis-auto">{a.why}</span>}
               </li>
             ))}
-            {bad.map((p) => <li key={p.key}>{p.label}：{p.text}</li>)}
-            {ask > 0 && <li><a href="#story" className="underline decoration-dotted underline-offset-4">另外有 {ask} 件要你決定</a></li>}
           </ul>
         )}
       </section>
@@ -189,13 +222,13 @@ function Home() {
         <details className="group overflow-hidden rounded-xl border bg-card lg:col-start-2 lg:row-start-2" open={bad.length > 0 || undefined}>
           <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-muted/60 sm:px-5 [&::-webkit-details-marker]:hidden">
             <span className={cn("size-2.5 shrink-0 rounded-full", bad.length ? "bg-amber-600" : "bg-emerald-600")} aria-hidden />
-            <span className="min-w-0 flex-1 font-semibold">{bad.length ? `${bad.length} 個部分要看一下` : `${d.parts.length} 個部分都在跑`}</span>
+            <span className="min-w-0 flex-1 font-semibold">{bad.length ? `${bad.length} 個部分${NEED.do}` : `${d.parts.length} 個部分都在跑`}</span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
           </summary>
           <ul className="divide-y border-t">
             {d.parts.map((p) => (
               <li key={p.key} className="flex items-center gap-3 px-4 py-3 text-sm sm:px-5">
-                <span className={cn("size-2.5 shrink-0 rounded-full", p.ok ? "bg-emerald-600" : "bg-amber-600")} aria-label={p.ok ? "正常" : "要看一下"} role="img" />
+                <span className={cn("size-2.5 shrink-0 rounded-full", p.ok ? "bg-emerald-600" : "bg-amber-600")} aria-label={p.ok ? "正常" : NEED.do} role="img" />
                 <span className="min-w-0 flex-1"><span className="block font-medium">{p.label}</span><span className="text-muted-foreground">{p.text}</span></span>
                 {p.at && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{hhmm(p.at)}</span>}
               </li>

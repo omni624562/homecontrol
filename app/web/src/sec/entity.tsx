@@ -33,7 +33,18 @@ const useTarget = () => useSyncExternalStore((f) => { subs.add(f); return () => 
 
 export interface Risk { score: number; level: "high" | "mid" | "low" | "info"; word: string; why: { pts: number; text: string }[] }
 export interface Tech { id: string; stage: number; text: string; n: number; eg?: string }
-export interface StoryRef { key: string; who: string; title: string; open: boolean; last: number; word: string; score: number; n_ips?: number }
+export interface StoryRef { key: string; who: string; title: string; open: boolean; need?: Need; last: number; word: string; score: number; n_ips?: number }
+
+// 要不要你動手：整個資安中心只用這三句（後端 sechub/story.py 的 NEED）。
+// 要處理＝只有你能回答或動手；看一下＝沒有進來，有空看一眼就好；不用處理＝記錄用
+export type Need = "do" | "look" | "none";
+export const NEED: Record<Need, string> = { do: "要處理", look: "看一下", none: "不用處理" };
+const NEED_TONE: Record<Need, string> = {
+  do: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200", look: "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200", none: "bg-muted text-muted-foreground",
+};
+export function NeedChip({ need }: { need: Need }) {
+  return <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap", NEED_TONE[need])}>{NEED[need]}</span>;
+}
 
 const RISK: Record<Risk["level"], string> = {
   high: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200", mid: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
@@ -143,7 +154,7 @@ function Stories({ list, go }: { list: StoryRef[]; go: (hash: string) => void })
         <li key={s.key}>
           <button type="button" onClick={() => go(`#story/${encodeURIComponent(s.key)}`)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/60">
             <RiskChip word={s.word} />
-            <span className="min-w-0 flex-1"><span className="block break-words">{s.title}</span><span className="block text-xs text-muted-foreground">{hhmm(s.last)}{s.open ? "・要看一下" : "・不用處理"}</span></span>
+            <span className="min-w-0 flex-1"><span className="block break-words">{s.title}</span><span className="block text-xs text-muted-foreground">{hhmm(s.last)}・{NEED[s.need ?? (s.open ? "look" : "none")]}</span></span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           </button>
         </li>

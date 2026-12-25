@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .attacker import CLOUD, RESEARCH, source_tag  # noqa: F401  搬到 attacker.py（資安中心也要用，它的映像檔裡沒有這個檔案）；這裡留著原本的名字
+from .secai import NAMING
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,7 +66,7 @@ _CAT_WEB = ("/wp-", "/wordpress", "/.env", "/.git", "/.aws", "/.ssh", "/phpmyadm
 # 來源是誰：公開的資安研究掃描、雲端主機（名稱小寫比對）
 KIND_TEXT = {"bait": "踩到誘餌網址", "unknown": "沒有通行證", "probe": "亂猜網址", "denied": "裝置沒被核准", "passkey": "指紋驗證失敗", "proof": "不是原本的瀏覽器",
              "code": "驗證碼不對", "link": "連結無效", "ban": "封鎖", "login": "按指紋登入",
-             "trap": "掉進陷阱", "peek": "沒登入想拿 App 內部程式", "trip": "碰了絆線", "cred": "在陷阱裡試帳號密碼", "canary": "拿陷阱的假密碼回來用"}
+             "trap": "進了 App 的誘餌", "peek": "沒登入想拿 App 內部程式", "trip": "碰了絆線", "cred": "在 App 的誘餌裡試帳號密碼", "canary": "拿誘餌的假密碼回來用"}
 
 
 JUDGE_SYSTEM = """你是家用伺服器（家庭中控）的資安助手。使用者的伺服器剛擋下外面來的可疑連線，下面是最近的紀錄（JSON）。
@@ -172,7 +173,7 @@ async def judge(assistant: Any, log: list[dict[str, Any]], info: dict[str, Any] 
     client = anthropic.AsyncAnthropic(api_key=assistant._secrets().get("anthropic_api_key"), timeout=30.0,
                                       base_url=assistant._secrets().get("anthropic_base_url") or None)
     # 新模型會先想一下：token 給夠、effort 設低，不然全花在想、沒有字回來
-    msg = await client.messages.create(model=st["model"], max_tokens=2000, output_config={"effort": "low"}, system=JUDGE_SYSTEM,
+    msg = await client.messages.create(model=st["model"], max_tokens=2000, output_config={"effort": "low"}, system=JUDGE_SYSTEM + NAMING,
                                        messages=[{"role": "user", "content": "最近的紀錄（舊到新）：\n" + json.dumps(rows, ensure_ascii=False)}])
     usd = assistant._track(st["model"], msg.usage)
     text = " ".join("".join(b.text for b in msg.content if b.type == "text").split())[:300]

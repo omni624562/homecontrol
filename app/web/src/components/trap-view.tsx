@@ -55,9 +55,9 @@ export function TrapView() {
   const bad = d.groups.filter((g) => !g.research);
   const research = d.groups.length - bad.length;
   return (
-    <SCard icon={Fish} title="陷阱">
+    <SCard icon={Fish} title="App 的誘餌">
       <div className="px-4 py-3 text-sm sm:px-5">
-        {d.week ? <>最近 7 天 <b>{d.week}</b> 次、<b>{d.ips}</b> 個來源掉進假網站・發出 {d.given} 組有記號的假密碼</> : d.groups.length ? <>最近 7 天沒有人掉進來。<span className="text-muted-foreground">下面是以前的（{day(d.since)} 開始設陷阱）。</span></> : `${day(d.since)} 開始設陷阱，還沒有人掉進來。`}
+        {d.week ? <>最近 7 天 <b>{d.week}</b> 次、<b>{d.ips}</b> 個來源進了 App 的誘餌・發出 {d.given} 組有記號的假密碼</> : d.groups.length ? <>最近 7 天沒有人進來。<span className="text-muted-foreground">下面是以前的（{day(d.since)} 開始放誘餌）。</span></> : `${day(d.since)} 開始放誘餌，還沒有人進來。`}
       </div>
 
       {d.canary.length > 0 && (
@@ -129,7 +129,7 @@ export function TrapView() {
           </ul>
         </details>
       )}
-      <WhatIs><p>從外面直接敲家裡 IP 的（不是用家裡網址）一定不是家人：他們看到的是假的 VPN、路由器登入頁和假設定檔，真的 App 完全看不到。假設定檔裡的密碼每次都不一樣，有人拿回來用就知道是誰給的。攻擊叫我們去下載的位址只記下來，不會去連。亂猜網址的回應會慢慢給，拖住掃描程式。檢舉信要你自己看過再寄。</p></WhatIs>
+      <WhatIs><p>從外面直接敲家裡 IP 的（不是用家裡網址）一定不是家人：他們看到的是 App 的誘餌：假的 VPN、路由器登入頁和假設定檔，真的 App 完全看不到。假設定檔裡的密碼每次都不一樣，有人拿回來用就知道是誰給的。攻擊叫我們去下載的位址只記下來，不會去連。亂猜網址的回應會慢慢給，拖住掃描程式。檢舉信要你自己看過再寄。</p></WhatIs>
     </SCard>
   );
 }

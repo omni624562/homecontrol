@@ -89,7 +89,7 @@ def classify(events: list[dict[str, Any]], shared: set[str] = frozenset()) -> di
         even = f"，間隔很固定（大約每 {statistics.median(lg):.1f} 秒）" if lcv is not None and lcv < 0.35 else ""
         batch.append(f"試了 {len(logins)} 次密碼{even}")
     if shells >= 3 and not steps:
-        batch.append(f"進到假系統 {shells} 次都沒打指令，繼續猜密碼")
+        batch.append(f"進到誘餌裡面 {shells} 次都沒打指令，繼續猜密碼")
     norm = [_norm(t) for t in texts]
     same = sum(1 for n in norm if n in shared) / len(norm) if norm else 0
     again = 1 - len(set(norm)) / len(norm) if norm else 0

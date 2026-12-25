@@ -37,7 +37,7 @@ def test_real_verdict_blocks_recorded_source_only(tmp_path, monkeypatch):
 
     w.on_real = on_real
     # 內容裡有攻擊者寫的另一個 IP：不能拿來封
-    w.add("trap", "k1", "有人拿陷阱裡的假密碼回來用", "45.61.187.99 叫了 /x?ip=8.8.8.8", src="45.61.187.99")
+    w.add("trap", "k1", "有人拿誘餌裡的假密碼回來用", "45.61.187.99 叫了 /x?ip=8.8.8.8", src="45.61.187.99")
     w.add("host", "k2", "樹莓派多開了埠", "tcp 1234，跟 9.9.9.9 無關")  # 沒有來源：不會叫
     asyncio.run(w._ai())
     asyncio.run(w._ai())
@@ -91,13 +91,13 @@ def test_daily_only_records_when_unusual(tmp_path, monkeypatch):
 def test_daily_skips_records_family_already_cleared(tmp_path, monkeypatch):
     w = _sw(tmp_path, monkeypatch)
     w.add("host", "p1", "樹莓派多開了埠", "tcp 10871 本機")
-    w.add("trap", "t1", "有人掉進陷阱", "試了 /admin", src="45.61.187.99")
+    w.add("trap", "t1", "有人進了 App 的誘餌", "試了 /admin", src="45.61.187.99")
     w.add("host", "p2", "樹莓派多開了埠", "tcp 4173 本機")
     w.s["findings"][0]["mark"] = {"v": "false", "by": "user", "t": 1}
     w.s["findings"][1]["mark"] = {"v": "real", "by": "user", "t": 1}
     w.s["findings"][2]["mark"] = {"v": "drill", "by": "user", "t": 1}
     got = w.daily_records(__import__("time").time())
-    assert [r["title"] for r in got] == ["有人掉進陷阱"] and got[0]["family_says"] == "real"
+    assert [r["title"] for r in got] == ["有人進了 App 的誘餌"] and got[0]["family_says"] == "real"
     assert "家人標成誤報或演練的已經先拿掉" in secai.DAILY_SYSTEM
     assert __import__("re").fullmatch(r"\d\d/\d\d \d\d:\d\d", got[0]["when"])  # 跨兩天：要有日期
     assert "寫出日期和時間" in secai.DAILY_SYSTEM

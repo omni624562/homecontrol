@@ -43,6 +43,7 @@ def test_only_decoy_closes_itself():
 def test_unexplained_attack_stays_open():
     m, = st.build(src(findings=[ips()]), [], NOW)
     assert m["open"] and m["level"] == "mid"
+    assert m["need"] == "look" and "看一下經過就好" in m["result"]  # 沒有進來、也不是打你家有的設備：看一眼就好，不用動手
     old = src(findings=[ips()], decoy={BAD: visitor(NOW - 9 * 86400, NOW - 8 * 86400, logins=9)})  # 誘餌是上星期的事：不算同一次
     assert st.aimed_at_decoy(old["findings"][0], old) is None
 
@@ -183,6 +184,9 @@ def test_overview_is_quiet_after_closing(live):
     now = time.time()
     live.habits.s["events"] = [{"id": "a", "t": round(now - 100), "what": "site", "names": ["NAS"], "macs": ["x"], "site": "ntp.org"}]
     c = client(live)
+    al = c.get("/api/overview").json()["alerts"]
+    assert al and all(a["need"] in ("do", "look") for a in al)  # 每一則都標三級說法的其中一級
+    assert [a["need"] for a in al] == sorted((a["need"] for a in al), key=lambda n: n != "do")  # 要處理的排前面
     for m in c.get("/api/stories").json()["stories"]:
         if m["open"]:
             c.post("/api/stories/close", json={"key": m["key"], "on": True})

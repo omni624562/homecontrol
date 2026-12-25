@@ -7,7 +7,7 @@ import { Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Card } from "@/sec/card";
-import { Dev } from "@/sec/entity";
+import { Dev, NEED, type Need } from "@/sec/entity";
 import { hhmm } from "@/sec/time";
 
 // 資安中心 →「家裡的裝置」→ 電腦和 Jetson（後端 sechub/machines.py）：每台自己回報，這裡沒有能登入它們的鑰匙
@@ -25,6 +25,7 @@ interface Data { machines: Machine[] }
 interface Added extends Data { file: string; text: string }
 
 const isOpen = (e: Ev) => e.level !== "low" && !e.ok && !e.gone;
+const needOf = (t: Tip): Need => (t.level === "high" ? "do" : t.level === "mid" ? "look" : "none");  // 健檢的三級，跟整個資安中心同一套說法
 const cmd = (os: Os, what: string) => (os === "windows" ? `powershell -ExecutionPolicy Bypass -File "$HOME\\Downloads\\homesec.ps1" ${what}` : `python3 homesec.py ${what}`);
 
 /** 一眼看的幾件事：[說法, 好不好]。沒讀到的不列。 */
@@ -49,7 +50,7 @@ function TipRow({ m, t, busy, post }: { m: Machine; t: Tip; busy: boolean; post:
         <summary className="flex cursor-pointer list-none items-center gap-2 py-2.5 pr-4 sm:pr-5 pl-10 text-sm hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
           <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/t:rotate-90" aria-hidden />
           <span className={cn("min-w-0 flex-1 break-words", t.level !== "low" && "font-medium")}>{t.title}</span>
-          {t.level === "low" && <span className="shrink-0 text-xs text-muted-foreground">不急</span>}
+          <span className={cn("shrink-0 text-xs", t.level === "high" ? "font-semibold text-amber-800 dark:text-amber-300" : "text-muted-foreground")}>{NEED[needOf(t)]}</span>
         </summary>
         <div className="space-y-2 pr-4 sm:pr-5 pb-4 pl-16 text-sm leading-relaxed">
           <p className="text-muted-foreground">{t.why}</p>
@@ -75,7 +76,7 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
     <li>
       <details className="group/m">
         <summary className="flex cursor-pointer list-none items-start gap-3 px-4 sm:px-5 py-3 hover:bg-muted/60 [&::-webkit-details-marker]:hidden">
-          <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", bad ? "bg-amber-600" : "bg-emerald-600")} role="img" aria-label={bad ? "要看一下" : "正常"} />
+          <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", bad ? "bg-amber-600" : "bg-emerald-600")} role="img" aria-label={bad ? NEED.look : "正常"} />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline gap-2"><Dev name={m.name} className="min-w-0 truncate font-medium" /><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground max-sm:invisible">{f.ver}</span><span className="shrink-0 text-xs tabular-nums text-muted-foreground">{m.at ? hhmm(m.at) : "還沒回報"}</span></span>
             <span className="block text-sm">
@@ -110,7 +111,7 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
       )}
       {tips.length > 0 && (
         <div className="border-t">
-          <h3 className="pt-3 pr-4 sm:pr-5 pb-1 pl-10 text-sm font-semibold">健檢：{tips.some((t) => t.level !== "low") ? `${tips.filter((t) => t.level !== "low").length} 件建議改` : ""}{tips.some((t) => t.level !== "low") && tips.some((t) => t.level === "low") ? "、" : ""}{tips.some((t) => t.level === "low") ? `${tips.filter((t) => t.level === "low").length} 件不急` : ""}</h3>
+          <h3 className="pt-3 pr-4 sm:pr-5 pb-1 pl-10 text-sm font-semibold">健檢：{(["do", "look", "none"] as Need[]).map((k) => [k, tips.filter((t) => needOf(t) === k).length] as const).filter(([, n]) => n).map(([k, n]) => `${n} 件${NEED[k]}`).join("、")}</h3>
           <ul>{tips.map((t) => <TipRow key={t.id} m={m} t={t} busy={busy} post={post} />)}</ul>
         </div>
       )}

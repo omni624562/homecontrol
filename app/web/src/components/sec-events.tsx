@@ -23,7 +23,7 @@ const SEV_UI: Record<Sev, [string, string]> = {
 };
 const ADVICE: Record<string, string> = {
   daily: "Claude 把過去 24 小時合起來看覺得不尋常。看下面的紀錄確認；拿不定主意就找 Claude 一起查。",
-  trap: "對方在假的登入頁裡，碰不到真的 App。有用到假密碼的話，可以到「陷阱與偵察」寫檢舉信。",
+  trap: "對方在 App 的誘餌（假的登入頁）裡，碰不到真的 App。有用到假密碼的話，可以到「攻擊情報」最下面的「App 的誘餌」寫檢舉信。",
   tripwire: "正常使用不會碰到絆線。是家裡的裝置的話，先看是哪一台、最近裝了什麼。",
   host: "系統更新、App 更新、Claude 開的埠會自動認出來，不會出現在這裡。這一筆沒人預告過：想不起來是誰做的，就當成有人闖進來，先拔掉樹莓派的網路線，再找 Claude 一起查。",
   night_in: "先看錄影確認是誰。不認得的話，檢查門鎖和其他攝影機。",
@@ -33,12 +33,12 @@ const ADVICE: Record<string, string> = {
   cve: "把這台裝置更新到最新版就會補好。",
   callout: "被擋上網的裝置突然一直往外連：看是哪一台，需要的話先拔掉。",
   router: "路由器擋下的（AiProtection）對方沒連上，同一台一直出現、或寫著挖礦的，要檢查那台裝置裝了什麼。有人登入路由器的：是你就標「我做的」，不是你就馬上改路由器密碼。",
-  campaign: "這是 Claude 從整週的紀錄整理出來的：有一夥人在打家裡有的型號。照建議更新那台裝置；詳細在 外面的人 → 看詳細 → 攻擊者筆記。",
+  campaign: "這是 Claude 從整週的紀錄整理出來的：有一夥人在打家裡有的型號。照建議更新那台裝置；詳細在「攻擊情報」→「敲家裡 App 的人」→ 攻擊者筆記。",
   ports: "用不到的話，在那台裝置上關掉，或只讓特定電腦連。",
 };
-const AI_UI = { real: "要注意", false: "應該是誤報", unsure: "不確定" } as const;
+const AI_UI = { real: "像真的", false: "應該是誤報", unsure: "不確定" } as const;  // Claude 看這一筆是真是假（不是「要不要處理」那三級）
 type Filter = "todo" | "real" | "done" | "all";
-const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的", "real"] : f.mark?.v === "false" ? ["誤報", "done"] : f.mark?.v === "mine" ? ["是我做的", "done"] : f.mark?.v === "drill" ? ["演習", "done"] : f.bg ? ["原本就這樣", "done"] : f.kind === "daily" || (f.sev || SEV[f.kind] || "low") === "low" ? ["記錄", "done"] : ["待處理", "todo"]);
+const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的", "real"] : f.mark?.v === "false" ? ["誤報", "done"] : f.mark?.v === "mine" ? ["是我做的", "done"] : f.mark?.v === "drill" ? ["演習", "done"] : f.bg ? ["原本就這樣", "done"] : f.kind === "daily" || (f.sev || SEV[f.kind] || "low") === "low" ? ["記錄", "done"] : ["要處理", "todo"]);
 const keyOf = (f: Finding) => `${f.t}|${f.title}`;
 
 export function SecEvents() {
@@ -75,7 +75,7 @@ export function SecEvents() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="要看哪些事件">
-        {([["todo", "待處理"], ["real", "真的"], ["done", "不用處理"], ["all", "全部"]] as [Filter, string][]).map(([k, t]) => (
+        {([["todo", "要處理"], ["real", "真的"], ["done", "不用處理"], ["all", "全部"]] as [Filter, string][]).map(([k, t]) => (
           <button key={k} type="button" aria-pressed={filter === k} onClick={() => { setFilter(k); setSel(null); }}
             className={cn("rounded-full border px-3 py-1.5 text-sm", filter === k ? "border-foreground bg-foreground font-semibold text-background" : "text-muted-foreground hover:bg-muted")}>
             {t} {count(k)}
@@ -83,7 +83,7 @@ export function SecEvents() {
         ))}
       </div>
       {list.length === 0 ? (
-        <p className="rounded-xl border bg-card px-4 py-6 text-center text-sm text-muted-foreground">{filter === "todo" ? "沒有待處理的事件。" : "這一類沒有事件。"}</p>
+        <p className="rounded-xl border bg-card px-4 py-6 text-center text-sm text-muted-foreground">{filter === "todo" ? "沒有要處理的事件。" : "這一類沒有事件。"}</p>
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[2fr_3fr]">
           <ol className="min-w-0 overflow-hidden rounded-xl border bg-card">

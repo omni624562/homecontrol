@@ -242,7 +242,7 @@ def _learned(ip: str, fp: str | None, path: str | None, what: str) -> None:
 
 def _trap_record(e: dict[str, Any], ua: str | None) -> None:
     evidence.trap(e, ua)
-    _learned(e["ip"], e.get("fp"), e.get("path"), " 在陷阱裡叫了")
+    _learned(e["ip"], e.get("fp"), e.get("path"), " 在 App 的誘餌裡叫了")
 
 
 guard.on_event = _on_guard_event
@@ -1844,7 +1844,7 @@ async def trap_report(ip: str) -> dict[str, Any]:
     try:
         return trap.report(ip, guard.info.get(ip))
     except KeyError:
-        raise HTTPException(404, "陷阱裡沒有這個來源") from None
+        raise HTTPException(404, "App 的誘餌裡沒有這個來源") from None
 
 
 @app.post("/api/guard/mine")

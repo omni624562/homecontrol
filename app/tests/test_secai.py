@@ -173,7 +173,7 @@ def test_context_sent_with_record(watch, monkeypatch):
     watch.s["findings"][0]["mark"] = {"v": "false", "by": "user", "t": 1}
     watch.s["findings"][0]["ai"] = {"v": "real", "text": "x"}
     watch.s["findings"][0]["t"] -= 100
-    watch.add("trap", "k2", "有人拿陷阱裡的假密碼回來用", "5.5.5.5 用了假密碼，連 9.9.9.9")
+    watch.add("trap", "k2", "有人拿誘餌裡的假密碼回來用", "5.5.5.5 用了假密碼，連 9.9.9.9")
     asked = []
     monkeypatch.setattr(watch, "ai_context", lambda ips: asked.append(ips) or [{"ip": "5.5.5.5", "network": "Evil Net", "days": 4, "home": "9.9.9.9"}])
     FakeClient.reply = {"verdict": "real", "text": "同一夥人"}

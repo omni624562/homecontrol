@@ -105,8 +105,8 @@ export function AttackNotes() {
       <div>
         <div className="px-4 py-3 text-sm leading-relaxed sm:px-5">
           {active.length ? <p className="max-w-3xl">{d.summary || `有 ${active.length} 個行動還在來。`}</p> :
-            d.at ? <p><b>最近沒有人直接來敲家裡的 App。</b><span className="text-muted-foreground">它只開給台灣的 IP；誘餌抓到的在上面「攻擊情報」。</span></p> :
-              <p className="text-muted-foreground">Claude 每週會讀一次外面來的紀錄，把它們分成一個個攻擊行動記在這裡。要先在下面「安全的設定」打開「請 Claude 看」。</p>}
+            d.at ? <p><b>最近沒有人直接來敲家裡的 App。</b><span className="text-muted-foreground">它只開給台灣的 IP；誘餌抓到的在這一頁上面。</span></p> :
+              <p className="text-muted-foreground">Claude 每週會讀一次外面來的紀錄，把它們分成一個個攻擊行動記在這裡。要先到「事件」最下面的「安全巡查的設定」打開「請 Claude 看」。</p>}
         </div>
         {d.error && <p className="border-t px-4 py-2 text-sm text-red-700 dark:text-red-400 sm:px-5">上次更新失敗：{d.error}</p>}
         {active.length > 0 && <More items={active} render={row} className="border-t" />}
