@@ -289,7 +289,7 @@ function AskCard() {
           <SRow wrap label="每月上限" hint="到了就先停用到下個月；家裡 Wi-Fi 上的人都能用，建議設上限">
             <Select value={String(+st.cap)} onValueChange={(v) => setA({ cap: +v }, "已更新上限")}>
               <SelectTrigger className="w-56 bg-background" aria-label="每月上限"><SelectValue /></SelectTrigger>
-              <SelectContent>{[1, 3, 5, 10, 20, 50, 0].map((c) => <SelectItem key={c} value={String(c)}>{c ? `US$${c}（約 NT$${c * 32}）` : "不限"}</SelectItem>)}</SelectContent>
+              <SelectContent>{[1, 3, 5, 10, 20, 50, 0].map((c) => <SelectItem key={c} value={String(c)}>{c ? `US$${c}（約 NT$${(c * 32).toLocaleString("en-US")}）` : "不限"}</SelectItem>)}</SelectContent>
             </Select>
           </SRow>
           <SRow label="API 金鑰" hint="只存在樹莓派上">

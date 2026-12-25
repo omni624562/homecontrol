@@ -582,6 +582,6 @@ function DayNight({ z, big }: { z: Zone; big?: boolean }) {
     <div className={cn("flex flex-1 flex-col items-center gap-0.5 rounded-xl border p-2.5 text-sm", ok ? "border-emerald-500/60 font-semibold text-emerald-700 dark:text-emerald-300" : "text-muted-foreground")}>
       <I className="size-5" />{text}<span className="text-xs">{ok ? "✓ 記好了" : "還沒記"}</span>
     </div>
-  ) : <Chip tone={ok ? "ok" : "hot"}><I className="size-3" />{text} {ok ? "✓" : "✗"}</Chip>;
+  ) : <Chip tone={ok ? "ok" : "hot"}><I className="size-3" />{text}{ok ? "記好了" : "還沒記"}</Chip>;
   return <span className={cn("inline-flex gap-1.5", big && "flex w-full gap-2")}>{cell(!!z.day, Sun, "白天")}{cell(!!z.night, Moon, "晚上")}</span>;
 }

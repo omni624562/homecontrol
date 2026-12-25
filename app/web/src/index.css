@@ -461,11 +461,6 @@ html[data-look="tech"].dark .tech-dot {
   box-shadow: 0 0 8px currentColor;
 }
 
-/* 首頁右欄已經有「問家裡」時，標題列那顆就不用了 */
-html[data-ask-panel="1"] .ask-head {
-  display: none;
-}
-
 /* 科技感：外框和標題列用主題的底色（看得到格線），選單的目前頁左邊一條亮線 */
 html[data-look="tech"] .shell-root {
   background: transparent;

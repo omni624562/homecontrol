@@ -50,7 +50,7 @@ export function nextPickup(g: { next: { date: string; off?: string }[]; usual?: 
 }
 
 // 分鐘數：「45 分鐘」「3 小時 20 分」
-export const fmtMin = (m: number) => (m < 60 ? `${Math.round(m)} 分鐘` : `${Math.floor(m / 60)} 小時${Math.round(m % 60) ? ` ${Math.round(m % 60)} 分` : ""}`);
+export const fmtMin = (m: number) => (m < 60 ? `${Math.round(m)} 分鐘` : m >= 6000 ? `${Math.round(m / 60).toLocaleString("en-US")} 小時` : `${Math.floor(m / 60)} 小時${Math.round(m % 60) ? ` ${Math.round(m % 60)} 分` : ""}`);
 
 // 公車預估到站：秒 → 「進站中」「4 分」；負的是狀態
 export function busEta(sec: number | null): string {

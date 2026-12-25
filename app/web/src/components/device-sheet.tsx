@@ -291,7 +291,7 @@ function DeviceBody({ p }: { p: Plug }) {
       ) : p.protect === "lock" ? (
         <div className="flex items-center gap-3 rounded-2xl border bg-muted/50 p-4">
           <Lock className="size-5 shrink-0 text-muted-foreground" />
-          <div className="text-sm leading-relaxed">已鎖定：App、Google Home、情境、排程都不能開關。要開關請先把下面的「防呆」改掉。</div>
+          <div className="text-sm leading-relaxed">已鎖定：App、Google Home、情境、排程都不能開關。要開關請先把下面的「防誤按」改掉。</div>
         </div>
       ) : null}
 
@@ -380,9 +380,9 @@ function DeviceBody({ p }: { p: Plug }) {
             </Select>
           </div>
           <div className="space-y-1">
-            <div className="text-sm font-medium">防呆</div>
+            <div className="text-sm font-medium">防誤按</div>
             <Select value={protect || "none"} onValueChange={(v) => { const k = (v === "none" ? "" : v) as Protect; setProtect(k); patch({ protect: k }); }}>
-              <SelectTrigger className="w-full bg-background" aria-label="防呆"><SelectValue>{PROTECT.find(([k]) => k === protect)?.[1]}</SelectValue></SelectTrigger>
+              <SelectTrigger className="w-full bg-background" aria-label="防誤按"><SelectValue>{PROTECT.find(([k]) => k === protect)?.[1]}</SelectValue></SelectTrigger>
               <SelectContent>
                 {PROTECT.map(([k, label, desc]) => (
                   <SelectItem key={k || "none"} value={k || "none"} textValue={label}>

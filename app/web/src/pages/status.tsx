@@ -126,7 +126,7 @@ function useStatusCards() {
   const hostRows: Row[] = [
     ["樹莓派", !w ? "…" : piBad.length ? `${piBad[0].label}：${piBad[0].detail}` : [temp(pi), disk(pi)].filter(Boolean).join("・") || "正常", piBad.length ? "warn" : undefined],
     ["Jetson", !vis || !rec ? "…" : !jOk ? "錄影或影像辨識連不上" : notOk(js).length ? `${notOk(js)[0].label}：${notOk(js)[0].detail}` : [temp(js), rec.disk ? `錄影硬碟剩 ${Math.round(rec.disk.free_gb)} GB` : null].filter(Boolean).join("・") || "正常", (vis && rec && !jOk) || notOk(js).length ? "warn" : undefined],
-    ["備份", !b?.configured ? "沒有設定" : b.ok === false ? "上次失敗" : b.latest ? `每天・最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "").slice(0, 10)}` : "還沒有", b?.ok === false || !b?.configured ? "warn" : undefined],
+    ["備份", !b?.configured ? "沒有設定" : b.ok === false ? "上次失敗" : b.latest ? `每天・最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "").slice(0, 10).replace(/^\d{4}-0?(\d+)-0?(\d+)$/, "$1/$2")}` : "還沒有", b?.ok === false || !b?.configured ? "warn" : undefined],
   ];
 
   const cards: [Area, Tone, Row[]][] = [["net", nTone, netRows], ["plugs", pTone, plugRows], ["host", hTone, hostRows]];

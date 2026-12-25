@@ -77,7 +77,7 @@ export function PersonSheet({ person: p, state, now, onClose }: { person: Person
               <ol className="space-y-3">
                 {log.map((e, i) => (
                   <li key={`${e.t}-${i}`} className="flex items-start gap-3 text-sm">
-                    <span className="w-20 shrink-0 pt-px text-[13px] tabular-nums text-muted-foreground">{dayHm(e.t, now)}</span>
+                    <span className="w-24 shrink-0 pt-px text-[13px] whitespace-nowrap tabular-nums text-muted-foreground">{dayHm(e.t, now)}</span>
                     <span className="min-w-0 flex-1 leading-relaxed">
                       <span className={cn("font-medium", e.stay && "text-orange-700 dark:text-orange-300")}>{e.stay ? "先當作還在家" : e.home ? "回家" : "出門"}</span>
                       <span className="block text-[13px] text-muted-foreground">{e.why}</span>

@@ -137,7 +137,7 @@ export function plugMenu(p: Plug, on: boolean, onOpen: () => void, onToggle: () 
         ? ["sep" as const, {
             label: "鎖定（不讓別人按）", icon: Lock,
             onSelect: () => api("PATCH", `/api/plugs/${id}`, { protect: "lock" }).then(
-              () => toast.success(`已鎖定${p.name}`, { description: "要解除到詳細資料 → 防呆", action: { label: "復原", onClick: () => void api("PATCH", `/api/plugs/${id}`, { protect: p.protect || "" }) } }),
+              () => toast.success(`已鎖定${p.name}`, { description: "要解除到詳細資料 → 防誤按", action: { label: "復原", onClick: () => void api("PATCH", `/api/plugs/${id}`, { protect: p.protect || "" }) } }),
               (err) => toast.error("沒有成功", { description: (err as Error).message })),
           }]
         : []),

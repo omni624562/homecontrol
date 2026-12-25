@@ -387,7 +387,7 @@ export function EnergyPage() {
                   <span className="min-w-0 flex-1 space-y-1">
                     <span className="block truncate font-medium">{p.name}</span>
                     <span className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-                      {p.known && <span>平均每天 {fmt(p.month_min / 60 / days, 1)} 小時</span>}
+                      {p.known && <span>{!p.month_min ? "這個月沒開過" : p.month_min / days < 6 ? "平均每天不到 6 分鐘" : `平均每天 ${fmt(p.month_min / 60 / days, 1)} 小時`}</span>}
                       {ch != null && (
                         Math.abs(ch) < 0.05 ? <span>持平</span> : (
                           <span className={cn("inline-flex items-center font-medium", ch > 0 ? "text-orange-700 dark:text-orange-400" : "text-emerald-700 dark:text-emerald-400")}>

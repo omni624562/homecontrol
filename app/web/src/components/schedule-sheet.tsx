@@ -331,7 +331,7 @@ function Body({ id, saved, d, set, onClose, onCopy, isCopy }: { id?: string; sav
           </Step>
 
           {/* 3. 例外和備援 */}
-          <Step n={3} title="例外和備援" grow>
+          <Step n={3} title="例外、離線時" grow>
             <Group>
               <Row label="國定假日不執行" hint="國定假日、補假跳過；颱風假到「自動化 → 排程」按「今天放假」" htmlFor="sk-h">
                 <Switch id="sk-h" checked={!!d.skip_holiday} onCheckedChange={(v) => up({ skip_holiday: v })} />

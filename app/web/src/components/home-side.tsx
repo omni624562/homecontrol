@@ -1,20 +1,17 @@
 import { useState } from "react";
-import { ArrowRight, CalendarClock, CircleAlert, GripVertical, MapPin, Sparkles, Timer, Users } from "lucide-react";
+import { CalendarClock, CircleAlert, GripVertical, MapPin, Timer, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PersonSheet, personStatus } from "@/components/person-sheet";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { Card } from "@/components/ui/card";
-import { useAsk } from "@/components/ask-sheet";
 import type { DragHandle } from "@/components/room-card";
 import { CollapseBtn } from "@/components/collapse-btn";
 import { useCollapsed } from "@/lib/collapse";
 import { fmtDur, fmtLeft } from "@/lib/format";
-import { useHub } from "@/lib/hub";
 import type { HubState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const ASKS = ["現在誰開著？", "出門前幫我檢查", "今天比昨天多用在哪"];
 
 // handle：首頁拖拉排列時，標題列當握把
 function Head({ icon: I, title, right, accent, handle, shut, onToggle }: { icon: React.ElementType; title: string; right?: React.ReactNode; accent?: boolean; handle?: DragHandle; shut?: boolean; onToggle?: () => void }) {
@@ -30,50 +27,6 @@ function Head({ icon: I, title, right, accent, handle, shut, onToggle }: { icon:
       <span className="ml-auto truncate text-xs text-muted-foreground" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{right}</span>
       {onToggle && <CollapseBtn shut={!!shut} onToggle={onToggle} label={title} />}
     </div>
-  );
-}
-
-// 「問家裡」：直接在首頁打字，送出後開對話面板
-export function AskPanel({ className, handle }: { className?: string; handle?: DragHandle }) {
-  const { state } = useHub();
-  const ask = useAsk();
-  const [q, setQ] = useState("");
-  const st = state?.assistant;
-  if (!st) return null;
-  return (
-    <Card className={cn("gap-0 overflow-hidden py-0", className)}>
-      <Head icon={Sparkles} title="問家裡" right="AI 助理" accent handle={handle} />
-      {st.configured ? (
-        <div className="space-y-2.5 p-3.5">
-          <form
-            className="flex h-11 items-center gap-2 rounded-xl border border-input bg-background pr-1.5 pl-3 focus-within:ring-2 focus-within:ring-ring"
-            onSubmit={(e) => {
-              e.preventDefault();
-              ask.open(q.trim() || undefined);
-              setQ("");
-            }}
-          >
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="客廳的燈關掉、這個月誰最耗電…" aria-label="問家裡"
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
-            <button type="submit" aria-label="送出" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-transform active:scale-95">
-              <ArrowRight className="size-4" />
-            </button>
-          </form>
-          <div className="flex flex-wrap gap-1.5">
-            {ASKS.map((t) => (
-              <button key={t} onClick={() => ask.open(t)}
-                className="rounded-full border px-2.5 py-1 text-[13px] text-muted-foreground transition-colors hover:border-primary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                {t}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <button onClick={() => ask.open()} className="block w-full p-4 text-left text-sm leading-relaxed text-muted-foreground hover:bg-muted">
-          還沒設定。貼上 Anthropic 的 API 金鑰後，就能用打字或說話控制家裡。<span className="font-medium text-primary">設定 ›</span>
-        </button>
-      )}
-    </Card>
   );
 }
 

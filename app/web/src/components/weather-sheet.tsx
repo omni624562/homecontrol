@@ -147,13 +147,13 @@ export function WeatherSheet({ open, onClose, inline }: { open: boolean; onClose
         </div>
         {w.hourly.length > 0 && (
           <section className="rounded-2xl border p-3">
-            <h3 className="mb-2 px-1 text-sm font-semibold">接下來 24 小時</h3>
+            <h3 className="mb-2 px-1 text-sm font-semibold">接下來 24 小時<span className="ml-1.5 font-normal text-muted-foreground">預報，和上面量到的溫度會差一點</span></h3>
             <HScroll label="接下來 24 小時" className="-mx-1 flex gap-1">
               {w.hourly.map((h, i) => {
                 const I = weatherIcon(h.code, h.text, h.day);
                 return (
                   <div key={h.t} title={h.text || ""} className={cn("flex w-14 shrink-0 flex-col items-center gap-1 rounded-xl py-2 text-xs text-muted-foreground", i === 0 && "bg-primary/10 text-primary")}>
-                    <span>{i === 0 ? "現在" : `${h.t.slice(0, 2)} 時`}</span>
+                    <span>{`${h.t.slice(0, 2)} 時`}</span>
                     <I className="size-5 text-foreground/80" />
                     <b className="text-sm font-semibold text-foreground tabular-nums">{fmt(h.temp)}°</b>
                     <span className="min-h-4 text-sky-600 dark:text-sky-400 tabular-nums">{h.pop != null && h.pop >= 20 ? `${h.pop}%` : ""}</span>

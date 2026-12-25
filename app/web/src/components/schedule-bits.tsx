@@ -215,7 +215,7 @@ export function PlugPicker({
               className="mt-0.5 flex h-8 w-[4.5rem] shrink-0 flex-col justify-center rounded-md px-1 text-left leading-tight transition-colors enabled:hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="truncate text-sm font-medium">{g.name}</span>
-              <span className={cn("text-[11px] tabular-nums text-muted-foreground", n > 0 && "font-medium text-primary")}>{n > 0 ? `選了 ${n}` : can ? "全選" : ""}</span>
+              <span className={cn("text-xs tabular-nums text-muted-foreground", n > 0 && "font-medium text-primary")}>{n > 0 ? `選了 ${n}` : can ? "全選" : ""}</span>
             </button>
             <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
               {g.plugs.map((p) => {

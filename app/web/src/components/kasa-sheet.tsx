@@ -108,7 +108,7 @@ export function KasaSheet({ open, onClose }: { open: KasaOpen; onClose: () => vo
             <Segmented label="要做什麼" value={d.sact} onChange={(v) => up({ sact: v })} options={[[1, "打開"], [0, "關閉"]]} />
           </Section>
           <Group>
-            <Row label="改由家庭中控管理" hint="轉成家庭中控的排程：可以設到秒、套用防呆和最長開啟時間，樹莓派離線時一樣由插座接手">
+            <Row label="改由家庭中控管理" hint="轉成家庭中控的排程：可以設到秒、套用防誤按和最長開啟時間，樹莓派離線時一樣由插座接手">
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button variant="outline" disabled={!!busy}>{busy === "adopt" ? <Loader2 className="animate-spin" /> : <ArrowRightLeft />}轉換</Button>
