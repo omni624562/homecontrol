@@ -154,8 +154,13 @@ export function MapPage() {
   const [failed, setFailed] = useState(false);
   const [sense, setSense] = useState<MapSense | null>(null);
   const [edit, setEdit] = useState(false);
-  const [layer, setLayer] = useState<MapLayer>("signal");
+  // 圖層：平常想看的是「家人在哪、哪裡有動靜」，所以預設是動靜；Wi-Fi 訊號是要查問題時才切過去。選過的記在這台裝置上
+  const savedLayer = (): MapLayer | null => { try { const v = localStorage.getItem("map.layer"); return v === "signal" || v === "coverage" || v === "motion" || v === "activity" ? v : null; } catch { return null; } };
+  const [layer, setLayerRaw] = useState<MapLayer>(() => savedLayer() || "motion");
+  const setLayer = (v: MapLayer) => { setLayerRaw(v); try { localStorage.setItem("map.layer", v); } catch { /* 這次開著的期間有效 */ } };
   const [showLayers, setShowLayers] = useState(false); // 圖層選單平常收起來
+  // Wi-Fi 感測關著、又沒選過圖層：動靜那一層是空的，改看訊號
+  useEffect(() => { if (sense?.enabled === false && !savedLayer()) setLayerRaw("signal"); }, [sense?.enabled]);
   // 平面／立體：記在這台裝置上
   const [view3d, setView3d] = useState(() => { try { return localStorage.getItem("map.3d") === "1"; } catch { return false; } });
   const [layer3d, setLayer3d] = useState<"none" | "signal" | "coverage">("none"); // 立體地圖上疊什麼
@@ -943,6 +948,7 @@ export function MapPage() {
     const v = cover.filter((c) => c.room === r.id).map((c) => c.v);
     return { r, min: v.length ? Math.min(...v) : null, avg: v.length ? v.reduce((a, b) => a + b, 0) / v.length : null };
   }).filter((x) => x.min != null).sort((a, b) => a.min! - b.min!) : [];
+  const wifiLayer = layer === "signal" || layer === "coverage";
   const dflt = layer === "coverage" ? "預估每個角落收到的 Wi-Fi：藍色強、淡藍好、黃色普通、橘色弱（用插座實際量到的訊號校正）" : layer === "signal" ? "外圈顏色是訊號強弱；滑過或長按插座看數字" : sense?.enabled === false ? "Wi-Fi 感測已暫停（設定 → Wi-Fi 感測）" : "橘色光圈越大，那附近越可能有人在走動・每 10 秒更新";
 
   return (
@@ -1087,17 +1093,18 @@ export function MapPage() {
                 </SideCard>
               )}
               <SideCard icon={Wifi} title="訊號狀況">
-                {idleAps.map((a) => (
+                {/* Wi-Fi 的提醒只在看 Wi-Fi 的圖層出現；看動靜、活動時不拿 dBm 來吵 */}
+                {wifiLayer && idleAps.map((a) => (
                   <Note key={a.id} icon={AlertCircle} tone="warn">
                     <b className="text-foreground">{a.name} 現在沒有任何裝置連著</b>（網路上還找得到它）。它的 Wi-Fi 可能卡住了，附近的裝置都跑去連比較遠的基地台、訊號變差。重開 {a.name} 試試。預估覆蓋先不算它。
                   </Note>
                 ))}
-                {weakDevs.length ? (
-                  weakDevs.map((d) => <Note key={d.key} icon={AlertCircle} tone="warn"><b>{d.full}</b>：訊號 {d.rssi} dBm，偏弱，容易斷線。可以考慮把 Wi-Fi 基地台移近一點。</Note>)
+                {!wifiLayer ? null : weakDevs.length ? (
+                  weakDevs.map((d) => <Note key={d.key} icon={AlertCircle} tone="warn"><b>{d.full}</b>：Wi-Fi 訊號偏弱（{d.rssi} dBm），容易斷線。可以考慮把 Wi-Fi 基地台移近一點。</Note>)
                 ) : (
-                  <Note icon={CheckCircle2} tone="ok">所有裝置的訊號都在 -70 dBm 以上。</Note>
+                  <Note icon={CheckCircle2} tone="ok">所有裝置的 Wi-Fi 訊號都夠強。</Note>
                 )}
-                {far.map((f) => (
+                {wifiLayer && far.map((f) => (
                   <Note key={f.key} icon={AlertCircle} tone="warn">
                     <b className="text-foreground">{f.name} 連到比較遠的 {apName(f.ap)}</b>（{f.rssi} dBm）。旁邊的 {apName(f.alt)} 預估可以到 {f.est} 左右，讓它重新連一次通常就會換過去：插座拔掉再插回去，其他裝置把 Wi-Fi 關掉再打開。
                   </Note>
