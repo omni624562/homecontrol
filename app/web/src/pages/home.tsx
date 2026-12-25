@@ -20,7 +20,7 @@ import { BatchConfirm, type BatchAsk } from "@/components/batch-confirm";
 import { DeviceSheet } from "@/components/device-sheet";
 import { WalkIn, playFx, useFun } from "@/components/fx";
 import { mdiIcon, weatherIcon } from "@/components/icons";
-import { AskPanel, NextPanel, PeoplePanel } from "@/components/home-side";
+import { NextPanel, PeoplePanel } from "@/components/home-side";
 import { LeaveSheet, MorningCard, NightSheet } from "@/components/leave-check";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { alertItems } from "@/components/alerts";
@@ -205,11 +205,6 @@ export function HomePage() {
   const wideSide = useMedia("(min-width: 1280px)"); // 科技感：這麼寬才有右邊那一欄
   const side = look === "tech" && wideSide;
   const cols = gridW ? Math.max(1, Math.floor((gridW + 16) / (20 * 16 + 16))) : 1;
-  useEffect(() => {
-    if (!side) return;
-    document.documentElement.dataset.askPanel = "1";
-    return () => { delete document.documentElement.dataset.askPanel; };
-  }, [side]);
 
   const groups = useMemo<Group[]>(() => {
     if (!state) return [];
@@ -564,12 +559,12 @@ export function HomePage() {
           {look === "tech" && (() => {
             const panel = (id: SideId, handle?: DragHandle, dragging?: boolean) => {
               const cls = cn(dragging && "shadow-xl ring-2 ring-primary");
-              return id === "ask" ? <AskPanel handle={handle} className={cls} />
-                : id === "people" ? <PeoplePanel state={state} now={now()} handle={handle} className={cls} />
+              // 側欄不再放「問家裡」卡（30 天只用 2 次；標題列本來就有一顆「問家裡」）。存過的順序裡有 "ask" 會在下面濾掉
+              return id === "people" ? <PeoplePanel state={state} now={now()} handle={handle} className={cls} />
                 : <NextPanel state={state} now={now()} handle={handle} className={cls} />;
             };
             // 沒設定 AI 的話沒有「問家裡」；沒設定家人沒有「誰在家」；不夠寬（沒有右邊那一欄）也不放「問家裡」
-            const ids = sideOrder.filter((id) => SIDE_DEFAULT.includes(id) && (id !== "ask" || (side && state.assistant)) && (id !== "people" || people.length > 0));
+            const ids = sideOrder.filter((id) => SIDE_DEFAULT.includes(id) && id !== "ask" && (id !== "people" || people.length > 0));
             return side && mouse ? (
               <DndContext sensors={sensors} collisionDetection={closestCorners} onDragEnd={onSideEnd}>
                 <SortableContext items={ids} strategy={verticalListSortingStrategy}>

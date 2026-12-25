@@ -184,7 +184,7 @@ export function LifePage() {
       <PageHeader title="生活" sub={L?.place ? `${L.place}・政府開放資料，每幾分鐘更新` : "政府開放資料，每幾分鐘更新"}
         actions={edit ? (
           <>
-            <Button variant="outline" className="h-9 rounded-full bg-background" onClick={() => save(null)}><RotateCcw />恢復預設</Button>
+            <Button variant="outline" className="h-9 rounded-full bg-background" onClick={() => { const before = lay; save(null); toast("排列已經恢復預設", { duration: 8000, action: { label: "復原", onClick: () => save(before) } }); }}><RotateCcw />恢復預設</Button>
             <Button className="h-9 rounded-full" onClick={() => { setEdit(false); setDraft(null); }}><Check />完成</Button>
           </>
         ) : (

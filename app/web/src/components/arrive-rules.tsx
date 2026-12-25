@@ -182,7 +182,7 @@ export function ArriveRules({ s }: { s: HubState }) {
                 </div>
               ) : (
                 <div className="flex items-center gap-1">
-                  <span className="min-w-0 flex-1 text-xs text-muted-foreground">{r.enabled ? lastText(r.last) || "還沒執行過" : "暫停中"}</span>
+                  <span className={cn("min-w-0 flex-1 text-xs text-muted-foreground", !r.enabled && "text-sm font-medium text-foreground/80")}>{r.enabled ? lastText(r.last) || "還沒執行過" : "暫停中"}</span>
                   <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => { setDel(null); setEdit({ id: r.id, r: { ...r } }); }}>編輯</Button>
                   <Button variant="ghost" size="sm" className="h-7 px-2 text-muted-foreground hover:text-destructive" onClick={() => setDel(r.id)}>刪除</Button>
                 </div>

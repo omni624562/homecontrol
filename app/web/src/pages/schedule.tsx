@@ -211,10 +211,10 @@ export function SchedulePage() {
   const backupTag = (x: Schedule) => {
     const b = x.backup_status || { total: 0, ok: 0, issues: [] };
     const home = (text: ReactNode) => <Tag tone="home" icon={Home}>家庭中控{text ? <>・{text}</> : null}</Tag>;
-    if (!x.enabled || !b.total || x.backup === false) return home(x.backup === false ? "不備援" : "");
-    if (b.ok === b.total) return home(<span className="inline-flex items-center">備援<Check className="ml-0.5 size-3.5" /></span>);
-    if (b.issues.every((i) => i.pending)) return home("備援同步中");
-    return <>{home("")}<Tag tone="warn" icon={AlertCircle}>備援 {b.ok}／{b.total}</Tag></>;
+    if (!x.enabled || !b.total || x.backup === false) return home(x.backup === false ? "離線不執行" : "");
+    if (b.ok === b.total) return home(<span className="inline-flex items-center" title="排程也存在插座裡：樹莓派離線時插座自己會照做">離線也會執行<Check className="ml-0.5 size-3.5" /></span>);
+    if (b.issues.every((i) => i.pending)) return home("正在存進插座");
+    return <>{home("")}<Tag tone="warn" icon={AlertCircle}>離線只會執行 {b.ok}／{b.total}</Tag></>;
   };
 
   const toggleSched = (x: Schedule, v: boolean) => {

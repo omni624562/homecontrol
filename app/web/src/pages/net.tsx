@@ -185,7 +185,7 @@ export function NetPage() {
     const where = c.online
       ? [c.wired ? "" : [c.band, sig(c.rssi)].filter(Boolean).join("・"), c.ip || ""].filter(Boolean).join("・")
       : c.wired ? "有線" : c.band || "";
-    const sub = [isRaw ? KIND[k].label : c.vendor && c.vendor !== c.name && !/dhcp|MSFT/i.test(c.vendor) ? c.vendor : "", where, c.online ? "" : c.seen ? `最後看到 ${netAgo(c.seen, net.now)}` : ""].filter(Boolean).join("・");
+    const sub = [where, isRaw ? KIND[k].label : c.vendor && c.vendor !== c.name && !/dhcp|MSFT/i.test(c.vendor) ? c.vendor : "", c.online ? "" : c.seen ? `最後看到 ${netAgo(c.seen, net.now)}` : ""].filter(Boolean).join("・");
     return (
       <button
         onClick={() => setDev(c.mac)}

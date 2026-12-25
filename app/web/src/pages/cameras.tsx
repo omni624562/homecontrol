@@ -28,7 +28,7 @@ type Room = { id: string; name: string };
 type Tab = "c-view" | "c-replay" | "c-tasks" | "c-log" | "c-set";
 const SECTIONS: [Tab, string][] = [["c-view", "畫面"], ["c-replay", "回放"], ["c-tasks", "要做什麼"], ["c-log", "紀錄"], ["c-set", "設定"]];
 const PET = { cat: "貓", dog: "狗" } as Record<string, string>;
-const GROUPS: ["safe" | "auto" | "log", string][] = [["safe", "安全"], ["auto", "自動化"], ["log", "紀錄"]];
+const GROUPS: ["safe" | "auto" | "log", string][] = [["safe", "要通知的"], ["auto", "自動開關"], ["log", "只記下來"]];
 
 async function call<T>(method: string, path: string, body?: unknown, ok?: string): Promise<T | null> {
   try {
@@ -760,7 +760,7 @@ function VisitorGroups() {
   };
   return (
     <div className="space-y-2 rounded-lg border bg-background p-3">
-      <div className="text-sm font-medium">常來的人（自動分群）</div>
+      <div className="text-sm font-medium">常看到、還沒取名字的人</div>
       {d.groups.map((g) => {
         const wd = [...new Set(g.weekdays)].sort().map((i) => DAYS[i]).join("、");
         return (
