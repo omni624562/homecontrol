@@ -66,3 +66,14 @@ def test_does_not_guess():
 def test_typo():
     assert at._typo("whomai", "whoami") and at._typo("lss", "ls") and at._typo("cta x", "cat x")
     assert not at._typo("ls", "id") and not at._typo("ls", "ls -la") and not at._typo("cat a", "cat b")
+
+
+def test_script_that_changes_ip_every_day_is_not_an_agent():
+    """2026-12-26：77.239.124.63 在「最近 24 小時」被當成 AI agent，其實是每天換 IP 的挖礦腳本。"""
+    script = ["uname -s -v -n -r -m && nproc 2>/dev/null", "cat /proc/cpuinfo | grep name; free -m", "cat ~/.bash_history ~/.ash_history 2>/dev/null | wc -l", "curl -s ifconfig.me || wget -qO- ifconfig.me", "ls -la /tmp /var/tmp 2>/dev/null; df -h"]
+    today = [("7.7.7.7", e) for e in ev([2, 5, 2, 3], script)]
+    assert at.label(today)["7.7.7.7"]["type"] == "agent"  # 只看今天：別的 IP 沒打過，看起來像 AI
+    k = at.label(today, [("8.8.8.8", c) for c in script])["7.7.7.7"]  # 前幾天別的 IP 打過同一套
+    assert k["type"] == "batch" and any("別的 IP" in w for w in k["why"])
+    # 自己前幾天打過不算「別的 IP」
+    assert at.label(today, [("7.7.7.7", c) for c in script])["7.7.7.7"]["type"] == "agent"

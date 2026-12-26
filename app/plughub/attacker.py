@@ -159,13 +159,22 @@ def classify(events: list[dict[str, Any]], shared: set[str] = frozenset()) -> di
     return out("unknown", "low", ["動作太少，看不出來"])
 
 
-def label(rows: Iterable[tuple[str, dict[str, Any]]]) -> dict[str, dict[str, Any]]:
-    """[(ip, 事件)] → {ip: 分類}。"""
+def label(rows: Iterable[tuple[str, dict[str, Any]]], earlier: Iterable[tuple[str, str]] = ()) -> dict[str, dict[str, Any]]:
+    """[(ip, 事件)] → {ip: 分類}。earlier：這段時間之前的 [(ip, 指令)]，只用來認「別的 IP 也打過」。
+
+    同一支腳本常常每天換 IP：只看一天的話，前幾天別的 IP 打過的同一套指令看不到，腳本就會被當成 AI agent。
+    """
     by: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for ip, e in rows:
         by[ip].append(e)
+    said: dict[str, set[str]] = defaultdict(set)
+    for ip, evs in by.items():
+        said[ip] |= {_norm(e.get("body") or "") for e in evs if e["kind"] == "cmd" and e.get("body")}
+    for ip, body in earlier:
+        if body:
+            said[ip].add(_norm(body))
     who: Counter[str] = Counter()
-    for evs in by.values():
-        who.update({_norm(e.get("body") or "") for e in evs if e["kind"] == "cmd" and e.get("body")})
+    for cmds in said.values():
+        who.update(cmds)
     shared = {c for c, n in who.items() if n >= 2 and len(c) >= 8}  # 很短的（id、ls）誰都會打，不算同一支腳本
     return {ip: classify(sorted(evs, key=lambda e: e["t"]), shared) for ip, evs in by.items()}
