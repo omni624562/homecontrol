@@ -31,6 +31,8 @@ _LOGGER = logging.getLogger(__name__)
 
 KEEP_DAYS = 90
 LAN_DAYS = 14  # 家裡的位址連過誘餌的整理：留這麼多天
+P2P_IPS = 50  # 同一天有這麼多不同的 IP 敲同一個高位 UDP 埠、每個只丟一兩個封包：是家裡裝置用過的點對點埠（對方還在找它），不是攻擊
+P2P_PORT = 32768
 SAID_DAYS = 14  # 認「別的 IP 也打一模一樣的指令」時往前看幾天（腳本常每天換 IP，只看當天會把它當成 AI agent）
 # 敲門紀錄，和家裡裝置正在用的 UDP 埠（點對點連線：對方的封包可能比家裡先到，看起來像敲門，不算）
 KNOCK_CMD = ("ipset list hc_knock 2>/dev/null | grep -E '^[0-9]'; echo --; "
@@ -175,7 +177,23 @@ class Intel:
                                 [(day, ip, proto, port, max(1, pk)) for ip, proto, port, pk in rows])
             self.db.commit()
         self.s["knock_at"] = now
+        self._p2p = (0.0, set())
         return len(rows)
+
+    def p2p_ports(self) -> set[int]:
+        """家裡的裝置用過的點對點 UDP 埠（下載、通話、遊戲）：裝置不用了以後，對方還會來找好幾天。
+        路由器讀的那一刻埠已經關了，parse_knocks 就認不出來，幾千個電信用戶的位址會被算成「來敲門的」。
+        認法：高位 UDP 埠，某一天有 P2P_IPS 個以上不同的 IP 來、平均不到 3 個封包。掃描的人不會幾千個 IP 一起敲同一個隨機的埠。留 10 分鐘。"""
+        at, got = getattr(self, "_p2p", (0.0, set()))
+        if time.time() - at < 600:
+            return got
+        with self._lock:
+            got = {r[0] for r in self.db.execute("SELECT DISTINCT port FROM (SELECT port FROM knock WHERE proto = 'udp' AND port >= ? GROUP BY day, port HAVING COUNT(DISTINCT ip) >= ? AND AVG(pkts) <= 3)", (P2P_PORT, P2P_IPS))}
+        self._p2p = (time.time(), got)
+        return got
+
+    def real_knock(self, proto: str, port: int) -> bool:
+        return not (proto == "udp" and port in self.p2p_ports())
 
     def ingest_decoy(self) -> list[dict[str, Any]]:
         def _private(ip: Any) -> bool:  # 172. 開頭的不全是家裡的位址，要真的算
@@ -231,7 +249,7 @@ class Intel:
             dc = self.db.execute("SELECT t, ip, svc, kind, usr, pw, path, method, ua, fp, ver, body FROM decoy WHERE t >= ? AND t < ?", (since, until)).fetchall()
             before = {r[0] for r in self.db.execute("SELECT DISTINCT path FROM decoy WHERE t < ? AND t >= ? AND path IS NOT NULL", (since, since - 28 * 86400))}
             said = self.db.execute("SELECT DISTINCT ip, body FROM decoy WHERE kind = 'cmd' AND body IS NOT NULL AND t < ? AND t >= ?", (since, since - SAID_DAYS * 86400)).fetchall()
-        kn = [r for r in kn if r[0] not in skip]
+        kn = [r for r in kn if r[0] not in skip and self.real_knock(r[1], r[2])]
         dc = [r for r in dc if r[1] not in skip]
         ips = {r[0] for r in kn} | {r[1] for r in dc}
         country, org = Counter(), Counter()
@@ -321,6 +339,8 @@ class Intel:
             g["tries"] += kind in ("login", "request", "raw", "cmd", "mcp", "relay")
             g["last"] = max(g["last"] or 0, t)
         for ip, proto, port, day in kn:
+            if not self.real_knock(proto, port):
+                continue
             if ip in skip:
                 continue
             g = get(ip)
