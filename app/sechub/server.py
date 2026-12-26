@@ -282,10 +282,11 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         return {"stories": [{k: v for k, v in m.items() if k != "all_ips"} for m in show], "days": 14}
 
     @app.get("/api/analysis")
-    async def analysis() -> dict[str, Any]:
-        """攻擊分析：最近 14 天（跟「事件」同一段時間）外面的來源做到哪一步、用了哪些手法、想做什麼。"""
+    async def analysis(days: int = 14) -> dict[str, Any]:
+        """攻擊分析：外面的來源做到哪一步、用了哪些手法、想做什麼。沒給天數就是 14 天（跟「事件」同一段時間）；
+        攻擊情報頁會給 1、7、30，整頁的數字都算同一段。"""
         try:
-            return await asyncio.to_thread(core.attack_summary, time.time())
+            return await asyncio.to_thread(core.attack_summary, time.time(), max(1, min(30, int(days))))
         except (BridgeError, ValueError) as err:
             raise HTTPException(503, f"現在分析不了：{err}") from err
 

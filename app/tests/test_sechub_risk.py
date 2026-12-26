@@ -201,7 +201,14 @@ def test_api_analysis_and_entities(live):
         assert c.get(f"/api/entity?{q}").status_code == code, q
     assert client(live, token=None).get(f"/api/entity?ip={BAD}").status_code == 401 and client(live, token=None).get("/api/analysis").status_code == 401
     assert "all_ips" not in json.dumps(c.get("/api/stories").json())  # 完整的 IP 名單只在伺服器裡用
-    assert a["days"] == 14 and c.get("/api/analysis?days=1").json()["sources"] == 2  # 跟「事件」同一段時間，不再有「說 7 天、其實看 14 天」
+    assert a["days"] == 14 and a["todo"] == 0  # 沒給天數：跟「事件」同一段時間
+    # 攻擊情報頁的切換：給幾天就真的只算幾天，回來的 days 也是那個數字（不會「說 7 天、其實看 14 天」）
+    with live.intel._lock:
+        live.intel.db.execute("INSERT INTO decoy VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (time.time() - 3 * 86400, "203.0.113.77", "ssh", "login", "root", "x", None, None, None, None, None, None))
+        live.intel.db.commit()
+    one, week = c.get("/api/analysis?days=1").json(), c.get("/api/analysis?days=7").json()
+    assert (one["days"], one["sources"]) == (1, 2) and (week["days"], week["sources"]) == (7, 3)
+    assert c.get("/api/analysis?days=999").json()["days"] == 30
 
 
 def test_blocked_follows_the_real_list_and_is_fresh(live):
