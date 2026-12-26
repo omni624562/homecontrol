@@ -31,6 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 
 KEEP_DAYS = 90
 LAN_DAYS = 14  # 家裡的位址連過誘餌的整理：留這麼多天
+SAID_DAYS = 14  # 認「別的 IP 也打一模一樣的指令」時往前看幾天（腳本常每天換 IP，只看當天會把它當成 AI agent）
 # 敲門紀錄，和家裡裝置正在用的 UDP 埠（點對點連線：對方的封包可能比家裡先到，看起來像敲門，不算）
 KNOCK_CMD = ("ipset list hc_knock 2>/dev/null | grep -E '^[0-9]'; echo --; "
              "grep -o 'udp .*src=10\\.[0-9.]* dst=[0-9.]* sport=[0-9]*' /proc/net/nf_conntrack 2>/dev/null | sed 's/.*sport=//' | sort -u")
@@ -229,6 +230,7 @@ class Intel:
             kn = self.db.execute("SELECT ip, proto, port, pkts FROM knock WHERE day >= ? AND day <= ?", (d0, d1)).fetchall()
             dc = self.db.execute("SELECT t, ip, svc, kind, usr, pw, path, method, ua, fp, ver, body FROM decoy WHERE t >= ? AND t < ?", (since, until)).fetchall()
             before = {r[0] for r in self.db.execute("SELECT DISTINCT path FROM decoy WHERE t < ? AND t >= ? AND path IS NOT NULL", (since, since - 28 * 86400))}
+            said = self.db.execute("SELECT DISTINCT ip, body FROM decoy WHERE kind = 'cmd' AND body IS NOT NULL AND t < ? AND t >= ?", (since, since - SAID_DAYS * 86400)).fetchall()
         kn = [r for r in kn if r[0] not in skip]
         dc = [r for r in dc if r[1] not in skip]
         ips = {r[0] for r in kn} | {r[1] for r in dc}
@@ -260,7 +262,8 @@ class Intel:
             top[ip] += pk
         for r in dc:
             top[r[1]] += 5
-        kinds = attacker.label((r[1], {"t": r[0], "kind": r[3], "body": r[11], "method": r[7], "ua": r[8]}) for r in dc)
+        kinds = attacker.label(((r[1], {"t": r[0], "kind": r[3], "body": r[11], "method": r[7], "ua": r[8]}) for r in dc),
+                               [r for r in said if r[0] not in skip])
         groups: dict[str, list[dict[str, Any]]] = {k: [] for k in attacker.TYPES}
         for ip, k in kinds.items():
             groups[k["type"]].append({"ip": ip, "sure": k["sure"], "why": k["why"], "n": top[ip], "country": (geo(ip) or {}).get("country"), "org": (asn(ip) or {}).get("org")})
