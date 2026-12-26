@@ -99,8 +99,7 @@ class Core:
         self._geo_at = time.time()
         self.router_key = router_key
         self.started = time.time()
-        self._an: tuple[float, dict[str, Any]] = (0.0, {})
-        self._an_ttl = 60.0
+        self._ans: dict[int, tuple[float, dict[str, Any], float]] = {}  # 幾天的 → (什麼時候整理的, 結果, 留幾秒)
         self._src: tuple[float, dict[str, Any]] = (0.0, {})
         self._sw: dict[str, Any] = {}  # 家庭中控上次給的安全巡查紀錄：它暫時連不上的時候先用這一份
         self._cnt = asyncio.Lock()  # 讀路由器「擋下幾次」一次只做一個
@@ -396,13 +395,14 @@ class Core:
         return {r[0]: dict(zip(("first", "last", "logins", "shells", "cmds", "relays", "reqs", "mcp", "in"), r[1:])) for r in rows}
 
     # ---- 攻擊分析、風險（tactics.py、risk.py）----
-    def analysis(self, now: float) -> dict[str, Any]:
-        """最近 14 天，外面每個來源在誘餌做過的事、敲過路由器的哪些埠：{"acts", "an", "actor", "days", "research", "tools", "last", "knock"}。
+    def analysis(self, now: float, n_days: int = storymod.DAYS) -> dict[str, Any]:
+        """最近 14 天（攻擊情報頁可以換成 1、7、30 天），外面每個來源在誘餌做過的事、敲過路由器的哪些埠：{"acts", "an", "actor", "days", "research", "tools", "last", "knock"}。
         整理一次留 1～5 分鐘（資料越多、整理越久，就留越久）。真的入口（App）記到的不在這裡，每次看事件的時候才加進去（story_sources），才不會慢半拍。"""
-        if self._an[1] and 0 <= now - self._an[0] < self._an_ttl:
-            return self._an[1]
+        at, got, ttl = self._ans.get(n_days) or (0.0, {}, 60.0)
+        if got and 0 <= now - at < ttl:
+            return got
         began = time.time()
-        since, skip = now - storymod.DAYS * 86400, self.skip()
+        since, skip = now - n_days * 86400, self.skip()
         with self.intel._lock:
             rows = self.intel.db.execute("SELECT t, ip, kind, body, method, ua, path FROM decoy WHERE t >= ? AND kind IN ('login','shell','cmd','request','raw','relay','mcp') ORDER BY t", (since,)).fetchall()
             kn = self.intel.db.execute("SELECT DISTINCT ip, day, port FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchall()
@@ -446,9 +446,9 @@ class Core:
                 days[ip] |= {int((time.mktime(time.strptime(d, "%Y-%m-%d")) + 8 * 3600) // 86400) for d in knock[ip]["days"]}
         self._fresh_geo()
         research = {ip for ip in acts if attacker.source_tag(self.asn.lookup(ip)) == "research"}  # 照 IP 登記的單位（Censys、Shodan、Shadowserver…），不是照它自己怎麼說
-        self._an = (now, {"acts": acts, "an": {ip: tactics.analyze(a) for ip, a in acts.items()}, "actor": attacker.label(evs), "days": days, "research": research, "tools": tools, "last": last, "knock": knock})
-        self._an_ttl = min(300.0, max(60.0, 30 * (time.time() - began)))
-        return self._an[1]
+        got = {"acts": acts, "an": {ip: tactics.analyze(a) for ip, a in acts.items()}, "actor": attacker.label(evs), "days": days, "research": research, "tools": tools, "last": last, "knock": knock}
+        self._ans[n_days] = (now, got, min(300.0, max(60.0, 30 * (time.time() - began))))
+        return got
 
     def tell_new24(self) -> None:
         """新封了一整段（同一段有 3 個以上攻擊者）：講一聲。整段封會連裡面沒做壞事的位址一起擋，家人剛好用到那一段會連不進來。"""
@@ -497,9 +497,31 @@ class Core:
             return memo[ip]
         return blocked
 
-    def attack_summary(self, now: float) -> dict[str, Any]:
-        """最近 14 天（跟「事件」同一段時間）外面的來源：每一步有幾個做過、用了哪些手法、想做什麼。"""
-        src, since = self.story_sources(now), now - storymod.DAYS * 86400
+    def attack_summary(self, now: float, n_days: int = storymod.DAYS) -> dict[str, Any]:
+        """最近 14 天（跟「事件」同一段時間）外面的來源：每一步有幾個做過、用了哪些手法、想做什麼。
+        n_days 換成別的天數：整份都只算那段時間（攻擊情報頁上面的切換，一頁只有一個時間範圍）。
+        todo：現在有幾件外面來的事在等你（跟天數無關，事件頁的那幾件）。"""
+        since = now - n_days * 86400
+        if n_days == storymod.DAYS:
+            src = self.story_sources(now)
+        else:  # 跟 story_sources 同一個做法：誘餌和敲門的整理，再加上真的入口記到的
+            base, skip = self.analysis(now, n_days), self.skip()
+            an = dict(base["an"])
+            door: dict[str, dict[str, Any]] = {}
+            for r in self.vault.rows(("入口",), since):
+                if r.get("device") or r["kind"] == "login" or r["ip"] in skip:
+                    continue
+                d = door.setdefault(r["ip"], {"kinds": Counter(), "paths": []})
+                d["kinds"][r["kind"]] += 1
+                if r.get("path") and len(d["paths"]) < DOOR_PATHS and r["path"] not in d["paths"]:
+                    d["paths"].append(r["path"])
+            for ip, d in door.items():
+                an[ip] = tactics.analyze({**(base["acts"].get(ip) or {**tactics.empty(), "knocks": (base["knock"].get(ip) or {}).get("ports", 0)}), "door": d["kinds"], "door_paths": d["paths"]})
+            src = {"an": an}
+        try:
+            todo = sum(1 for m in self.stories(now) if m["open"] and m["side"] == "out" and m["need"] == "do")
+        except (BridgeError, ValueError):
+            todo = 0
         ips = list(src["an"])
         with self.intel._lock:
             knocked = self.intel.db.execute("SELECT COUNT(DISTINCT ip) FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchone()[0]
@@ -515,7 +537,7 @@ class Core:
                 x["top"].append((t["n"], ip))
         for x in tech.values():
             x["top"] = [ip for _n, ip in sorted(x["top"], reverse=True)[:6]]
-        return {"days": storymod.DAYS, "sources": len(ips), "funnel": tactics.funnel([src["an"][ip] for ip in ips], knocked),
+        return {"days": n_days, "todo": todo, "sources": len(ips), "funnel": tactics.funnel([src["an"][ip] for ip in ips], knocked),
                 "tech": sorted(tech.values(), key=lambda x: (-x["stage"], -x["ips"])),
                 "goal": [{"label": tactics.INTENT[k] if k else "只是掃描、猜密碼", "ips": n} for k, n in goal.most_common()], "stages": tactics.STAGES}
 

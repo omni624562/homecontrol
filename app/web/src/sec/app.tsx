@@ -130,7 +130,7 @@ export function SecApp() {
         <EntitySheet />
         {tab === "intel" && (
           <div className="space-y-5">
-            <AttackAnalysis /><IntelView />
+            <IntelView />
             <Fold label="敲家裡 App 的人" hint="誘餌以外，直接來找家庭中控的：Claude 每週的筆記、從哪裡來、在找什麼"><div className="space-y-4"><AttackNotes /><OutsideView /></div></Fold>
             <Fold label="App 的誘餌、慢慢偵察" hint="直接敲 IP、被送進假登入頁的；好幾個星期一點一點試的"><div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0"><TrapView /><ReconView /></div></Fold>
           </div>

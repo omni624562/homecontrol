@@ -5,8 +5,9 @@ import { Input } from "@/components/ui/input";
 import { More, Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { AttackFail, AttackSteps, useAnalysis } from "@/sec/attack";
 import { Fold } from "@/sec/card";
-import { Ip } from "@/sec/entity";
+import { Ip, NeedChip } from "@/sec/entity";
 
 // 安全頁 →「攻擊情報」：路由器的敲門紀錄＋誘餌（假的 SSH／Telnet／網頁），每週 Claude 寫一份報告（後端 plughub/intel.py）
 const GuardMap = lazy(() => import("@/components/guard-map"));
@@ -63,6 +64,24 @@ function Top({ items, empty = "還沒有資料" }: { items: Pair[]; empty?: stri
         <span className="shrink-0 tabular-nums text-muted-foreground">{n}</span>
       </li>
     )} />
+  );
+}
+
+/** 一邊的三個數字（你家真的入口／誘餌）。null＝還在讀 */
+function Lane({ title, hint, tone, rows }: { title: string; hint: string; tone: string; rows: [string, number | null][] }) {
+  return (
+    <div className="rounded-xl border bg-card px-4 py-4 sm:px-5">
+      <h3 className={cn("font-semibold", tone)}>{title}</h3>
+      <p className="text-sm text-muted-foreground">{hint}</p>
+      <dl className="mt-2 divide-y border-t">
+        {rows.map(([k, n]) => (
+          <div key={k} className="flex items-baseline justify-between gap-3 py-2">
+            <dt className="text-sm">{k}</dt>
+            <dd className="text-xl font-bold tabular-nums">{n == null ? <span className="text-muted-foreground">…</span> : n.toLocaleString()}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }
 
@@ -130,6 +149,7 @@ export function IntelView() {
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState("");
   useEffect(() => { api<Intel>("GET", `/api/intel?days=${days}`).then(setD).catch(() => {}); }, [days]);
+  const { d: a, err: aerr, retry } = useAnalysis(days);
   if (!d) return <Wait className="h-32" />;
   const run = async (fn: () => Promise<Intel>, ok: string) => {
     setBusy(true);
@@ -144,9 +164,55 @@ export function IntelView() {
   };
   const s = d.stats;
   const rep = d.reports[0];
+  const span = days === 1 ? "24 小時" : `${days} 天`;
+  const step = (n: number) => a?.funnel.find((f) => f.stage === n)?.ips ?? null;
+  const real = step(6), kept = step(4), todo = a?.todo ?? 0;
+  const notable = d.analyses[0]?.items.filter((i) => i.severity !== "info").length ?? 0;
   const svc = Object.entries(s.services).map(([k, n]) => `${SVC[k] || k} ${n.toLocaleString()} 次`).join("・") || "還沒有人碰";
   return (
     <div className="space-y-5">
+      {/* 結論：先講有沒有事；整頁唯一的時間切換也在這裡 */}
+      <section className={cn("flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border px-4 py-4 sm:px-5", todo ? "border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10" : "border-emerald-200 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10")}>
+        <div className="min-w-0 flex-1 basis-64">
+          <NeedChip need={todo ? "do" : "none"} />
+          <h2 className="mt-1.5 text-xl font-bold leading-snug sm:text-2xl">{todo ? `有 ${todo} 件外面來的事在等你回答。` : `這 ${span}沒有看到有人進到你家。`}</h2>
+          <p className="mt-0.5 text-sm sm:text-base">{todo ? <a href="#story" className="text-primary hover:underline">到「事件」看是什麼</a> : `來過的 ${s.ips.toLocaleString()} 個位址，都停在門外或誘餌裡。`}</p>
+        </div>
+        <div className="flex shrink-0 gap-2" role="group" aria-label="整頁看多久">
+          {[1, 7, 30].map((n) => (
+            <Button key={n} size="sm" variant={days === n ? "default" : "outline"} aria-pressed={days === n} onClick={() => setDays(n)}>{n === 1 ? "24 小時" : `${n} 天`}</Button>
+          ))}
+        </div>
+      </section>
+
+      {/* 你家和誘餌分兩邊講：後面幾步都發生在誘餌裡，混在一起會以為是你家 */}
+      <div className="grid items-stretch gap-5 md:grid-cols-2 lg:grid-cols-3 [&>*]:min-w-0">
+        <Lane title="你家真的入口" hint="家庭中控；不是誘餌" tone="text-violet-700 dark:text-violet-300"
+          rows={[["敲過", real], ["擋在門外", real], ["在等你回答", a ? todo : null]]} />
+        <Lane title="誘餌（假的）" hint="假的系統，裡面沒有你家的東西" tone="text-sky-700 dark:text-sky-300"
+          rows={[["碰了", s.decoy_ips], ["進去", s.shell_ips], ["留了後門", kept]]} />
+        <div className="flex flex-col rounded-xl border bg-card px-4 py-4 sm:px-5 md:col-span-2 lg:col-span-1">
+          <div className="flex items-baseline justify-between gap-3"><h3 className="font-semibold">Claude 怎麼看</h3><span className="text-xs text-muted-foreground">{when(d.analyses[0]?.t ?? rep?.t)}</span></div>
+          {d.analyses[0] ? (
+            <>
+              <p className="mt-2 text-sm leading-relaxed">{d.analyses[0].summary}</p>
+              {d.analyses[0].notify && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-900 dark:bg-red-500/15 dark:text-red-100">{d.analyses[0].notify_text}</p>}
+            </>
+          ) : <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{rep ? rep.headline : "誘餌有新東西時，Claude 每 3 小時看一次。"}</p>}
+          <p className="mt-auto pt-3 text-xs text-muted-foreground">{notable ? `有 ${notable} 項要留意；` : ""}週報和每次的分析在下面「Claude 的報告」。</p>
+        </div>
+      </div>
+
+      {/* 做到哪一步、從哪裡來 */}
+      <div className="grid items-start gap-5 lg:grid-cols-3 [&>*]:min-w-0">
+        <div className="lg:col-span-2">{a ? <AttackSteps d={a} /> : aerr ? <AttackFail err={aerr} retry={retry} /> : <Wait className="h-64" />}</div>
+        <Box title={`從哪裡來・${span}`}>
+          <Top items={s.countries} />
+          <p className="border-t px-4 py-2.5 text-xs text-muted-foreground sm:px-5">地圖在下面；網路業者在「統計明細」。</p>
+        </Box>
+      </div>
+
+      <Fold label="Claude 的報告" hint={rep ? `這週：${rep.headline}` : "每週一寫週報；誘餌有新東西每 3 小時看一次"} start={!!d.analyses[0]?.notify}>
       {/* Claude 怎麼看：週報和即時分析並排 */}
       <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0">
       {/* 週報 */}
@@ -209,17 +275,21 @@ export function IntelView() {
       </Box>
 
       </div>
+      </Fold>
 
-      {/* 這段時間來了多少：下面的種類、地圖、明細都跟著這裡選的天數 */}
-      <section className="overflow-hidden rounded-xl border bg-card">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-5">
-          <h2 className="min-w-0 flex-1 font-semibold">來了多少<span className="ml-2 text-sm font-normal text-muted-foreground">下面的種類、地圖、明細都看這段時間</span></h2>
-          <div className="flex gap-2" role="group" aria-label="看多久">
-            {[1, 7, 30].map((n) => (
-              <Button key={n} size="sm" variant={days === n ? "default" : "outline"} aria-pressed={days === n} onClick={() => setDays(n)}>{n === 1 ? "24 小時" : `${n} 天`}</Button>
-            ))}
-          </div>
-        </div>
+      {/* 攻擊者像哪一種：有像人、像 AI 的才先打開 */}
+      <Fold label="攻擊者像哪一種" hint={s.who.filter((w) => w.ips).map((w) => `${WHO[w.type][0]} ${w.ips}`).join("・") || "這段時間沒有人碰誘餌"} start={s.who.some((w) => w.type !== "batch" && w.type !== "unknown" && w.ips > 0)}>
+        <WhoBox who={s.who} />
+      </Fold>
+
+      {/* 地圖：誘餌和敲門的（真正 App 的那張在下面「敲家裡 App 的人」） */}
+      <Fold label="地圖" hint="誘餌和敲門的來源畫在地圖上">
+        <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} intel wide /></Suspense>
+      </Fold>
+
+      <Fold label="統計明細" hint="最常被敲的埠、從哪裡來、試的帳號密碼、打的指令、要的網址、工具、最常來的來源">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+        <Box title={`來了多少・${span}`} className="lg:col-span-2">
         <div className="space-y-1 px-4 py-3 text-sm sm:px-5">
           <p><b className="text-base tabular-nums">{s.ips.toLocaleString()}</b> 個 IP：敲門 {s.knock_ips.toLocaleString()} 個、碰誘餌 {s.decoy_ips.toLocaleString()} 個、帶攻擊內容 {s.exploit_ips.toLocaleString()} 個・試登入 {s.logins.toLocaleString()} 次</p>
           <p className="text-muted-foreground">誘餌被碰的次數：{svc}</p>
@@ -231,16 +301,7 @@ export function IntelView() {
             這個容器不能往外連、也連不到家裡的任何東西；真正的 App 還是只讓台灣連。</p>
           <p>家人的 IP 不算進來。原始資料留 90 天。{d.decoy_live ? "" : "（誘餌 24 小時內沒有紀錄：可能還沒開或停了）"}</p>
         </WhatIs>
-      </section>
-
-      {/* 攻擊者像哪一種 */}
-      <WhoBox who={s.who} />
-
-      {/* 地圖：誘餌和敲門的（真正 App 的那張在下面「敲家裡 App 的人」） */}
-      <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted" />}><GuardMap days={days} intel wide /></Suspense>
-
-      <Fold label="統計明細" hint="最常被敲的埠、從哪裡來、試的帳號密碼、打的指令、要的網址、工具、最常來的來源">
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+        </Box>
         <Box title="最常被敲的埠">
           <Top items={s.ports.map((p) => [`${p.port}`, p.ips] as Pair)} empty={d.knock_at ? "沒有人敲" : "路由器的敲門紀錄還沒讀到"} />
         </Box>
