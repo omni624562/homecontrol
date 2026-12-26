@@ -128,6 +128,18 @@ def test_knocks_skip_p2p_udp():
     assert im.parse_knocks(txt) == [("5.6.7.8", "tcp", 51912, 2)]  # 只有 UDP 算點對點
 
 
+def test_leftover_p2p_peers_are_not_knocks(tmp_path):
+    """2026-12-26：7 天 12,784 個「敲門的」裡，4,333 個只是在找家裡裝置用過的點對點 UDP 埠（大多是中華電信的用戶）。"""
+    it = _intel(tmp_path, [])
+    peers = [(f"8.{i // 250}.{i % 250}.9", "udp", 58976, 1) for i in range(60)]
+    it.add_knocks([*peers, ("9.9.9.1", "tcp", 22, 4), ("9.9.9.2", "udp", 53, 1), ("9.9.9.3", "udp", 40000, 1), ("9.9.9.4", "tcp", 58976, 1)], NOW)
+    assert it.p2p_ports() == {58976}
+    st = it.stats(NOW - 86400, NOW + 1, lambda ip: {"country": "TW"}, lambda ip: None, lambda ip: [])
+    assert st["knock_ips"] == 4 and st["ips"] == 4 and all(p["port"] != "udp 58976" for p in st["ports"])  # 同一個埠的 TCP、人少的高位 UDP 埠照算
+    pts, _hidden = it.map_points(NOW - 86400, NOW + 1, lambda ip: {"lat": 1.0, "lon": 2.0, "city": "X", "country": "TW"}, lambda ip: {"org": "O"})
+    assert sum(p["n"] for p in pts) == 4
+
+
 def test_map_points_layers(tmp_path):
     """一個 IP 只算在最深的一層；n 是幾個 IP，不是次數；家人不算。"""
     evs = EVENTS + [{"t": NOW - 90, "ip": "9.9.9.1", "svc": "ssh", "kind": "login", "user": "root", "pass": str(i)} for i in range(50)]

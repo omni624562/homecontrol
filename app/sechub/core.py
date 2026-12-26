@@ -405,10 +405,10 @@ class Core:
         since, skip = now - n_days * 86400, self.skip()
         with self.intel._lock:
             rows = self.intel.db.execute("SELECT t, ip, kind, body, method, ua, path FROM decoy WHERE t >= ? AND kind IN ('login','shell','cmd','request','raw','relay','mcp') ORDER BY t", (since,)).fetchall()
-            kn = self.intel.db.execute("SELECT DISTINCT ip, day, port FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchall()
+            kn = self.intel.db.execute("SELECT DISTINCT ip, day, port, proto FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchall()
         knock: dict[str, dict[str, Any]] = {}
-        for ip, day, port in kn:
-            if ip not in skip:
+        for ip, day, port, proto in kn:
+            if ip not in skip and self.intel.real_knock(proto, port):  # 家裡裝置用過的點對點埠，對方還在找它：不算敲門
                 knock.setdefault(ip, {"days": {}})["days"].setdefault(day, set()).add(port)
         for k in knock.values():
             k["ports"], k["first"] = len(set().union(*k["days"].values())), time.mktime(time.strptime(min(k["days"]), "%Y-%m-%d"))
@@ -523,8 +523,10 @@ class Core:
         except (BridgeError, ValueError):
             todo = 0
         ips = list(src["an"])
+        p2p = self.intel.p2p_ports()
         with self.intel._lock:
-            knocked = self.intel.db.execute("SELECT COUNT(DISTINCT ip) FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchone()[0]
+            knocked = len({ip for ip, proto, port in self.intel.db.execute("SELECT DISTINCT ip, proto, port FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),))
+                           if not (proto == "udp" and port in p2p)})
         tech: dict[str, dict[str, Any]] = {}
         goal: Counter[str] = Counter()
         for ip in ips:
