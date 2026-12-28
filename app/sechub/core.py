@@ -107,6 +107,7 @@ class Core:
         self.keep = KEEP
         self._stats: dict[float, tuple[float, dict[str, Any]]] = {}
         self._maps: dict[int, tuple[float, dict[str, Any]]] = {}
+        self._sums: dict[int, tuple[float, dict[str, Any]]] = {}  # 攻擊分析（attack_summary）：幾天的 → (什麼時候, 結果)
         self._src: tuple[float, dict[str, Any]] = (0.0, {})
         self._sw: dict[str, Any] = {}  # 家庭中控上次給的安全巡查紀錄：它暫時連不上的時候先用這一份
         self._cnt = asyncio.Lock()  # 讀路由器「擋下幾次」一次只做一個
@@ -377,7 +378,7 @@ class Core:
     # ---- 事件（串起來看）----
     def _stale(self) -> None:
         """封鎖清單、結案有變：下次看的時候馬上重新整理（不等快取過期，不然剛按完「封鎖」畫面還說沒封）。"""
-        self._src, self._story = (0.0, {}), (0.0, [])
+        self._src, self._story, self._sums = (0.0, {}), (0.0, []), {}
 
     def pi_ips(self) -> set[str]:
         return {ip for ip, n in (self.ctx.get("ips") or {}).items() if n == "樹莓派自己"}
@@ -504,7 +505,16 @@ class Core:
             return memo[ip]
         return blocked
 
-    def attack_summary(self, now: float, n_days: int = storymod.DAYS) -> dict[str, Any]:
+    def attack_summary(self, now: float, n_days: int = storymod.DAYS, fresh: bool = False) -> dict[str, Any]:
+        """攻擊分析，留 STORY_KEEP 秒（背景每分鐘重算，見 warm）。"""
+        hit = None if fresh else self._sums.get(n_days)
+        if hit and 0 <= now - hit[0] < min(self.keep, STORY_KEEP):
+            return hit[1]
+        got = self._attack_summary(now, n_days)
+        self._sums[n_days] = (now, got)
+        return got
+
+    def _attack_summary(self, now: float, n_days: int) -> dict[str, Any]:
         """最近 14 天（跟「事件」同一段時間）外面的來源：每一步有幾個做過、用了哪些手法、想做什麼。
         n_days 換成別的天數：整份都只算那段時間（攻擊情報頁上面的切換，一頁只有一個時間範圍）。
         todo：現在有幾件外面來的事在等你（跟天數無關，事件頁的那幾件）。"""
@@ -923,6 +933,11 @@ class Core:
             at, _got, ttl = self._ans.get(d) or (0.0, {}, 0.0)
             if d != storymod.DAYS and now - at >= max(0.0, ttl - 90):
                 self.analysis(now, d, fresh=True)
+        for d in {storymod.DAYS, *WARM_DAYS, *self._sums}:  # 總覽的精簡卡看 14 天；攻擊情報看過哪幾種天數就顧哪幾種
+            try:
+                self.attack_summary(now, d, fresh=True)
+            except (BridgeError, ValueError) as err:
+                _LOGGER.info("預先整理攻擊分析：%s", err)
         for d in list(self._maps):
             if now - self._maps[d][0] >= soon:
                 self.map(d, fresh=True)
@@ -995,7 +1010,7 @@ class Core:
     def overview(self) -> dict[str, Any]:
         """總覽：一眼看得到有沒有事、每個部分有沒有在跑。"""
         now = time.time()
-        st = self.stats(1, now)
+        st = self.stats(1)  # 留著的那一份（給 now 的話每次都會重算，總覽要等一秒）
         s, fw = self.intel.status(), self.fw_status()
         who = {w["type"]: w["ips"] for w in st["who"]}
         last = s["analyses"][0] if s["analyses"] else None

@@ -285,7 +285,7 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
     async def stories() -> dict[str, Any]:
         """串起來的事件：誰、試了什麼、被什麼擋下、要不要處理。"""
         try:
-            got = await asyncio.to_thread(core.stories, None, True)
+            got = await asyncio.to_thread(core.stories)  # 背景每分鐘重讀一次（Core.warm）；在這裡結案、回答之後會馬上重算
         except (BridgeError, ValueError) as err:
             raise HTTPException(503, f"現在串不起來：{err}") from err
         # 要看的全部給；不用處理的，外面來的和家裡的各自有上限（以前合在一起只給前 80 件，外面的一多，家裡的就整批被擠掉）
