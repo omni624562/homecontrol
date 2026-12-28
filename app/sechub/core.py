@@ -38,6 +38,9 @@ from .vault import Vault
 _LOGGER = logging.getLogger(__name__)
 
 FW_EVERY = 6 * 3600
+KEEP = 300.0  # 統計和地圖算一次留多久（誘餌每 5 分鐘才讀一次新的，敲門 30 分鐘；留更短也不會更新）
+STORY_KEEP = 90.0  # 事件：背景每分鐘重讀一次，留 90 秒，中間不會有空檔
+WARM_DAYS = (1, 7)  # 總覽看 24 小時，攻擊情報一打開看 7 天
 INTEL_WEEKDAY, INTEL_HOUR = 0, 9  # 每週一早上 9 點多寫週報
 DOOR_PATHS = 300  # 一個來源在真的入口要過的網址，最多記這麼多種
 JET_QUIET = {("UDP", 123)}  # Jetson 對時被擋是正常的（DNS 已經導到樹莓派），不通知
@@ -100,6 +103,10 @@ class Core:
         self.router_key = router_key
         self.started = time.time()
         self._ans: dict[int, tuple[float, dict[str, Any], float]] = {}  # 幾天的 → (什麼時候整理的, 結果, 留幾秒)
+        # 打開畫面不用等：大的統計先算好留著（keep 秒），每分鐘在背景把快過期的重算（warm）。0＝每次都重算（測試用）
+        self.keep = KEEP
+        self._stats: dict[float, tuple[float, dict[str, Any]]] = {}
+        self._maps: dict[int, tuple[float, dict[str, Any]]] = {}
         self._src: tuple[float, dict[str, Any]] = (0.0, {})
         self._sw: dict[str, Any] = {}  # 家庭中控上次給的安全巡查紀錄：它暫時連不上的時候先用這一份
         self._cnt = asyncio.Lock()  # 讀路由器「擋下幾次」一次只做一個
@@ -395,11 +402,11 @@ class Core:
         return {r[0]: dict(zip(("first", "last", "logins", "shells", "cmds", "relays", "reqs", "mcp", "in"), r[1:])) for r in rows}
 
     # ---- 攻擊分析、風險（tactics.py、risk.py）----
-    def analysis(self, now: float, n_days: int = storymod.DAYS) -> dict[str, Any]:
+    def analysis(self, now: float, n_days: int = storymod.DAYS, fresh: bool = False) -> dict[str, Any]:
         """最近 14 天（攻擊情報頁可以換成 1、7、30 天），外面每個來源在誘餌做過的事、敲過路由器的哪些埠：{"acts", "an", "actor", "days", "research", "tools", "last", "knock"}。
         整理一次留 1～5 分鐘（資料越多、整理越久，就留越久）。真的入口（App）記到的不在這裡，每次看事件的時候才加進去（story_sources），才不會慢半拍。"""
         at, got, ttl = self._ans.get(n_days) or (0.0, {}, 60.0)
-        if got and 0 <= now - at < ttl:
+        if got and not fresh and 0 <= now - at < ttl:
             return got
         began = time.time()
         since, skip = now - n_days * 86400, self.skip()
@@ -693,7 +700,7 @@ class Core:
 
     def stories(self, now: float | None = None, fresh: bool = False) -> list[dict[str, Any]]:
         now = now or time.time()
-        if fresh or not 0 <= now - self._story[0] <= 60:
+        if fresh or not 0 <= now - self._story[0] <= STORY_KEEP:
             self._story = (now, storymod.build(self.story_sources(now, fresh), self.story.s["closed"], now))
         return self._story[1]
 
@@ -876,17 +883,49 @@ class Core:
         if time.time() - self._geo_at > 86400:
             self.geo, self.asn, self._geo_at = Geo(self.geo_dir), Asn(self.geo_dir), time.time()
 
-    def stats(self, days: float, now: float | None = None) -> dict[str, Any]:
-        now = now or time.time()
+    def stats(self, days: float, now: float | None = None, fresh: bool = False) -> dict[str, Any]:
+        """一段時間的統計。「到現在為止」的（now 沒給）留 keep 秒：算一次要一到三秒，每開一次畫面就重算太慢。
+        拿到的人不要改它（週報用的是另外給 now 算的那一份）。"""
+        live, now = now is None, now or time.time()
+        hit = self._stats.get(days) if live and not fresh else None
+        if hit and 0 <= now - hit[0] < self.keep:
+            return hit[1]
         self._fresh_geo()
-        return self.intel.stats(now - days * 86400, now, self.geo.lookup, self.asn.lookup, self._tags(), self.skip())
+        got = self.intel.stats(now - days * 86400, now, self.geo.lookup, self.asn.lookup, self._tags(), self.skip())
+        if live:
+            self._stats[days] = (now, got)
+        return got
 
-    def map(self, days: int) -> dict[str, Any]:
+    def map(self, days: int, fresh: bool = False) -> dict[str, Any]:
         now = time.time()
+        hit = None if fresh else self._maps.get(days)
+        if hit and 0 <= now - hit[0] < self.keep:
+            return hit[1]
         self._fresh_geo()
         ready = self.geo.ready
         pts, hidden = self.intel.map_points(now - days * 86400, now, self.geo.lookup, self.asn.lookup, self.skip()) if ready else ([], 0)
-        return {"ready": ready, "busy": False, "error": None, "points": pts, "hidden": hidden}
+        got = {"ready": ready, "busy": False, "error": None, "points": pts, "hidden": hidden}
+        if ready:
+            self._maps[days] = (now, got)
+        return got
+
+    def warm(self, now: float) -> None:
+        """每分鐘：把畫面一打開就會問的東西先算好，快過期的重算。這樣打開的人拿到的都是現成的，不用等。
+        事件每分鐘重讀；統計每 keep 秒；地圖只重算有人看過的那幾種天數。"""
+        soon = max(0.0, self.keep - 90)  # 下一次來之前會過期的，現在就重算
+        try:
+            self.stories(now, fresh=True)
+        except (BridgeError, ValueError) as err:
+            _LOGGER.info("預先整理事件：%s", err)
+        for d in WARM_DAYS:
+            if now - self._stats.get(d, (0.0,))[0] >= soon:
+                self.stats(d, fresh=True)
+            at, _got, ttl = self._ans.get(d) or (0.0, {}, 0.0)
+            if d != storymod.DAYS and now - at >= max(0.0, ttl - 90):
+                self.analysis(now, d, fresh=True)
+        for d in list(self._maps):
+            if now - self._maps[d][0] >= soon:
+                self.map(d, fresh=True)
 
     def _secrets(self) -> dict[str, Any]:
         try:
@@ -1050,6 +1089,7 @@ class Core:
         if self.router:
             await step("整段封鎖", 60, lambda: asyncio.to_thread(self.tell_new24))
         await step("誘餌", 300, lambda: asyncio.to_thread(self.intel.ingest_decoy))
+        await step("預先整理", 60, lambda: asyncio.to_thread(self.warm, now))
         if self.router:
             await step("擋下的連線", 60, lambda: self.fw_watch_once(now))
             await step("擋下幾次", 600, lambda: self.fw_count(now))

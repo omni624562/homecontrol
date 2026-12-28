@@ -22,6 +22,7 @@ import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 
 from plughub import intel as intelmod
 
@@ -80,6 +81,16 @@ class Gate:
         return d
 
 
+class Assets(StaticFiles):
+    """網頁的程式和樣式：檔名裡有內容的雜湊，內容變了檔名就變，所以可以叫瀏覽器留一年、不用每次來問。"""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        resp = await super().get_response(path, scope)
+        if resp.status_code == 200:
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return resp
+
+
 def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastAPI:
     gate = Gate(core.bridge)
     tasks: list[asyncio.Task[Any]] = []
@@ -93,6 +104,7 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             t.cancel()
 
     app = FastAPI(title="資安中心", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(GZipMiddleware, minimum_size=1024)  # 程式和統計都是文字，壓起來剩三分之一：從 VPN、手機開差很多
     app.state.gate = gate
 
     @app.middleware("http")
@@ -523,7 +535,7 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
         return {"counts": st["counts"], "counts_since": st["counts_since"], "counts_hours": st["counts_hours"], "ai_block": core.fw.s["ai_block"]}
 
     if web and web.is_dir():
-        app.mount("/assets", StaticFiles(directory=web / "assets"), name="assets")
+        app.mount("/assets", Assets(directory=web / "assets"), name="assets")
 
         @app.get("/")
         def index() -> FileResponse:
