@@ -61,6 +61,7 @@ def sec(tmp_path, monkeypatch):
     for m, f in ((kev, "fetch"), (kev, "fetch_fix"), (versions, "find_nas"), (versions, "fetch_log")):
         monkeypatch.setattr(m, f, offline)
     core = Core(tmp_path / "data", br, tmp_path, tmp_path / "events.jsonl", str(tmp_path / "router"))
+    core.keep = 0  # 測試裡資料一直在變：統計每次都重算（留著不重算的行為另外測）
     core.cmds = []
 
     async def run_cmd(cmd, timeout=30, data=None):
@@ -470,3 +471,20 @@ def test_backup_includes_sechub(tmp_path, monkeypatch):
     f = backup.make_backup(d, tmp_path / "out")
     assert {"secdata/intel.db", "secdata/routerfw.json"} <= set(tarfile.open(f).getnames())
     backup.verify(f)
+
+
+def test_open_is_instant_stats_are_kept_and_warmed(sec, monkeypatch):
+    """2026-12-28：打開畫面要等一到三秒。統計算一次留著，背景每分鐘把快過期的重算，打開的人拿現成的。"""
+    calls = []
+    real = sec.intel.stats
+    monkeypatch.setattr(sec.intel, "stats", lambda *a, **k: calls.append(a[0]) or real(*a, **k))
+    sec.keep = 300
+    a = sec.stats(1)
+    assert sec.stats(1) is a and len(calls) == 1  # 第二次是現成的
+    sec.stats(7, now=time.time())
+    assert len(calls) == 2 and 7 not in sec._stats  # 指定時間的（週報）不留、也不拿留著的
+    now = time.time()
+    sec.warm(now)  # 剛算的 24 小時不用重算；7 天的還沒有，補上
+    assert len(calls) == 3 and 7 in sec._stats
+    sec.warm(now + 250)  # 再 60 秒就會過期：先重算
+    assert len(calls) == 5 and sec.stats(1) is not a
