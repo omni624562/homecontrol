@@ -470,7 +470,7 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
     SHOW: dict[str, dict[str, tuple[str, ...]]] = {
         "GET": {"/api/netwatch": (), "/api/secwatch": (), "/api/dnsflow": (), "/api/secwatch/notes": (), "/api/net/events": ("days",), "/api/evidence": ("ip", "from", "to"), "/api/evidence.csv": ("ip", "from", "to"),
                 "/api/guard": (), "/api/guard/stats": ("days",), "/api/guard/map": ("days",), "/api/trap": (), "/api/trap/report/{ip}": (), "/api/recon": ()},
-        "POST": {p: () for p in ("/api/netwatch/check", "/api/netwatch/accept", "/api/netwatch/speedtest", "/api/secwatch/run", "/api/secwatch/nas", "/api/secwatch/mark", "/api/secwatch/ai", "/api/secwatch/notify",
+        "POST": {p: () for p in ("/api/netwatch/check", "/api/netwatch/accept", "/api/netwatch/reboot", "/api/netwatch/speedtest", "/api/secwatch/run", "/api/secwatch/nas", "/api/secwatch/mark", "/api/secwatch/ai", "/api/secwatch/notify",
                                  "/api/secwatch/notes/run", "/api/secwatch/notes/state", "/api/guard/mine", "/api/guard/lookup/{ip}")},
         "PUT": {"/api/guard": ()},
         "DELETE": {"/api/guard/bans/{ip}": ()},

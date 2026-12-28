@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import os
 import random
 import logging
 import re
@@ -165,6 +166,13 @@ def _md(day: str) -> str:
     except ValueError:
         return day
     return f"{d.month}/{d.day}"
+
+
+# 在提醒旁邊直接幫 Jetson 重新開機：樹莓派有一把只能做這一件事的金鑰（Jetson 的 authorized_keys 用 command= 綁死，見 hosttools/jetson-reboot-setup.sh）
+JETSON_KEY = os.environ.get("PLUGHUB_JETSON_KEY", "/keys/jetson")
+JETSON = os.environ.get("PLUGHUB_JETSON", "nan@10.0.2.99")
+REBOOT_QUIET = 600  # 按了重新開機之後這麼久：Jetson 連不上是正常的，不通知
+SETUP = "還沒設定好：在樹莓派上跑一次 ~/homecontrol/app/hosttools/jetson-reboot-setup.sh（會問一次 Jetson 的密碼），之後就能直接按。"
 
 
 def _c(cid: str, group: str, label: str, status: str, detail: str, kind: str = "health", value: Any = None) -> dict[str, Any]:
@@ -725,6 +733,43 @@ class NetWatch:
             out.append({"mac": m, "n": n, "name": (labels.get(m) or {}).get("label") or r.name_of(m)})
         return sorted(out, key=lambda x: -x["n"])[:5]
 
+    def shown_checks(self) -> list[dict[str, Any]]:
+        """畫面上的檢查項目：能直接處理的標出來（can）。剛按了重新開機的那一列改說「重新開機中」、按鈕收起來。"""
+        return [{**c, "detail": "重新開機中，大約 3 分鐘後回來", "busy": True} if c["id"] == "jetson_reboot" and self.rebooting() else
+                {**c, "can": "reboot"} if c["id"] == "jetson_reboot" else c for c in self.checks]
+
+    def rebooting(self, now: float | None = None) -> bool:
+        return 0 <= (now or time.time()) - (self.s.get("reboot_at") or 0) < REBOOT_QUIET
+
+    async def reboot(self, who: str) -> None:
+        """提醒說「要重新開機才會生效」的時候，直接在這裡做。只有 Jetson（樹莓派重開的話，這個 App 自己也會停）。"""
+        if who != "jetson":
+            raise ValueError("這裡只能幫 Jetson 重新開機")
+        if not any(c["id"] == "jetson_reboot" for c in self.checks):
+            raise ValueError("Jetson 現在不需要重新開機")
+        if self.rebooting():
+            raise ValueError("已經在重新開機了，等幾分鐘")
+        if not os.path.isfile(JETSON_KEY):
+            raise ValueError(SETUP)
+        proc = await asyncio.create_subprocess_exec(
+            "ssh", "-T", "-i", JETSON_KEY, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8",
+            "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.path.with_name('jetson_known_hosts')}", JETSON,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), 20)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise ValueError("Jetson 沒有回應") from None
+        text = out.decode(errors="replace")
+        if "Permission denied" in text or "password is required" in text or "not allowed" in text:
+            raise ValueError(SETUP)
+        if proc.returncode == 255 and "closed" not in text.lower():  # 重開機時連線被 Jetson 切斷是正常的
+            raise ValueError(f"連不上 Jetson：{(text.strip().splitlines() or ['沒有回應'])[-1][:120]}")
+        if proc.returncode not in (0, 255):
+            raise ValueError(f"Jetson 沒有重新開機：{(text.strip().splitlines() or [''])[-1][:120]}")
+        self.s["reboot_at"] = time.time()
+        self.save()
+
     def accept(self, cid: str) -> None:
         """「這是我改的」：用現在的值當新的基準（失敗的服務：現在失敗的都當作已知）。"""
         c = next((x for x in self.checks if x["id"] == cid), None)
@@ -741,9 +786,12 @@ class NetWatch:
         韌體更新（info）通知一次就把新版本當基準。注意（warn）只顯示、不通知（巡家會提到）。"""
         notified, streak, base = self.s["notified"], self.s["streak"], self.s["baseline"]
         seen = set()
+        quiet = self.rebooting()
         for c in checks:
             cid, st = c["id"], c["status"]
             seen.add(cid)
+            if quiet and c["group"] == "jetson" and st in ("bad", "drift"):  # 剛按了重新開機：這幾分鐘連不上是正常的
+                continue
             g = GROUPS.get(c["group"], "")
             if st == "info":
                 self.hub.notifier.sec(f"{c['label']}更新了", f"{c['detail']}。其他設定都重新檢查過了，有被改掉的會另外通知。", tab="net")
@@ -792,7 +840,8 @@ class NetWatch:
         host = self._host() or {}
         return {
             "checked_at": self.checked_at,
-            "checks": self.checks,
+            # 剛按了重新開機：那一列改說「重新開機中」，按鈕收起來（下一次檢查 Jetson 回來就會消失）
+            "checks": self.shown_checks(),
             "groups": GROUPS,
             "lat": self.s["lat"][-(7 * 86400 // LAT_BUCKET):],
             "speed": self.s["speed"][-12:],
