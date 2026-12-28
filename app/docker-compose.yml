@@ -29,6 +29,8 @@ services:
       - ${BACKUP_HOST_DIR:-./backup}:/backup:rslave
       # 登入路由器的金鑰（只讀路由器的連線裝置清單）；沒有這個檔案就不讀路由器
       - ${HOME}/.ssh/homehub_router:/keys/router:ro
+      # 只能叫 Jetson 重新開機的金鑰（Jetson 那邊綁死成只做這一件事；deploy.sh 會自己產生，設定見 hosttools/jetson-reboot-setup.sh）
+      - ${HOME}/.ssh/homehub_jetson:/keys/jetson:ro
     restart: unless-stopped
 
   # 資安中心（sechub/）：https://樹莓派的IP:8444，只在家裡和 VPN 用。攻擊情報、路由器的封鎖清單由它管。

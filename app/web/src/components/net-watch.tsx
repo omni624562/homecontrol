@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Ban, CheckCircle2, ChevronDown, Gauge, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
+import { Ban, CheckCircle2, ChevronDown, Gauge, Loader2, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { BarChart, type Bar } from "@/components/bar-chart";
@@ -11,7 +12,7 @@ import { cn } from "@/lib/utils";
 // 網路監測：健康、設定被改回去、外網品質、AdGuard（後端 plughub/netwatch.py）
 
 export type Status = "ok" | "warn" | "bad" | "drift" | "info" | "unknown";
-export interface Check { id: string; group: string; label: string; status: Status; detail: string; kind: string }
+export interface Check { id: string; group: string; label: string; status: Status; detail: string; kind: string; can?: "reboot"; busy?: boolean }
 export interface Lat { t: number; gw: number | null; wan: number | null; loss: number | null; ploss?: number | null; jit?: number | null }
 export interface Speed { t: number; down: number; up: number; ping: number; server: string }
 export interface WatchData {
@@ -168,6 +169,27 @@ export function NetWatch({ side }: { side?: ReactNode }) {
                         {c.kind === "failed" ? "知道了" : "這是我改的"}
                       </Button>
                     )}
+                    {/* 看完就能在這裡做：不用再切去別的地方 */}
+                    {c.can === "reboot" && (
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button size="sm" variant="outline" className="bg-background" disabled={busy === c.id}>
+                            {busy === c.id ? <Loader2 className="animate-spin" /> : <RotateCcw />}現在重新開機
+                          </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>現在幫 {d.groups[c.group]} 重新開機？</AlertDialogTitle>
+                            <AlertDialogDescription className="leading-relaxed">大約 3 分鐘。這段時間跑在 {d.groups[c.group]} 上的東西（錄影、辨識畫面裡的人）會停，開好之後自己恢復。這幾分鐘連不上它不會發通知。</AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>先不要</AlertDialogCancel>
+                            <AlertDialogAction onClick={() => act(c.id, "/api/netwatch/reboot", { who: c.group }, "重新開機中，大約 3 分鐘後回來")}>重新開機</AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                    )}
+                    {c.busy && <span className="flex items-center gap-1.5 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />重新開機中</span>}
                   </li>
                 ))}
               </ul>

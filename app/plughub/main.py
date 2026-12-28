@@ -55,7 +55,7 @@ POST …/auth/options、…/auth {"credential"} 驗證
 GET  /api/tls               HTTPS 狀態；GET /api/tls/ca.crt 下載根憑證（不用配對）
 GET  /api/health            健康檢查（不用配對）：{"ok", "version"}；主程式卡住回 503
 GET  /api/netwatch          網路監測（健康、設定被改、外網品質、AdGuard）；POST /api/netwatch/check 重新檢查、
-                            POST /api/netwatch/accept {"id"} 這是我改的、GET/POST /api/todo/snooze 首頁鈴鐺先不用提醒、POST /api/netwatch/speedtest 現在測速
+                            POST /api/netwatch/accept {"id"} 這是我改的、POST /api/netwatch/reboot {"who": "jetson"} 重新開機、GET/POST /api/todo/snooze 首頁鈴鐺先不用提醒、POST /api/netwatch/speedtest 現在測速
 GET  /api/trap              陷阱（外面直接敲 IP 的進假網站）：同一夥、試的帳密、病毒位址、假密碼被用；GET /api/trap/report/{ip} 檢舉信草稿
 GET  /api/recon             慢慢偵察：外面來源一年的精簡紀錄裡看得到的樣子
 GET  /api/evidence?ip=&from=&to=  證據：外面每一筆連線（永久存在 evidence.db）；ip 可用 1.2.3.*，日期 YYYY-MM-DD（台灣時間）；/api/evidence.csv 下載
@@ -4069,6 +4069,16 @@ async def netwatch_check() -> dict[str, Any]:
     """現在重新檢查一次（會重讀路由器的設定）。"""
     hub.netwatch._router_at = 0.0
     await hub.netwatch.check()
+    return hub.netwatch.status()
+
+
+@app.post("/api/netwatch/reboot")
+async def netwatch_reboot(body: dict = Body(...)) -> dict[str, Any]:
+    """{"who": "jetson"} 提醒說要重新開機的那一台，直接重開（只有 Jetson；只在家裡或 VPN）。"""
+    try:
+        await hub.netwatch.reboot(str(body.get("who") or ""))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
     return hub.netwatch.status()
 
 

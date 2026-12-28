@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import time
+
+import pytest
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -344,3 +346,34 @@ def test_exposure_fetch_weekly(tmp_path, monkeypatch):
     w.router_raw = {"wan_ip": "5.6.7.8"}
     asyncio.run(w._exposure(NOW + 2 * 86400))
     assert calls == ["1.2.3.4", "5.6.7.8"]  # IP 換了馬上重查
+
+
+def test_reboot_from_the_notice(tmp_path, monkeypatch):
+    """2026-12-28：提醒說「要重新開機才會生效」，旁邊就要能按；按了之後那幾分鐘連不上不通知。"""
+    import asyncio
+
+    w, sent = _watch(tmp_path)
+    go = lambda who: asyncio.run(w.reboot(who))  # noqa: E731
+    with pytest.raises(ValueError, match="現在不需要"):
+        go("jetson")
+    w.checks = [nw._c("jetson_reboot", "jetson", "重新開機", "warn", "裝了更新，要重新開機才會生效"), nw._c("pi_reboot", "pi", "重新開機", "warn", "x")]
+    with pytest.raises(ValueError, match="只能幫 Jetson"):
+        go("pi")
+    monkeypatch.setattr(nw, "JETSON_KEY", str(tmp_path / "none"))
+    with pytest.raises(ValueError, match="還沒設定好"):
+        go("jetson")
+    by = {c["id"]: c for c in w.shown_checks()}
+    assert by["jetson_reboot"].get("can") == "reboot" and "can" not in by["pi_reboot"]  # 樹莓派重開的話 App 自己會停：不給按
+    w.s["reboot_at"] = time.time()
+    by = {c["id"]: c for c in w.shown_checks()}
+    assert by["jetson_reboot"].get("busy") and "can" not in by["jetson_reboot"] and "重新開機中" in by["jetson_reboot"]["detail"]
+    with pytest.raises(ValueError, match="已經在重新開機"):
+        go("jetson")
+    down = [nw._c("jetson", "jetson", "連線", "bad", "連不上 Jetson"), nw._c("upnp", "wan", "UPnP", "bad", "被打開了")]
+    w._notify(down)
+    w._notify(down)
+    assert sent == ["網路監測：UPnP"]  # Jetson 這幾分鐘連不上是正常的；別的照樣通知
+    w.s["reboot_at"] = time.time() - nw.REBOOT_QUIET - 1
+    w._notify(down)
+    w._notify(down)
+    assert "網路監測：連線" in sent  # 過了還連不上：通知
