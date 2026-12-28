@@ -407,9 +407,8 @@ class Core:
         """最近 14 天（攻擊情報頁可以換成 1、7、30 天），外面每個來源在誘餌做過的事、敲過路由器的哪些埠：{"acts", "an", "actor", "days", "research", "tools", "last", "knock"}。
         整理一次留 1～5 分鐘（資料越多、整理越久，就留越久）。真的入口（App）記到的不在這裡，每次看事件的時候才加進去（story_sources），才不會慢半拍。"""
         at, got, ttl = self._ans.get(n_days) or (0.0, {}, 60.0)
-        if got and not fresh and 0 <= now - at < ttl:
+        if got and not fresh and 0 <= now - at < ttl + min(120.0, ttl):  # 多等一下：背景（warm）會在過期前重算，看的人不用自己算
             return got
-        began = time.time()
         since, skip = now - n_days * 86400, self.skip()
         with self.intel._lock:
             rows = self.intel.db.execute("SELECT t, ip, kind, body, method, ua, path FROM decoy WHERE t >= ? AND kind IN ('login','shell','cmd','request','raw','relay','mcp') ORDER BY t", (since,)).fetchall()
@@ -455,7 +454,7 @@ class Core:
         self._fresh_geo()
         research = {ip for ip in acts if attacker.source_tag(self.asn.lookup(ip)) == "research"}  # 照 IP 登記的單位（Censys、Shodan、Shadowserver…），不是照它自己怎麼說
         got = {"acts": acts, "an": {ip: tactics.analyze(a) for ip, a in acts.items()}, "actor": attacker.label(evs), "days": days, "research": research, "tools": tools, "last": last, "knock": knock}
-        self._ans[n_days] = (now, got, min(300.0, max(60.0, 30 * (time.time() - began))))
+        self._ans[n_days] = (now, got, self.keep)  # 誘餌 5 分鐘才讀一次新的，不用更常重算
         return got
 
     def tell_new24(self) -> None:
@@ -636,8 +635,8 @@ class Core:
         return out
 
     def story_sources(self, now: float, fresh: bool = False) -> dict[str, Any]:
-        """事件要用的全部材料。留 60 秒（點 IP、點裝置的面板共用這一份，不用每點一次重讀一次）；fresh：現在就重讀。"""
-        if not fresh and self._src[1] and 0 <= now - self._src[0] < 60:
+        """事件要用的全部材料。留 90 秒、背景每分鐘重讀（點 IP、點裝置的面板共用這一份，不用每點一次重讀一次）；fresh：現在就重讀。"""
+        if not fresh and self._src[1] and 0 <= now - self._src[0] < min(self.keep, STORY_KEEP):
             return self._src[1]
         since = now - storymod.DAYS * 86400
         base = self.analysis(now)
@@ -923,6 +922,9 @@ class Core:
         """每分鐘：把畫面一打開就會問的東西先算好，快過期的重算。這樣打開的人拿到的都是現成的，不用等。
         事件每分鐘重讀；統計每 keep 秒；地圖只重算有人看過的那幾種天數。"""
         soon = max(0.0, self.keep - 90)  # 下一次來之前會過期的，現在就重算
+        for d in {storymod.DAYS, *WARM_DAYS}:  # 先算這個：下面的事件、攻擊分析都用它
+            if now - (self._ans.get(d) or (0.0,))[0] >= soon:
+                self.analysis(now, d, fresh=True)
         try:
             self.stories(now, fresh=True)
         except (BridgeError, ValueError) as err:
@@ -930,9 +932,6 @@ class Core:
         for d in WARM_DAYS:
             if now - self._stats.get(d, (0.0,))[0] >= soon:
                 self.stats(d, fresh=True)
-            at, _got, ttl = self._ans.get(d) or (0.0, {}, 0.0)
-            if d != storymod.DAYS and now - at >= max(0.0, ttl - 90):
-                self.analysis(now, d, fresh=True)
         for d in {storymod.DAYS, *WARM_DAYS, *self._sums}:  # 總覽的精簡卡看 14 天；攻擊情報看過哪幾種天數就顧哪幾種
             try:
                 self.attack_summary(now, d, fresh=True)

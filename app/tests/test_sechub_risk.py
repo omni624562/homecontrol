@@ -222,8 +222,11 @@ def test_blocked_follows_the_real_list_and_is_fresh(live):
     b = live.blocked_fn()
     assert b(BAD) == "你自己封鎖的網段" and b(OTHER) is None and "Claude" in b("45.9.1.1") and b("1.2.3.4") is None and b("x") is None
     assert b("45.9.2.2") is None  # 30 天前封的已經過期，路由器上沒有了
+    live.keep = 300  # 平常的設定（測試裡預設每次重算）
     first = live.analysis(now)
-    assert live.analysis(now + 30) is first and live.analysis(now + 400) is not first  # 整理好的留一下，不用每次重算；過幾分鐘會重新整理
+    assert live.analysis(now + 30) is first and live.analysis(now + 400) is first  # 整理好的留著；快過期時背景會重算，看的人多等一下也不用自己算
+    assert live.analysis(now + 30, fresh=True) is not first and live.analysis(now + 500) is not live.analysis(now + 30)  # 背景重算；真的太舊就自己算
+    live.keep = 0
     live.fw.s["manual"] = {}
     live._stale()
     assert live.entity_ip(BAD, now)["blocked"] is None and live.entity_ip(BAD, now)["can_block"]
