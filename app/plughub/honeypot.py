@@ -91,7 +91,7 @@ def parse_body(body: bytes, ctype: str) -> dict[str, str]:
             d = json.loads(text)
             if isinstance(d, dict):
                 return {str(k): str(v) for k, v in d.items() if isinstance(v, (str, int, float))}
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
     try:
         return {k: v for k, v in parse_qsl(text, keep_blank_values=True)}
@@ -301,7 +301,8 @@ class Trap:
         ua_hdr = " ".join(v for k, v in headers if k.lower() == "user-agent")
         body_text = body[:BODY_MAX].decode("utf-8", "replace")
         urls = find_urls(path, query, body_text, plain_hdr, fetch_only=(ua_hdr,), skip_hosts=(to or "", *self.home_names))
-        used = sorted({m for m in _CANARY.findall(" ".join([path, query, body_text, hdr_text, basic_auth(headers)]))})
+        used = sorted({m for m in _CANARY.findall(" ".join([body_text if method == "POST" else "", basic_auth(headers)]))})
+        # 網址、Referer 裡的不算：把假密碼放進連結，騙別人的瀏覽器或網址檢查程式來開，就能賴給無辜的人
         hits = [{"tok": t, **got} for t in used if (got := self.canaries.get(t) or self._from_decoy(t))]
         e: dict[str, Any] = {"t": now, "ip": ip, "m": clean(method, 8), "path": clean(path + (f"?{query}" if query else ""), 160), "fp": fp, "page": page}
         if to and _IP.match(to):
@@ -348,7 +349,7 @@ class Trap:
         if self.on_find:
             for h in hits:
                 self.on_find("canary", h["tok"], "有人拿誘餌裡的假密碼回來用",
-                             f"{ip} 用了 {time.strftime('%m/%d %H:%M', time.localtime(h['t']))} 給 {h['ip']} 的假密碼（{h['path']}），是同一夥人" +
+                             f"{ip} 用了 {time.strftime('%m/%d %H:%M', time.localtime(h['t']))} 給 {h['ip']} 的假密碼（{h['path']}），很可能是同一夥人" +
                              ("，而且換了 IP" if h["ip"] != ip else ""), ip)
             for u in urls:
                 self.on_find("payload", u, "抓到攻擊者放病毒的位址", f"{ip} 叫我們去下載 {u}（沒有去連，只記下來，可以拿去檢舉）", ip)

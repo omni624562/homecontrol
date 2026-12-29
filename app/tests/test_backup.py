@@ -1,5 +1,7 @@
 import sqlite3
 import tarfile
+import threading
+import time
 from datetime import date, datetime
 
 from plughub import backup
@@ -98,9 +100,28 @@ def test_daily_schedule_and_failure_notice(data_dir, tmp_path, monkeypatch):
     assert notes == ["備份失敗"]
 
 
+def test_hung_nas_does_not_stop_the_app(data_dir, monkeypatch):
+    """NAS 沒回應時讀資料夾會一直卡著：畫面和排程不能跟著等（2026-12-30 紅隊）。"""
+    gate = threading.Event()
+    monkeypatch.setattr(backup, "target_dir", lambda: gate.wait(20) and None)
+    b = backup.Backup(data_dir, print)
+    t = time.time()
+    assert not b.ready() and b.report()["loading"] and time.time() - t < 0.5
+    told = []
+    b.notify, b._scan_at = (lambda *a: told.append(a[0])), t - backup.SCAN_STUCK - 1
+    b.ready(), b.ready()
+    assert told == ["備份沒有辦法做"]  # 卡半小時：講一次就好
+    gate.set()
+
+
 def test_not_configured(data_dir, tmp_path, monkeypatch):
     monkeypatch.setenv("PLUGHUB_BACKUP_ROOT", str(tmp_path / "missing"))
     b = backup.Backup(data_dir, print)
+    assert b.report()["loading"] and not b._listing or b.report()["configured"] is False  # 還沒看過 NAS：不等，先說在讀
+    for _ in range(100):
+        if b.ready():
+            break
+        time.sleep(0.02)
     assert b.report()["configured"] is False
     assert b.run()["ok"] is False
 

@@ -381,7 +381,8 @@ class Cameras:
             msg = str(err) or type(err).__name__
             if st.get("error") != msg:
                 _LOGGER.warning("攝影機 %s 讀不到：%s", cam.get("name") or cam["host"], msg)
-            st.update(ok=False, error=msg, at=now)
+            # 追蹤的資料也要清掉：不然斷線的攝影機會一直被當成「還在看」，大門口斷了，沒人在家的警報就不會響
+            st.update(ok=False, error=msg, at=now, engine=None, objects=None, tracks=None, samples=None, poses=None)
             if st.get("person"):  # 連不上就當作人走了，不要讓燈一直開著
                 st.update(person=False, since=now)
                 return "off"

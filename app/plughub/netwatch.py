@@ -577,13 +577,15 @@ class NetWatch:
         if now - self.checked_at >= CHECK_EVERY:
             await self.check()
         if self._speed_due(datetime.now()):
+            self.s["speed_try"] = time.time()
+            self.save()
             self.hub._spawn(self.speedtest())
 
     def _speed_due(self, now: datetime) -> bool:
         if self.speed_busy or now.weekday() != SPEED_WEEKDAY or now.hour != SPEED_HOUR:
             return False
         last = (self.s["speed"] or [{}])[-1].get("t") or 0
-        return time.time() - last > 20 * 3600
+        return time.time() - max(last, self.s.get("speed_try") or 0) > 20 * 3600  # 沒量成功也算試過：測一次要用掉約 2 GB
 
     # ---- 每 5 分鐘：檢查 ----
     async def _router_read(self) -> None:

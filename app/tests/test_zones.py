@@ -96,6 +96,13 @@ def test_line_in_when_away_waits_for_family(app_module, monkeypatch):
     assert "樓梯口：回來" in sent[-1][0] and sent[-1][2] == "urgent"
 
 
+async def _zones(hub, *a):
+    """看一次區域，再等背景問「多了什麼」的那件事做完。"""
+    await hub._zones_check(*a)
+    while hub._bg:
+        await asyncio.gather(*list(hub._bg))
+
+
 def test_object_zone_learns_and_reports(app_module, monkeypatch):
     hub, sent, _ = _hub(app_module, monkeypatch)
     cam, st = hub.cameras.list[0], hub.cameras.state["g"]
@@ -110,8 +117,8 @@ def test_object_zone_learns_and_reports(app_module, monkeypatch):
     assert len(cam["zones"][0]["refs"]) == 1  # 沒人、穩定 60 秒：自己記住正常的樣子
     rng = np.random.default_rng(1)
     sigs["now"] = (rng.random((64, 64)) * 3).astype(np.float32)  # 變很多（邊緣量變多）
-    asyncio.run(hub._zones_check(cam, st, b"j", 100, [], False))
-    asyncio.run(hub._zones_check(cam, st, b"j", 100 + 120, [], False))
+    asyncio.run(_zones(hub, cam, st, b"j", 100, [], False))
+    asyncio.run(_zones(hub, cam, st, b"j", 100 + 120, [], False))
     assert "門口地板多了東西" in sent[-1][0] and hub.face_log.items[-1]["thumb"]
     assert len(cam["zones"][0]["refs"]) == 2  # 變了之後的樣子也記起來（包裹放著不會一直講）
 

@@ -31,6 +31,7 @@ STATIC_EVERY = 24 * 3600
 LIVE_EVERY = 60
 IDLE_EVERY = 600  # 收班後
 NEARBY_EVERY = 7 * 24 * 3600  # 家附近有哪些路線：一週更新一次（全部站牌約 4 萬筆）
+NEARBY_RETRY = 3600  # 沒查成功：一小時後再試，中間照樣查到站時間
 NEARBY_MAX = 60
 
 
@@ -77,6 +78,7 @@ class Bus:
         self.static_at = 0.0
         self.error: str | None = None
         self._tried = 0.0
+        self._near_failed = 0.0
         try:
             d = json.loads(self.path.read_text("utf-8"))
             self.routes, self.for_names, self.missing = d["routes"], d["names"], d.get("missing", [])
@@ -104,7 +106,7 @@ class Bus:
         if now - self._tried < 20:
             return None
         key = self._home_key()
-        if key and (key != self.nearby_for or now - self.nearby_at > NEARBY_EVERY):
+        if key and (key != self.nearby_for or now - self.nearby_at > NEARBY_EVERY) and now - self._near_failed > NEARBY_RETRY:
             return "nearby"
         if not names:
             return None
@@ -128,7 +130,9 @@ class Bus:
         self._tried = time.time()
         try:
             if what == "nearby":
+                self._near_failed = time.time()
                 self._nearby()
+                self._near_failed = 0.0
                 return
             if what == "static":
                 self._static()

@@ -39,6 +39,8 @@ SHELL_IDLE = 90  # 這麼久沒打字就切斷
 SHELL_CMDS = 60
 SHELL_LIVE = 8
 SHELL_DAY = 10  # 同一個 IP 一天幾次
+IP_CONN = 12  # 同一個 IP 同時幾條：一個來源不能把位子全占走
+IP_EVENTS = 4000  # 同一個 IP 一小時最多記幾筆：灌爆紀錄會把別人真的動作擠掉
 TRY_OK = 3  # 第幾次密碼就放進來
 SSH_BANNER = "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10"
 _live = 0
@@ -49,7 +51,24 @@ def clip(v: object, n: int = 200) -> str:
     return "".join(ch if ch.isprintable() else "?" for ch in s)[:n]
 
 
+_count: dict[str, int] = {}
+_hour = 0
+
+
+def enough(ip: str) -> bool:
+    """這個來源這一小時記太多了。"""
+    global _hour
+    h = int(time.time() // 3600)
+    if h != _hour or len(_count) > 50000:
+        _hour = h
+        _count.clear()
+    _count[ip] = _count.get(ip, 0) + 1
+    return _count[ip] > IP_EVENTS
+
+
 def log(ev: dict) -> None:
+    if enough(str(ev.get("ip"))):
+        return
     ev = {"t": round(time.time(), 3), **ev}
     try:
         if os.path.exists(EVENTS) and os.path.getsize(EVENTS) > MAX_FILE:
@@ -66,20 +85,34 @@ def peer(w: asyncio.StreamWriter) -> str:
 
 
 _given: dict[str, str] = {}  # 來源 → 給它的那一把
+_issued: set[str] = set()  # 真的發過的（包含上一份檔案裡的）：自己編一個長得像的不算
+
+
+def new_mark() -> None:
+    """假檔案裡放密碼的記號每次啟動都換：原始碼看得到固定的記號，打 echo 記號就會露餡。"""
+    new = f"@@{secrets.token_hex(8)}@@"
+    for k in ("ENV", "RUNBOOK", "GIT"):
+        setattr(fake, k, getattr(fake, k).replace(fake.KEY, new))
+    for k, v in fake.FILES.items():
+        fake.FILES[k] = v.replace(fake.KEY, new)
+    fake.KEY = new
 
 
 def load_given() -> None:
-    try:
-        with open(GIVEN, encoding="utf-8") as f:
-            for ln in f:
-                try:
-                    d = json.loads(ln)
-                    if CANARY.fullmatch(d["tok"]) and len(_given) < MAX_GIVEN:
-                        _given[str(d["ip"])] = d["tok"]
-                except (ValueError, KeyError, TypeError):
-                    continue
-    except OSError:
-        pass
+    for path in (GIVEN + ".1", GIVEN):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for ln in f:
+                    try:
+                        d = json.loads(ln)
+                        if CANARY.fullmatch(d["tok"]):
+                            _issued.add(d["tok"])
+                            if path == GIVEN and len(_given) < MAX_GIVEN:
+                                _given[str(d["ip"])] = d["tok"]
+                    except (ValueError, KeyError, TypeError):
+                        continue
+        except OSError:
+            pass
 
 
 def fill(ip: str, svc: str, text: str, path: str) -> str:
@@ -96,6 +129,7 @@ def fill(ip: str, svc: str, text: str, path: str) -> str:
             except OSError:
                 pass
         _given[ip] = tok
+        _issued.add(tok)
         try:
             with open(GIVEN, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"t": round(time.time()), "ip": ip, "path": clip(path, 60), "tok": tok}) + "\n")
@@ -107,7 +141,7 @@ def fill(ip: str, svc: str, text: str, path: str) -> str:
 
 def used(ip: str, svc: str, where: str, *texts: str) -> bool:
     """送來的東西裡有沒有我們發過的假密碼；有就記一筆（where：用在哪裡）。"""
-    toks = sorted({t for x in texts for t in CANARY.findall(x)})[:3]
+    toks = sorted({t for x in texts for t in CANARY.findall(x) if t in _issued})[:3]
     for t in toks:
         log({"ip": ip, "svc": svc, "kind": "canary", "method": where, "body": t})
     return bool(toks)
@@ -172,20 +206,34 @@ async def run_shell(ip: str, svc: str, read, write, ver: str = "", echo_nl: str 
         _shells -= 1
 
 
+_by_ip: dict[str, int] = {}
+
+
+def left(ip: str) -> None:
+    n = _by_ip.get(ip, 0) - 1
+    if n > 0:
+        _by_ip[ip] = n
+    else:
+        _by_ip.pop(ip, None)
+
+
 def gate(fn, limit: int = CONN_S):
     """同時太多條就直接關；每條最多 limit 秒。"""
     async def wrap(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
         global _live
-        if _live >= MAX_CONN:
+        ip = peer(w)
+        if _live >= MAX_CONN or _by_ip.get(ip, 0) >= IP_CONN:
             w.close()
             return
         _live += 1
+        _by_ip[ip] = _by_ip.get(ip, 0) + 1
         try:
             await asyncio.wait_for(fn(r, w), limit)
         except Exception:  # noqa: BLE001
             pass
         finally:
             _live -= 1
+            left(ip)
             try:
                 w.close()
             except Exception:  # noqa: BLE001
@@ -270,7 +318,8 @@ async def http(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
     log({"ip": ip, "svc": "http", "kind": "request", "method": clip(method, 10), "path": clip(path, 300),
          "ua": clip(hv.get("user-agent", ""), 200), "host": clip(hv.get("host", ""), 100), "fp": fp,
          "hdrs": names[:20], "body": clip(body, 500)})
-    used(ip, "http", "網頁", path, body.decode("utf-8", "replace"), *(h[1] for h in hdrs), basic(hv.get("authorization", "")))
+    # 只看送出來的內容和登入用的標頭。網址裡的不算：把假密碼放進連結，騙別人的瀏覽器、網址檢查程式來開，就能賴給無辜的人
+    used(ip, "http", "網頁", body.decode("utf-8", "replace") if method == "POST" else "", basic(hv.get("authorization", "")))
     low = path.lower()
     page = fake.web(path) if method in ("GET", "HEAD") else None
     if page is not None:
@@ -307,16 +356,18 @@ class SSHServer(asyncssh.SSHServer):
         self.conn = conn
         # 不管在做什麼，時間到就切斷
         self.timer = asyncio.get_running_loop().call_later(CONN_S + SHELL_S, conn.abort)
-        if _ssh_live > MAX_CONN:
-            asyncio.get_running_loop().call_soon(conn.abort)
         p = conn.get_extra_info("peername")
         self.ip = p[0] if p else "?"
+        _by_ip[self.ip] = _by_ip.get(self.ip, 0) + 1
+        if _ssh_live > MAX_CONN or _by_ip[self.ip] > IP_CONN:
+            asyncio.get_running_loop().call_soon(conn.abort)
         self.ver = ""
         log({"ip": self.ip, "svc": "ssh", "kind": "connect"})
 
     def connection_lost(self, exc: Exception | None) -> None:
         global _ssh_live
         _ssh_live -= 1
+        left(self.ip)
         self.timer.cancel()
 
     def connection_requested(self, dest_host: str, dest_port: int, orig_host: str, orig_port: int) -> bool:
@@ -381,6 +432,7 @@ async def ssh_session(p: asyncssh.SSHServerProcess) -> None:
 async def main() -> None:
     resource.setrlimit(resource.RLIMIT_DATA, (MAX_MEM, MAX_MEM))
     os.makedirs(OUT, exist_ok=True)
+    new_mark()
     load_given()
     keyf = os.path.join(OUT, "ssh_host_key")
     if not os.path.exists(keyf):
