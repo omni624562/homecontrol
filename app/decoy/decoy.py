@@ -4,16 +4,21 @@
 - 同一個 IP 試到第 3 次密碼就「登入成功」，進到假的指令畫面（fake.py：純文字對文字，什麼都不執行），記下他打的指令和下載網址。
   一次最多 5 分鐘（90 秒沒打字就切斷）、60 個指令；同時最多 8 個；同一個 IP 一天最多 10 次。轉送連線（拿來當跳板）、傳檔案一律拒絕。
 - /mcp 是假的 AI 工具伺服器：看攻擊者會叫 AI 工具做什麼。
+- 假檔案（.env、.git/config、維護手冊）裡的密碼每個來源一把、記在 given.jsonl：之後在哪裡被拿來用，都知道是給了誰。
+  只看有沒有人用，不拿它去連任何人。
 - 每條連線最多 30 秒（假的指令畫面 5 分半）、同時最多 100 條，內容只記前面一小段。
 - 家庭中控（plughub）每幾分鐘讀這個檔案，整理成「攻擊情報」。
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
+import re
 import resource
+import secrets
 import time
 
 import asyncssh
@@ -23,6 +28,9 @@ import fake
 OUT = os.environ.get("DECOY_OUT", "/out")
 EVENTS = os.path.join(OUT, "events.jsonl")
 MAX_FILE = 50 * 1024 * 1024
+GIVEN = os.path.join(OUT, "given.jsonl")  # 發出去的假密碼：家庭中控（plughub/honeypot.py）也會查，才認得出有人拿到真的入口去用
+MAX_GIVEN = 5000  # 最多記幾個來源
+CANARY = re.compile(r"hp7[a-z0-9]{16}")  # 跟 App 的誘餌（plughub/honeypot.py）發的長得一樣
 MAX_CONN = 100
 MAX_MEM = 192 * 1024 * 1024  # 樹莓派的核心不理 Docker 的 mem_limit，自己限制（超過就 MemoryError，那條連線斷掉）
 CONN_S = 30
@@ -57,20 +65,76 @@ def peer(w: asyncio.StreamWriter) -> str:
     return p[0] if p else "?"
 
 
+_given: dict[str, str] = {}  # 來源 → 給它的那一把
+
+
+def load_given() -> None:
+    try:
+        with open(GIVEN, encoding="utf-8") as f:
+            for ln in f:
+                try:
+                    d = json.loads(ln)
+                    if CANARY.fullmatch(d["tok"]) and len(_given) < MAX_GIVEN:
+                        _given[str(d["ip"])] = d["tok"]
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        pass
+
+
+def fill(ip: str, svc: str, text: str, path: str) -> str:
+    """把假檔案裡密碼的位置換成這個來源專用的一把；第一次給的時候記下來。"""
+    if fake.KEY not in text:
+        return text
+    tok = _given.get(ip)
+    if tok is None:
+        tok = "hp7" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(16))
+        if len(_given) >= MAX_GIVEN:  # 太多了：從頭來過（舊的那份留著當 .1，還查得到）
+            _given.clear()
+            try:
+                os.replace(GIVEN, GIVEN + ".1")
+            except OSError:
+                pass
+        _given[ip] = tok
+        try:
+            with open(GIVEN, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"t": round(time.time()), "ip": ip, "path": clip(path, 60), "tok": tok}) + "\n")
+        except OSError:
+            pass
+        log({"ip": ip, "svc": svc, "kind": "bait", "body": tok})
+    return text.replace(fake.KEY, tok)
+
+
+def used(ip: str, svc: str, where: str, *texts: str) -> bool:
+    """送來的東西裡有沒有我們發過的假密碼；有就記一筆（where：用在哪裡）。"""
+    toks = sorted({t for x in texts for t in CANARY.findall(x)})[:3]
+    for t in toks:
+        log({"ip": ip, "svc": svc, "kind": "canary", "method": where, "body": t})
+    return bool(toks)
+
+
+def basic(v: str) -> str:
+    """Authorization: Basic … 解開來看（假密碼會包在裡面）。"""
+    try:
+        return base64.b64decode(v.split(" ", 1)[1][:400], validate=False).decode("utf-8", "replace") if v.lower().startswith("basic ") else ""
+    except (ValueError, IndexError):
+        return ""
+
+
 _tries: dict[str, int] = {}
 _sess: dict[tuple[str, int], int] = {}
 _shells = 0
 
 
-def let_in(ip: str) -> bool:
-    """這次密碼要不要假裝正確。"""
+def let_in(ip: str, ours: bool = False) -> bool:
+    """這次密碼要不要假裝正確。ours：用的是我們發出去的假密碼，第一次就對。"""
     if len(_tries) > 20000:
         _tries.clear()
     _tries[ip] = _tries.get(ip, 0) + 1
     day = int(time.time() // 86400)
     for k in [k for k in _sess if k[1] != day]:
         del _sess[k]
-    if _tries[ip] < TRY_OK or _shells >= SHELL_LIVE or _sess.get((ip, day), 0) >= SHELL_DAY or len(_sess) > 20000:
+    if (_tries[ip] < TRY_OK and not ours) or _shells >= SHELL_LIVE or _sess.get((ip, day), 0) >= SHELL_DAY or len(_sess) > 20000:
         return False
     _tries[ip] = 0
     _sess[(ip, day)] = _sess.get((ip, day), 0) + 1
@@ -79,6 +143,7 @@ def let_in(ip: str) -> bool:
 
 def log_cmd(ip: str, svc: str, line: str, ver: str = "") -> None:
     log({"ip": ip, "svc": svc, "kind": "cmd", "body": clip(line, fake.MAX_CMD), "ver": ver, "urls": [clip(u, 300) for u in fake.urls(line)]})
+    used(ip, svc, "指令", line[:4096])
 
 
 async def run_shell(ip: str, svc: str, read, write, ver: str = "", echo_nl: str = "\n") -> None:
@@ -97,7 +162,7 @@ async def run_shell(ip: str, svc: str, read, write, ver: str = "", echo_nl: str 
                     if line.strip() in ("exit", "logout", "quit"):
                         return
                     await asyncio.sleep(0.2)
-                    out = fake.shell_raw(line)
+                    out = fill(ip, svc, fake.shell_raw(line), "/var/www/.env")
                     if out:
                         write(out.replace("\n", echo_nl))
                 write(f"root@{fake.HOST}:~# ")
@@ -150,8 +215,9 @@ async def telnet(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
         if not user and not pw:
             return
         log({"ip": ip, "svc": "telnet", "kind": "login", "user": user, "pass": pw})
+        ours = used(ip, "telnet", "Telnet 密碼", user, pw)
         await asyncio.sleep(1.5)
-        if user and "HTTP/" not in user and let_in(ip):
+        if user and "HTTP/" not in user and let_in(ip, ours):
             log({"ip": ip, "svc": "telnet", "kind": "shell", "user": user, "pass": pw})
             w.write(b"\r\n")
 
@@ -169,7 +235,7 @@ async def telnet(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
 LOGIN_HTML = (b"<!doctype html><html><head><title>Login</title></head><body><form method=post action=/login>"
               b"<input name=username placeholder=Username><input name=password type=password placeholder=Password>"
               b"<button>Sign in</button></form></body></html>")
-INDEX_HTML = b"<!doctype html><html><head><title>Welcome</title></head><body><h1>Welcome</h1><p><a href=/login>Admin login</a></p></body></html>"
+INDEX_HTML = b"<!doctype html><html><head><title>Welcome</title></head><body><h1>Welcome</h1><p><a href=/login>Admin login</a></p><!-- staff notes: /internal/notes.txt --></body></html>"
 
 
 def _resp(code: str, body: bytes, ctype: str = "text/html") -> bytes:
@@ -204,13 +270,19 @@ async def http(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
     log({"ip": ip, "svc": "http", "kind": "request", "method": clip(method, 10), "path": clip(path, 300),
          "ua": clip(hv.get("user-agent", ""), 200), "host": clip(hv.get("host", ""), 100), "fp": fp,
          "hdrs": names[:20], "body": clip(body, 500)})
+    used(ip, "http", "網頁", path, body.decode("utf-8", "replace"), *(h[1] for h in hdrs), basic(hv.get("authorization", "")))
     low = path.lower()
-    if ("mcp" in low or low.startswith("/sse")) and method == "POST":
+    page = fake.web(path) if method in ("GET", "HEAD") else None
+    if page is not None:
+        out = _resp("200 OK", fill(ip, "http", page, path).encode(), "text/plain")
+        if method == "HEAD":
+            out = out.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
+    elif ("mcp" in low or low.startswith("/sse")) and method == "POST":
         ans, notes = fake.mcp(body)
         for what, text in notes:
             log({"ip": ip, "svc": "mcp", "kind": "mcp", "method": clip(what, 80), "body": clip(text, fake.MAX_CMD), "fp": fp,
                  "ua": clip(hv.get("user-agent", ""), 200), "urls": [clip(u, 300) for u in fake.urls(text)]})
-        out = _resp("202 Accepted", b"") if ans is None else _resp("200 OK", json.dumps(ans).encode(), "application/json")
+        out = _resp("202 Accepted", b"") if ans is None else _resp("200 OK", fill(ip, "mcp", json.dumps(ans), "/var/www/.env").encode(), "application/json")
     elif "mcp" in low or low.startswith("/sse"):
         out = _resp("405 Method Not Allowed", b'{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Method not allowed. Use POST."}}', "application/json")
     elif any(k in low for k in ("login", "admin", "logon", "signin", "portal", "vpn")):
@@ -266,8 +338,9 @@ class SSHServer(asyncssh.SSHServer):
 
     async def validate_password(self, username: str, password: str) -> bool:
         log({"ip": self.ip, "svc": "ssh", "kind": "login", "user": clip(username, 80), "pass": clip(password, 80), "ver": self.ver})
+        ours = used(self.ip, "ssh", "SSH 密碼", username[:200], password[:200])
         await asyncio.sleep(1.5)
-        if not let_in(self.ip):
+        if not let_in(self.ip, ours):
             return False
         log({"ip": self.ip, "svc": "ssh", "kind": "shell", "user": clip(username, 80), "pass": clip(password, 80), "ver": self.ver})
         return True
@@ -289,7 +362,7 @@ async def ssh_session(p: asyncssh.SSHServerProcess) -> None:
             return
         if p.command is not None:  # ssh 主機 "指令"
             log_cmd(ip, "ssh", p.command, ver)
-            p.stdout.write(fake.shell_raw(p.command))
+            p.stdout.write(fill(ip, "ssh", fake.shell_raw(p.command), "/var/www/.env"))
             return
 
         async def read() -> str | None:
@@ -308,6 +381,7 @@ async def ssh_session(p: asyncssh.SSHServerProcess) -> None:
 async def main() -> None:
     resource.setrlimit(resource.RLIMIT_DATA, (MAX_MEM, MAX_MEM))
     os.makedirs(OUT, exist_ok=True)
+    load_given()
     keyf = os.path.join(OUT, "ssh_host_key")
     if not os.path.exists(keyf):
         asyncssh.generate_private_key("ssh-ed25519").write_private_key(keyf)

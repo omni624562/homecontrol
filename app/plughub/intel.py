@@ -280,7 +280,7 @@ class Intel:
             top[ip] += pk
         for r in dc:
             top[r[1]] += 5
-        kinds = attacker.label(((r[1], {"t": r[0], "kind": r[3], "body": r[11], "method": r[7], "ua": r[8]}) for r in dc),
+        kinds = attacker.label(((r[1], {"t": r[0], "kind": r[3], "body": r[11], "method": r[7], "ua": r[8], "path": r[6]}) for r in dc),
                                [r for r in said if r[0] not in skip])
         groups: dict[str, list[dict[str, Any]]] = {k: [] for k in attacker.TYPES}
         for ip, k in kinds.items():

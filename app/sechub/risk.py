@@ -73,7 +73,7 @@ def outside(an: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
     """外面來的一件事。an：tactics.merge 的分析；f：{"days", "quiet_days"（幾天沒再來）, "ips", "actor", "blocked", "research", "linked": [裝置], "real_ips": n（路由器在真的裝置前面擋下）, "own": {代號: 名稱}}。
     分兩邊算：
     - 在誘餌做的（做到哪一步、找你家有的那種設備、好幾天都回來、像真人、換很多 IP）
-    - 碰到你家真的東西（在真的入口試東西、拿假密碼回來用、路由器在真的裝置前面擋下、家裡的裝置連過它）
+    - 碰到你家真的東西（在真的入口試東西、拿假密碼回來用（在誘餌用的也算：那是看過內容才會做的事）、路由器在真的裝置前面擋下、家裡的裝置連過它）
     沒有在真的東西上試過的（只碰誘餌，或在真的入口只看了一眼）：誘餌那一邊算一半，而且最多到「低」，不會請你處理。
     在真的東西上試過的：兩邊都照算。"""
     why: list[dict[str, Any]] = []
@@ -95,6 +95,9 @@ def outside(an: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
         add(10, f"{f['days']} 天都回來")
     if (f.get("actor") or {}).get("type") in ("person", "agent", "hybrid") and f["actor"].get("sure") != "low":
         add(10, {"person": "像真人在操作，不是亂掃的程式", "agent": "像 AI 在操作，會看回應再決定下一步", "hybrid": "程式加 AI 在操作，會看回應再決定下一步"}[f["actor"]["type"]])
+    for i, text in (("wide", "SSH、Telnet、網頁都試了"), ("mask", "一直換瀏覽器名稱來偽裝")):
+        if any(t["id"] == i for t in an["tech"]):
+            add(3, text)
     if f.get("ips", 1) >= 5:
         add(5, f"同一套工具換了 {f['ips']} 個 IP")
     decoy = sum(w["pts"] for w in why)
