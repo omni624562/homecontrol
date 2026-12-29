@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Archive, ChevronRight, GraduationCap, LayoutDashboard, ListTree, Plug, Radar, ShieldCheck, TriangleAlert, Unplug, Wifi } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { LoadFail, Stale } from "@/components/sec-ui";
 import { AttackNotes } from "@/components/attack-notes";
 import { EvidenceView } from "@/components/evidence-view";
 import { decideCount, GuardScore, OutsideLog, OutsideView, useGuard } from "@/components/guard-stats";
@@ -19,6 +21,7 @@ import { DevicesView } from "@/sec/devices";
 import { StoryView } from "@/sec/story";
 import { VaultView } from "@/sec/vault";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { setHub } from "@/lib/hub-base";
 import { cn } from "@/lib/utils";
 import { hhmm } from "@/sec/time";
@@ -165,41 +168,54 @@ function Num({ v, label, tab }: { v: number; label: string; tab: Tab }) {
   );
 }
 
+// 哪個部分停了 → 到哪裡看、哪裡修
+const PART_AT: Record<string, string> = { decoy: "#intel", knock: "#net", inside: "#inside", machines: "#inside", vault: "#vault", fw: "#fw", app: appUrl };
+
 function Home() {
-  const [d, setD] = useState<Overview | null>(null);
-  const [err, setErr] = useState(false);
+  const { d, err, retry } = useLoad<Overview>("/api/overview", 60000);
   const guard = useGuard(30);
-  useEffect(() => {
-    const load = () => api<Overview>("GET", "/api/overview").then((r) => { setD(r); setErr(false); }).catch(() => setErr(true));
-    load();
-    const t = setInterval(load, 60000);
-    return () => clearInterval(t);
-  }, []);
-  if (!d) return err ? <p className="text-muted-foreground">讀不到資料，等一下會再試。</p> : <div className="h-48 animate-pulse rounded-xl bg-muted" />;
+  const [busy, setBusy] = useState(false);
+  if (!d) return err ? <LoadFail retry={retry} /> : <div className="h-48 animate-pulse rounded-xl bg-muted" />;
   const bad = d.parts.filter((p) => !p.ok);
   const ask = decideCount(guard.s);  // 在等你回答的（事件頁最上面「要處理」）
   // 三級說法：有要處理的才用黃色；只有「看一下」的還是綠色（沒有人進來，有空看一眼就好）
   const need = (a: Overview["alerts"][number]): Need => a.need ?? "look";
   const dos = d.alerts.filter((a) => need(a) === "do").length + bad.length + ask;
   const looks = d.alerts.filter((a) => need(a) === "look").length;
-  const head = dos ? (dos === ask ? `沒有人闖進來，有 ${ask} 件${NEED.do}` : `有 ${dos} 件${NEED.do}`) : looks ? `沒有${NEED.do}的，有 ${looks} 件${NEED.look}就好` : `現在沒事，${NEED.none}`;
+  const sure = !!guard.s;  // 入口的資料還沒讀到：先不要說「不用處理」
+  const known = async () => {
+    setBusy(true);
+    try {
+      await api("POST", "/api/vault/seen");
+      retry();
+    } catch (e) {
+      toast.error("沒有成功", { description: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const head = !dos && !sure ? (guard.err ? "有一部分現在讀不到" : "正在看有沒有事…") : dos ? (dos === ask ? `沒有人闖進來，有 ${ask} 件${NEED.do}` : `有 ${dos} 件${NEED.do}`) : looks ? `沒有${NEED.do}的，有 ${looks} 件${NEED.look}就好` : `現在沒事，${NEED.none}`;
   return (
     <div className="space-y-5">
-      <section className={cn("rounded-xl border px-4 py-4 sm:p-5", dos ? "border-amber-500/50 bg-amber-50 dark:bg-amber-500/10" : "border-emerald-600/40 bg-emerald-50 dark:bg-emerald-500/10")}>
+      <Stale err={err} retry={retry} />
+      <section className={cn("rounded-xl border px-4 py-4 sm:p-5", !dos && !sure ? "bg-card" : dos ? "border-amber-500/50 bg-amber-50 dark:bg-amber-500/10" : "border-emerald-600/40 bg-emerald-50 dark:bg-emerald-500/10")}>
         <h1 className="flex items-center gap-2 text-xl font-bold">
-          {dos ? <TriangleAlert className="size-6 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden /> : <ShieldCheck className="size-6 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />}
+          {!dos && !sure ? <ShieldCheck className="size-6 shrink-0 text-muted-foreground" aria-hidden /> : dos ? <TriangleAlert className="size-6 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden /> : <ShieldCheck className="size-6 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />}
           {head}
         </h1>
-        {dos + looks === 0 ? (
+        {dos + looks === 0 && !sure ? (
+          guard.err ? <p className="mt-1 text-sm text-muted-foreground">誰敲過家裡的 App 還沒讀到，所以不能說沒事。<button type="button" className="tap ml-1 text-primary hover:underline" onClick={() => { void guard.load(); }}>再試一次</button></p> : null
+        ) : dos + looks === 0 ? (
           <p className="mt-1 text-sm text-muted-foreground">外面一直有人在敲門和試密碼，那是平常的；他們碰到的是誘餌，不是你家。</p>
         ) : (
           <ul className="mt-2.5 space-y-2">
             {ask > 0 && <li className="flex flex-wrap items-baseline gap-x-2"><NeedChip need="do" /><a href="#story" className="underline decoration-dotted underline-offset-4">有 {ask} 個問題在等你回答</a></li>}
-            {bad.map((p) => <li key={p.key} className="flex flex-wrap items-baseline gap-x-2"><NeedChip need="do" /><span>{p.label}：{p.text}</span></li>)}
+            {bad.map((p) => <li key={p.key} className="flex flex-wrap items-baseline gap-x-2"><NeedChip need="do" /><span className="min-w-0">{p.label}：{p.text}</span><a href={PART_AT[p.key] ?? "#home"} className="text-sm text-primary hover:underline">去看</a></li>)}
             {d.alerts.map((a) => (
               <li key={a.text} className="flex flex-wrap items-baseline gap-x-2">
                 <NeedChip need={need(a)} />
                 <a href={a.key ? `#story/${encodeURIComponent(a.key)}` : `#${a.tab}`} className="min-w-0 break-words underline decoration-dotted underline-offset-4">{a.text}</a>
+                {a.tab === "vault" && <Button size="sm" variant="outline" className="bg-background" disabled={busy} onClick={known}>我知道了</Button>}
                 {a.why && <span className="basis-full text-sm text-muted-foreground sm:basis-auto">{a.why}</span>}
               </li>
             ))}

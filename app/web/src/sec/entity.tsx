@@ -119,7 +119,7 @@ export function Dev({ name, className }: { name: string; className?: string }) {
 }
 
 interface IpData {
-  kind: "ip"; ip: string; manual?: string | null; country: string | null; city: string | null; org: string | null; tags: string[]; blocked: string | null; can_block: boolean; block_note?: string | null; research: boolean; tool?: boolean;
+  kind: "ip"; ip: string; manual?: string | null; country: string | null; city: string | null; org: string | null; tags: string[]; blocked: string | null; pending?: boolean; can_block: boolean; block_note?: string | null; research: boolean; tool?: boolean;
   actor: { type: string; sure: string; why: string[] } | null; days: number; last: number | null; an: { stage: number; reached: boolean[]; intent: string[]; tech: Tech[] };
   knock: number[]; pairs: string[]; door: { n: number; paths: string[] } | null; stories: StoryRef[]; peers: string[]; linked: string[];
 }
@@ -168,8 +168,8 @@ function IpBody({ d, go, reload }: { d: IpData; go: (hash: string) => void; relo
   const unblock = async () => {
     setBusy(true);
     try {
-      await api("POST", "/api/routerfw/unblock", { net: d.ip });
-      toast.success("解除了");
+      const r = await api<{ pending?: string[] }>("POST", "/api/routerfw/unblock", { net: d.ip });
+      toast.success(r.pending?.includes(d.ip) ? "記下來了，正在叫路由器解除" : "解除了");
       reload();
     } catch (e) {
       toast.error("沒有解除", { description: (e as Error).message });
@@ -180,8 +180,8 @@ function IpBody({ d, go, reload }: { d: IpData; go: (hash: string) => void; relo
   const block = async () => {
     setBusy(true);
     try {
-      await api("POST", "/api/routerfw/block", { net: d.ip, why: "在資安中心看過它做的事" });
-      toast.success("好，路由器封鎖它了", { description: "不會到期。要解除：再點這個 IP，或到「自動防禦」。", action: { label: "復原", onClick: () => { void unblock(); } } });
+      const r = await api<{ pending?: string[] }>("POST", "/api/routerfw/block", { net: d.ip, why: "在資安中心看過它做的事" });
+      toast.success(r.pending?.includes(d.ip) ? "記下來了，正在送到路由器" : "好，路由器封鎖它了", { description: "不會到期。要解除：再點這個 IP，或到「自動防禦」。", action: { label: "復原", onClick: () => { void unblock(); } } });
       reload();
     } catch (e) {
       toast.error("沒有封成", { description: (e as Error).message });
@@ -189,6 +189,11 @@ function IpBody({ d, go, reload }: { d: IpData; go: (hash: string) => void; relo
       setBusy(false);
     }
   };
+  useEffect(() => {  // 還在送到路由器：好了就更新這一塊
+    if (!d.pending) return;
+    const t = setTimeout(reload, 3000);
+    return () => clearTimeout(t);
+  });
   const evidence = () => {
     try { sessionStorage.setItem("evidence-ip", d.ip); } catch { /* 無痕模式 */ }
     go("#vault");
@@ -207,11 +212,11 @@ function IpBody({ d, go, reload }: { d: IpData; go: (hash: string) => void; relo
         </p>
         {d.blocked ? (
           <div className="flex flex-wrap items-center gap-3 text-sm">
-            <p className="flex min-w-0 flex-1 basis-56 items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden /><span>路由器已經封鎖它（{d.blocked}），它連不到你家。只有誘餌還讓它碰，才看得到它想做什麼。{d.manual && d.manual !== d.ip && `要解除整段 ${d.manual}，到「自動防禦」。`}</span></p>
+            <p className="flex min-w-0 flex-1 basis-56 items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden /><span>{d.pending ? `已經記下要封鎖（${d.blocked}），正在送到路由器…` : `路由器已經封鎖它（${d.blocked}），它連不到你家。`}只有誘餌還讓它碰，才看得到它想做什麼。{d.manual && d.manual !== d.ip && `要解除整段 ${d.manual}，到「自動防禦」。`}</span></p>
             {d.manual === d.ip && <Button size="sm" variant="outline" disabled={busy} onClick={unblock}>解除</Button>}
           </div>
         )
-          : d.can_block ? <div className="flex flex-wrap items-center gap-3 text-sm"><span className="min-w-0 flex-1 basis-40 text-muted-foreground">路由器還沒封鎖它。</span><Button size="sm" variant="outline" disabled={busy} onClick={block}><Ban />封鎖這個 IP</Button></div>
+          : d.can_block ? <div className="flex flex-wrap items-center gap-3 text-sm"><span className="min-w-0 flex-1 basis-40 text-muted-foreground">{d.pending ? "正在叫路由器解除封鎖…" : "路由器還沒封鎖它。"}</span><Button size="sm" variant="outline" disabled={busy} onClick={block}><Ban />封鎖這個 IP</Button></div>
             : <p className="text-sm text-muted-foreground">{d.block_note ? `路由器沒有封鎖它。${d.block_note}` : "路由器沒有封鎖它（這個位址不能從這裡封：是公共服務、家人用過的，或還沒設定路由器）。"}</p>}
       </div>
       <Part title="做到哪一步"><Stages reached={d.an.reached} /></Part>
@@ -295,7 +300,7 @@ export function EntitySheet() {
   const fresh = d && (d.kind === "ip" ? d.ip : d.name) === name ? d : null;
   const sub = fresh ? (fresh.kind === "ip" ? [fresh.country, fresh.city, fresh.org].filter(Boolean).join("・") || "查不到它在哪裡"
     : [fresh.type || (fresh.machine ? "電腦" : null), fresh.ip, fresh.aka.length ? `也叫 ${fresh.aka.join("、")}` : null].filter(Boolean).join("・") || "家裡的裝置") : "讀取中";
-  const body = err ? <p className="py-6 text-center text-sm text-muted-foreground">{err}</p> : !fresh ? <div className="h-40 animate-pulse rounded-xl bg-muted" />
+  const body = err && !fresh ? <p className="py-6 text-center text-sm text-muted-foreground">{err}<button type="button" className="tap ml-2 text-primary hover:underline" onClick={() => setN((x) => x + 1)}>再試一次</button></p> : !fresh ? <div className="h-40 animate-pulse rounded-xl bg-muted" />
     : fresh.kind === "ip" ? <IpBody d={fresh} go={go} reload={() => setN((x) => x + 1)} /> : <DevBody d={fresh} go={go} />;
   if (wide)
     return (

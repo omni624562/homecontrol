@@ -484,7 +484,7 @@ def test_open_is_instant_stats_are_kept_and_warmed(sec, monkeypatch):
     sec.stats(7, now=time.time())
     assert len(calls) == 2 and 7 not in sec._stats  # 指定時間的（週報）不留、也不拿留著的
     now = time.time()
-    sec.warm(now)  # 剛算的 24 小時不用重算；7 天的還沒有，補上
-    assert len(calls) == 3 and 7 in sec._stats
-    sec.warm(now + 250)  # 再 60 秒就會過期：先重算
-    assert len(calls) == 5 and sec.stats(1) is not a
+    sec.warm(now)  # 剛算的 24 小時不用重算；7 天、30 天的還沒有，補上
+    assert len(calls) == 4 and 7 in sec._stats and 30 in sec._stats and 30 in sec._ans
+    sec.warm(now + 250)  # 再 60 秒就會過期：先重算（30 天的留半小時，不用）
+    assert len(calls) == 6 and sec.stats(1) is not a

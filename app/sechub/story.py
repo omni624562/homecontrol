@@ -169,7 +169,7 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
         | {ip for ip, d in src["door"].items() if {"canary", "trip", "peek", "cred"} & set(d["kinds"])} \
         | {ip for ip, an in (src.get("an") or {}).items() if an["own"] or an["real_try"]}  # 找你家有的設備、在真的入口試東西的，也值得看
     acts = src.get("acts") or {}
-    hot = set().union(*(a["used"] for a in acts.values()))
+    hot = set().union(*(a["used"] | {k for k in a["given"] if k.startswith("from:")} for a in acts.values()))
     pick |= {ip for ip, a in acts.items() if hot & a["given"]}  # 假密碼是先給了誰的
     made = []
     for ips in tactics.campaigns(acts, pick, _p24):

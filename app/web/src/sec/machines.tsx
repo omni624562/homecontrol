@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { ChevronRight, Copy, Download, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Wait, WhatIs } from "@/components/sec-ui";
+import { LoadFail, Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { Card } from "@/sec/card";
 import { Dev, NEED, type Need } from "@/sec/entity";
@@ -120,19 +121,13 @@ function Row({ m, busy, post }: { m: Machine; busy: boolean; post: (path: string
 }
 
 export function MachinesCard() {
-  const [d, setD] = useState<Data | null>(null);
+  const { d, set: setD, err, retry } = useLoad<Data>("/api/machines", 30000);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(false);
   const [name, setName] = useState("");
   const [os, setOs] = useState<Os>("windows");
   const [got, setGot] = useState<{ name: string; os: Os } | null>(null);
-  const load = useCallback(() => api<Data>("GET", "/api/machines").then(setD).catch(() => {}), []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 30000);
-    return () => clearInterval(t);
-  }, [load]);
-  if (!d) return <Wait className="h-32" />;
+  if (!d) return err ? <LoadFail retry={retry} /> : <Wait className="h-32" />;
   const act = async (f: () => Promise<void>) => {
     setBusy(true);
     try { await f(); } catch (e) { toast.error("沒有成功", { description: (e as Error).message }); } finally { setBusy(false); }

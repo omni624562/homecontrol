@@ -34,6 +34,8 @@ _LOGGER = logging.getLogger(__name__)
 COOKIE = "plughub_token"  # 跟家庭中控同一張（plughub/auth.py）
 CHECK_KEEP = 60
 CHECK_OFFLINE = 86400
+CHECK_WAIT = 1.0  # 認得的裝置：家庭中控一秒沒回就先照上次的（24 小時內）
+CHECK_DOWN = 30  # 剛剛才沒回：這段時間不用每個請求都再等一次
 CSP = ("default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
@@ -62,6 +64,7 @@ class Gate:
     def __init__(self, bridge: Bridge) -> None:
         self.bridge = bridge
         self.seen: dict[str, tuple[float, dict[str, Any]]] = {}
+        self.down = 0.0
 
     def check(self, ip: str, token: str | None, now: float | None = None) -> dict[str, Any] | None:
         now = now or time.time()
@@ -69,10 +72,16 @@ class Gate:
         old = self.seen.get(k)
         if old and now - old[0] < CHECK_KEEP:
             return old[1]
+        known = bool(old) and now - old[0] < CHECK_OFFLINE  # type: ignore[index]
+        if known and 0 <= now - self.down < CHECK_DOWN:
+            return old[1]  # type: ignore[index]
         try:
-            d = self.bridge.call("POST", "check", {"ip": ip, "token": token}, timeout=5)
+            d = self.bridge.call("POST", "check", {"ip": ip, "token": token}, timeout=CHECK_WAIT if known else 5)
         except BridgeError as err:
-            return old[1] if err.status == 0 and old and now - old[0] < CHECK_OFFLINE else None
+            if err.status == 0:
+                self.down = now
+            return old[1] if err.status == 0 and known else None  # type: ignore[index]
+        self.down = 0.0
         if not d.get("ok"):
             self.seen.pop(k, None)
             return None
@@ -134,6 +143,8 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
                 if not request.state.device and path != "/api/auth":
                     return JSONResponse({"detail": "先在家庭中控登入", "unpaired": True}, status_code=401)
         response = await call_next(request)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and response.status_code < 400 and path != "/api/agent/hello":
+            core._stale()  # 按了什麼、電腦回報了什麼：事件和總覽馬上重新整理（每個按鈕都算，不用一個一個記得）
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -162,29 +173,29 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
     @app.get("/api/intel")
     async def intel_get(days: int = 7) -> dict[str, Any]:
         """最近幾天（1～90）的整理、週報、AbuseIPDB 狀態。"""
-        st = await asyncio.to_thread(core.stats, _days(days))
-        return {**core.intel.status(), "stats": st, "days": _days(days), "abuse_on": bool(core.abuse_key())}
+        st, now = await asyncio.to_thread(lambda: (core.stats(_days(days)), core.intel.status()))
+        return {**now, "stats": st, "days": _days(days), "abuse_on": bool(core.abuse_key())}
 
     @app.get("/api/intel/map")
     async def intel_map(days: int = 7) -> dict[str, Any]:
         return await asyncio.to_thread(core.map, _days(days))
 
     @app.post("/api/intel/analyze")
-    async def intel_analyze() -> dict[str, Any]:
+    async def intel_analyze(days: int = 7) -> dict[str, Any]:
         """現在請 Claude 看新出現的東西（不用等 3 小時）。"""
         try:
             await core.analyze(time.time())
         except Exception as err:  # noqa: BLE001
             raise HTTPException(409, f"分析沒做成：{err}") from err
-        return await intel_get()
+        return await intel_get(days)
 
     @app.post("/api/intel/report")
-    async def intel_report() -> dict[str, Any]:
+    async def intel_report(days: int = 7) -> dict[str, Any]:
         try:
             await core.report(time.time())
         except Exception as err:  # noqa: BLE001
             raise HTTPException(409, f"週報沒寫成：{err}") from err
-        return await intel_get()
+        return await intel_get(days)
 
     @app.put("/api/intel/abuseipdb")
     async def intel_abuse(body: dict = Body(...)) -> dict[str, Any]:
@@ -334,8 +345,8 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             raise HTTPException(503, f"現在串不起來：{err}") from err
         if not m:
             raise HTTPException(404, "找不到這一件，重新整理再試")
-        core.close_story(m, bool(body.get("on", True)), time.time())
-        core.note("事件處理好了" if body.get("on", True) else "事件重新打開", key=key)
+        await asyncio.to_thread(core.close_story, m, bool(body.get("on", True)), time.time())
+        await core.anote("事件處理好了" if body.get("on", True) else "事件重新打開", key=key)
         return await stories()
 
     # ---- 電腦和 Jetson ----
@@ -510,6 +521,15 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
             await asyncio.to_thread(core.vault_check)
         except Exception as err:  # noqa: BLE001
             raise HTTPException(409, f"沒有驗成：{err}") from err
+        return core.vault.status()
+
+    @app.post("/api/vault/seen")
+    def vault_seen() -> dict[str, Any]:
+        """「NAS 上的證據被動過」：我知道了。紀錄留著，只是不再提醒。"""
+        a = core.vault.get("alarm")
+        if a and not a.get("seen"):
+            core.vault.put("alarm", {**a, "seen": round(time.time())})
+            core.note("知道 NAS 上的證據被動過", file=a["name"])
         return core.vault.status()
 
     # ---- 只給家庭中控（帶金鑰）----

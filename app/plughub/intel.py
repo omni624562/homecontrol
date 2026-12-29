@@ -159,6 +159,9 @@ def abuse_comment(svc: str, n: int, exploit: bool) -> str:
     return f"Honeypot: {what} ({n} in 24h)"
 
 
+DECOY_QUIET = 2 * 3600  # 誘餌這麼久沒有新紀錄就當成停了（14 天裡最長只空過 22 分鐘）
+
+
 class Intel:
     def __init__(self, data_dir: Path) -> None:
         self.dir = Path(data_dir)
@@ -501,7 +504,7 @@ class Intel:
             n_dc = self.db.execute("SELECT COUNT(*) FROM decoy").fetchone()[0]
             n_kn = self.db.execute("SELECT COUNT(*) FROM knock").fetchone()[0]
         return {"knock_at": self.s.get("knock_at") or None, "decoy_rows": n_dc, "knock_rows": n_kn,
-                "decoy_live": self.decoy_file.exists() and time.time() - os.path.getmtime(self.decoy_file) < 86400,
+                "decoy_live": self.decoy_file.exists() and time.time() - os.path.getmtime(self.decoy_file) < DECOY_QUIET,
                 "reports": self.s.get("reports", [])[-8:][::-1], "analyses": (self.s.get("analyses") or [])[-15:][::-1],
                 "ai_at": self.s.get("ai_at") or None, "reported_7d": len(self.s.get("reported") or {}),
                 "reported_today": (self.s.get("abuse_day") or {}).get(time.strftime("%Y-%m-%d"), 0), "error": self.s.get("error")}
