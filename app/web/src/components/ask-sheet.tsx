@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet } from "@/components/responsive-sheet";
-import { api } from "@/lib/api";
+import { api, apiLines } from "@/lib/api";
 import { applyAction } from "@/lib/actions";
 import { useHub } from "@/lib/hub";
 import type { AskAction } from "@/lib/types";
@@ -17,6 +17,7 @@ interface Msg {
   content: string;
   actions?: AskAction[];
   error?: boolean;
+  id?: number; // 正在寫的回答：用這個找到它
 }
 
 const Ctx = createContext<{ open: (ask?: unknown) => void } | null>(null); // open("問題")：打開並直接問這一句
@@ -77,7 +78,7 @@ export function AskSetup() {
 // 模型偶爾還是會寫 **粗體**：顯示成粗體，不要把星號露出來
 const rich = (t: string) => t.split(/\*\*([^*\n]+)\*\*/).map((x, i) => (i % 2 ? <b key={i}>{x}</b> : x));
 
-const SUGG = ["客廳的燈都關掉", "還有哪些東西開著？", "這個月哪個最耗電？", "昨天誰最晚回家？", "平日天黑開客廳立燈、11 點關", "訊號地圖哪裡訊號最弱？", "昨晚哪裡有動靜？"];
+const SUGG = ["客廳的燈都關掉", "還有哪些東西開著？", "這個月哪個最耗電？", "昨天誰最晚回家？", "明天有垃圾車嗎？", "平日天黑開客廳立燈、11 點關", "訊號地圖哪裡訊號最弱？", "昨晚哪裡有動靜？"];
 
 type SR = { lang: string; interimResults: boolean; continuous: boolean; onresult: (e: { results: ArrayLike<{ isFinal: boolean } & ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: (e: { error: string }) => void; start: () => void; stop: () => void };
 
@@ -86,6 +87,9 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
   const st = state?.assistant;
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [doing, setDoing] = useState(""); // 正在查什麼
+  const turn = useRef(0); // 每問一次加一；重新開始之後，舊的回答不要再寫進來
+  const acting = useRef(new Set<string>()); // 正在執行的卡片：連按兩下也只做一次
   const [listening, setListening] = useState(false);
   const rec = useRef<SR | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -107,7 +111,8 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
   };
   useEffect(() => {
     if (!open) hush(); // 面板關了就不再聽
-  }, [open]);
+    else if (st?.configured) api("POST", "/api/assistant/warm").catch(() => {}); // 先接好連線，第一句才不用多等
+  }, [open, st?.configured]);
   useEffect(() => hush, []);
 
   const send = async (text?: string) => {
@@ -118,14 +123,40 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
     setMsgs(next);
     setDraft("");
     setBusy(true);
+    setDoing("");
+    const id = ++turn.current;
+    const live = () => turn.current === id;
+    // 一邊收一邊寫進同一個泡泡
+    const put = (fn: (m: Msg) => Msg) =>
+      live() && setMsgs((ms) => (ms.some((m) => m.id === id) ? ms.map((m) => (m.id === id ? fn(m) : m)) : [...ms, fn({ role: "assistant", content: "", id })]));
+    let ended = false;
     try {
       const hist = next.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content }));
-      const r = await api<{ reply: string; actions: AskAction[] }>("POST", "/api/assistant/chat", { messages: hist });
-      setMsgs((m) => [...m, { role: "assistant", content: r.reply, actions: r.actions }]);
+      await apiLines("POST", "/api/assistant/chat", { messages: hist, stream: true }, (x) => {
+        const ev = x as { text?: string; clear?: boolean; doing?: string; error?: string; done?: { reply: string; actions: AskAction[] } };
+        if (ev.text) {
+          put((m) => ({ ...m, content: m.content + ev.text }));
+        } else if (ev.clear) {
+          put((m) => ({ ...m, content: "" }));
+        } else if (ev.doing) {
+          if (live()) setDoing(ev.doing);
+        } else if (ev.error) {
+          throw new Error(ev.error);
+        } else if (ev.done) {
+          ended = true;
+          const { reply, actions } = ev.done;
+          put((m) => ({ ...m, content: reply, actions, id: undefined }));
+        }
+      });
+      if (!ended) throw new Error("回答到一半斷線了，再問一次；要是有叫它開關東西，先看一下有沒有做");
     } catch (err) {
-      setMsgs((m) => [...m, { role: "assistant", content: `沒有成功：${(err as Error).message}`, error: true }]);
+      const msg = (err as Error).message;
+      if (!ended) put((m) => ({ ...m, content: `沒有成功：${msg}`, error: true, id: undefined }));
     } finally {
-      setBusy(false);
+      if (live()) {
+        setBusy(false);
+        setDoing("");
+      }
       setTimeout(() => input.current?.focus(), 50);
     }
   };
@@ -134,21 +165,26 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
   const sendRef = useRef(send);
   sendRef.current = send;
   useEffect(() => {
-    if (!open || !seed || !st?.configured) return;
+    if (!open || !seed || !st?.configured || busy) return; // 上一句還沒答完：答完再送，不要丟掉
     clearSeed();
     sendRef.current(seed);
-  }, [open, seed, st?.configured, clearSeed]);
+  }, [open, seed, st?.configured, clearSeed, busy]);
 
   // 卡片上的動作：使用者按了才真的做
   const act = async (mi: number, x: AskAction, skip: boolean) => {
     const set = (patch: Partial<AskAction>) =>
       setMsgs((ms) => ms.map((m, i) => (i !== mi ? m : { ...m, actions: m.actions?.map((a) => (a.id === x.id ? { ...a, ...patch } : a)) })));
+    if (acting.current.has(x.id)) return;
     if (skip) return set({ state: "skip" });
+    acting.current.add(x.id);
+    set({ state: "doing", err: undefined });
     try {
       await applyAction(x);
       set({ state: "done" });
     } catch (err) {
       set({ state: "err", err: (err as Error).message });
+    } finally {
+      acting.current.delete(x.id);
     }
   };
 
@@ -205,7 +241,7 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
                 </div>
               </div>
             )}
-            {msgs.map((m, i) => (
+            {msgs.map((m, i) => (m.id && !m.content ? null : (
               <div key={i} className={cn("flex flex-col gap-2", m.role === "user" ? "items-end" : "items-start")}>
                 <div
                   className={cn(
@@ -231,7 +267,12 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
                       ) : x.state === "skip" ? (
                         <span className="text-sm text-muted-foreground">不用了</span>
                       ) : x.state === "err" ? (
-                        <span className="text-sm text-destructive">{x.err || "失敗"}</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm text-destructive">沒有成功：{x.err || "失敗"}</span>
+                          <Button variant="outline" size="sm" onClick={() => act(i, x, false)}>再試一次</Button>
+                        </div>
+                      ) : x.state === "doing" ? (
+                        <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />處理中</span>
                       ) : (
                         <div className="flex gap-2">
                           <Button variant="ghost" size="sm" onClick={() => act(i, x, true)}>不要</Button>
@@ -242,9 +283,10 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
                   );
                 })}
               </div>
-            ))}
-            {busy && (
-              <div className="flex w-16 items-center justify-center gap-1 rounded-2xl rounded-bl-md bg-muted px-4 py-3.5" aria-label="思考中">
+            )))}
+            {busy && !msgs.some((m) => m.id && m.content) && (
+              <div className="flex w-fit items-center justify-center gap-1 rounded-2xl rounded-bl-md bg-muted px-4 py-3.5" aria-label="思考中">
+                {doing && <span className="mr-1 text-sm text-muted-foreground">{doing}</span>}
                 {[0, 150, 300].map((d) => <i key={d} className="size-1.5 animate-bounce rounded-full bg-muted-foreground" style={{ animationDelay: `${d}ms` }} />)}
               </div>
             )}
@@ -279,8 +321,8 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
               </Button>
             </form>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {msgs.length > 0 && <><button className="text-primary hover:underline" onClick={() => setMsgs([])}>重新開始</button>・</>}
-              每次提問會把需要的家裡資料（裝置名稱、開關狀態、誰在家）送到 Anthropic 處理{SRC ? "；用說的會經過瀏覽器的語音辨識（Google）" : ""}。本月用了約 {fmtUsd(st.month_usd)}。
+              {msgs.length > 0 && <><button className="text-primary hover:underline" onClick={() => { turn.current++; setMsgs([]); setBusy(false); setDoing(""); }}>重新開始</button>・</>}
+              每次提問會把需要的家裡資料（裝置名稱、開關狀態、誰在家、進出時間）送到 Anthropic 處理{SRC ? "；用說的會經過瀏覽器的語音辨識（Google）" : ""}。本月用了約 {fmtUsd(st.month_usd)}。
             </p>
           </div>
         </div>

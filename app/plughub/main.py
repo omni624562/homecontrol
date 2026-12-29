@@ -582,7 +582,7 @@ class _Gzip:
 
     即時推送（/api/events）不能壓：壓縮會把小訊息卡在緩衝區裡送不出去；圖片本來就壓過了也不壓。
     """
-    SKIP = ("/api/events", "/api/floorplan/image")
+    SKIP = ("/api/events", "/api/floorplan/image", "/api/assistant/chat")
 
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -2494,7 +2494,7 @@ async def sensing(minutes: int = 60, range: str = "1h", lite: bool = False) -> d
     lite=1（地圖每 10 秒用）：只要現在的擾動、房間動靜、網路裝置的連線摘要，不要每分鐘的紀錄。
     """
     if range in hub.SENSE_RANGES:
-        return hub.sensing_history(range)
+        return await hub.sense_history(range)
     return hub.sensing_report(max(5, min(60, minutes)), lite=lite)
 
 
@@ -2615,7 +2615,7 @@ async def del_arrive_rule(rid: str) -> dict[str, Any]:
 @app.get("/api/sensing/replay")
 async def sensing_replay(hours: int = 24) -> dict[str, Any]:
     """動靜回放：每 5 分鐘一格，每台裝置的擾動、每個房間的分數。"""
-    return hub.sensing_replay(max(1, min(48, hours)))
+    return await hub.sensing_replay(max(1, min(48, hours)))
 
 
 @app.get("/api/sensing/week")
@@ -3645,8 +3645,7 @@ async def set_sensing(body: dict = Body(...)) -> dict[str, Any]:
 @app.get("/api/energy")
 async def energy() -> dict[str, Any]:
     """用電頁的資料：插座自己記錄的開機時間 × 瓦數，近 30 天、近 12 個月、各裝置。"""
-    if time.time() - hub._usage_at > 600:
-        await hub.refresh_usage()
+    await hub.fresh_usage()
     return hub.energy_report()
 
 
@@ -4271,14 +4270,46 @@ async def ideas_drop(item_id: str, what: str) -> dict[str, Any]:
 
 
 @app.post("/api/assistant/chat")
-async def assistant_chat(request: Request, body: dict = Body(...)) -> dict[str, Any]:
-    """{"messages": [{"role": "user"|"assistant", "content": 文字}]} → {"reply", "actions", "usd"}"""
+async def assistant_chat(request: Request, body: dict = Body(...)) -> Any:
+    """{"messages": [{"role": "user"|"assistant", "content": 文字}]} → {"reply", "actions", "usd"}；"stream": true → 一行一個 JSON（text／clear／doing／done／error）"""
+    msgs, can_view = list(body.get("messages") or []), _can_view(request)
+    if not body.get("stream"):
+        return await _ask(msgs, can_view)
+    # 一邊寫一邊送：一行一個 JSON。工作在背景做完，畫面關掉也不會做到一半停下來
+    q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    async def work() -> None:
+        try:
+            q.put_nowait({"done": await _ask(msgs, can_view, q.put_nowait)})
+        except HTTPException as err:
+            q.put_nowait({"error": err.detail})
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("問家裡出錯")
+            q.put_nowait({"error": "家庭中控出錯了，等一下再試"})
+        finally:
+            q.put_nowait(None)
+    hub._spawn(work())
+
+    async def lines():
+        while (ev := await q.get()) is not None:
+            yield json.dumps(ev, ensure_ascii=False) + "\n"
+    return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/assistant/warm")
+async def assistant_warm() -> dict[str, Any]:
+    """打開「問家裡」：先接好連線，第一句才不用多等。"""
+    hub._spawn(assistant.warm())
+    return {"ok": True}
+
+
+async def _ask(msgs: list[dict[str, Any]], can_view: bool, emit: Any = None) -> dict[str, Any]:
     import anthropic  # noqa: PLC0415
 
     try:
-        result = await assistant.chat(list(body.get("messages") or []), can_view=_can_view(request))
+        result = await assistant.chat(msgs, can_view=can_view, emit=emit)
     except anthropic.AuthenticationError:
-        raise HTTPException(401, "API 金鑰無效，請到設定重新貼上") from None
+        raise HTTPException(400, "API 金鑰無效，請到設定重新貼上") from None
     except anthropic.PermissionDeniedError:
         raise HTTPException(403, "這把金鑰沒有權限，或帳戶沒有額度") from None
     except anthropic.RateLimitError:

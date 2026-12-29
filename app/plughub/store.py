@@ -16,6 +16,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 DEFAULTS: dict[str, Any] = {
     "rooms": [],  # [{"id", "name", "icon"}]，清單順序就是顯示順序
@@ -324,7 +325,9 @@ class EnergyLog:
     """每個插座每天用了幾度電。"""
 
     def __init__(self, path: Path) -> None:
+        self.path = path
         self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL")  # 別的執行緒在讀 30 天的資料時，這裡照樣寫得進去
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS daily (day TEXT, plug TEXT, kwh REAL, PRIMARY KEY (day, plug))"
         )
@@ -354,11 +357,15 @@ class EnergyLog:
         self.db.commit()
 
     def sense_buckets(self, since: int, bucket: int) -> dict[str, dict[int, tuple[float, float | None]]]:
-        """since 之後，每 bucket 秒一格：裝置 → {格子: (平均訊號, 最大擾動)}。"""
-        rows = self.db.execute(
-            "SELECT key, (ts - ?) / ? AS b, AVG(rssi), MAX(motion) FROM sense_min WHERE ts >= ? GROUP BY key, b",
-            (since, bucket, since),
-        ).fetchall()
+        """since 之後，每 bucket 秒一格：裝置 → {格子: (平均訊號, 最大擾動)}。在別的執行緒叫（自己開一條只讀的連線）。"""
+        db = sqlite3.connect(f"file:{quote(str(self.path))}?mode=ro", uri=True)
+        try:
+            rows = db.execute(
+                "SELECT key, (ts - ?) / ? AS b, AVG(rssi), MAX(motion) FROM sense_min WHERE ts >= ? GROUP BY key, b",
+                (since, bucket, since),
+            ).fetchall()
+        finally:
+            db.close()
         out: dict[str, dict[int, tuple[float, float | None]]] = {}
         for key, b, rssi, motion in rows:
             out.setdefault(key, {})[int(b)] = (rssi, motion)

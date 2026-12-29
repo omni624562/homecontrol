@@ -17,12 +17,12 @@ import logging
 import time
 import uuid
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 import anthropic
 from anthropic import beta_async_tool
 
-from . import geom
+from . import geom, quickask
 
 if TYPE_CHECKING:
     from .hub import Hub
@@ -41,7 +41,7 @@ SYSTEM = """你是「家庭中控」的助理，幫一個台灣家庭控制和�
 每個字都要是繁體（寫「這邊、設備、時間」，不要寫「这边、设备、时间」）。畫面只顯示純文字：不要用 Markdown（**粗體**、# 標題、`程式碼`）。
 
 規則：
-- 先用 get_home 看現在的狀態再動手；插座要用 ID 指定（從 get_home 拿）。名字對不上時，選最像的；真的不確定就問，不要亂猜。
+- 最後面附了「現在的狀況」（時間、插座、誰在家、最近誰進出、垃圾車、停水停電），是剛剛才整理的：直接用，不用再呼叫 get_home；動手之後想確認結果才用。插座要用 ID 指定。名字對不上時，選最像的；真的不確定就問，不要亂猜。
 - 使用者叫你開、關、定時、執行情境，就直接做（用 set_power、set_timer、run_scene），做完一句話說結果。
 - 「全部關閉」用 turn_off_all，它會請使用者確認。
 - 有「防呆」的插座，set_power 會回傳「等使用者確認」，照實告訴使用者畫面上有確認按鈕。鎖定的插座不能動。
@@ -50,12 +50,22 @@ SYSTEM = """你是「家庭中控」的助理，幫一個台灣家庭控制和�
 - 問使用時間、紀錄、誰在家、訊號、動靜，就用對應的查詢工具，回答重點和數字，必要時給一個建議。
 - 插座量不到電，只有「開了多久」；被問到用電、電費時，說只能看使用時間，不要自己估度數或電費。
 - 問題沒有現成答案時，自己用查詢工具找資料、組合起來算（例如分別查兩天再比較），不要叫使用者自己去看。
+- 垃圾車、停水停電、天氣警報「現在的狀況」裡就有；公車、YouBike 用 get_neighborhood。誰幾點回家、出門，看「最近進出」或 get_history。
 - 真的查不到的事才說不知道，並說明缺什麼資料。"""
+
+
+# 正在做什麼（回答還沒出來時顯示）
+DOING = {"get_home": "看家裡現在的狀況", "set_power": "開關插座", "set_timer": "設定時間", "run_scene": "執行情境", "turn_off_all": "準備全部關閉", "get_weather": "看天氣",
+         "get_energy": "看使用時間", "query_usage": "算使用時間", "get_history": "翻開關和進出紀錄", "get_schedules": "看排程", "propose_schedule": "寫排程草稿", "propose_scene": "寫情境草稿",
+         "get_signal_map": "看訊號和動靜", "get_automations": "看自動化規則", "propose_arrive_rule": "寫規則草稿", "propose_motion_rule": "寫規則草稿", "get_neighborhood": "看公車、YouBike",
+         "list_cameras": "看有哪些攝影機", "look_camera": "看攝影機", "look_recording": "看錄影", "camera_events": "翻攝影機紀錄", "search_recordings": "找錄影"}
 
 
 class Assistant:
     def __init__(self, hub: "Hub") -> None:
         self.hub = hub
+        self._client: tuple[Any, anthropic.AsyncAnthropic] | None = None
+        self._warm_at = 0.0
 
     # ---- 設定 ----
 
@@ -109,7 +119,71 @@ class Assistant:
 
     # ---- 對話 ----
 
-    async def chat(self, history: list[dict[str, str]], can_view: bool = True) -> dict[str, Any]:
+    def _api(self, key: str) -> anthropic.AsyncAnthropic:
+        """連線留著重複用：每次重新連線要多等零點幾秒。base_url 只有測試時才會設定（假的 API 伺服器）。"""
+        base = self._secrets().get("anthropic_base_url") or None
+        want = (id(asyncio.get_running_loop()), key, base)
+        if self._client is None or self._client[0] != want:
+            limits = anthropic.DEFAULT_CONNECTION_LIMITS
+            limits = type(limits)(max_connections=20, max_keepalive_connections=5, keepalive_expiry=240)
+            self._client = (want, anthropic.AsyncAnthropic(api_key=key, timeout=90.0, base_url=base,
+                                                           http_client=anthropic.DefaultAsyncHttpxClient(limits=limits)))
+        return self._client[1]
+
+    async def warm(self) -> None:
+        """打開「問家裡」時先把連線接好（只問模型清單，不花錢、不送家裡的資料）。"""
+        key = self._secrets().get("anthropic_api_key")
+        if not key or time.time() - self._warm_at < 120:
+            return
+        self._warm_at = time.time()
+        try:
+            await self._api(key).models.list(limit=1, timeout=8)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("先接連線失敗：%s", err)
+
+    def _situation(self) -> str:
+        """現在的狀況：每次都附上，簡單的問題就不用先查一輪再回答（少等好幾秒）。"""
+        hub = self.hub
+        now = datetime.now()
+        s = hub.snapshot()
+        cal = s["calendar"]
+        since = datetime.combine(now.date() - timedelta(days=1), datetime.min.time()).timestamp()
+        local = cal.get("local") or {}
+        al = cal.get("alerts") or {}
+        return json.dumps({
+            "now": f"{now:%Y-%m-%d %H:%M} 星期{DAYS[now.weekday()]}",
+            "sunrise": s["sun"].get("sunrise"), "sunset": s["sun"].get("sunset"), "today_holiday": cal.get("holiday"),
+            "plugs": [self._plug_brief(p) for p in hub.ordered()],
+            "scenes": [{"id": x["id"], "name": x["name"]} for x in hub.store.scenes],
+            "people": [{"name": p["name"], "home": p.get("home"), "since": self._when(p.get("since"))} for p in hub.people_report()],
+            "最近進出（昨天 0 點到現在，每一次）": self._come_go(since),
+            "垃圾車（今天起 7 天；usual 是最近實際到的時間）": [g for i in range(7) if (g := quickask.garbage_day(hub.local, now.date() + timedelta(days=i)))]
+            or "還沒選清運點（生活資訊頁可以選）",
+            "停水停電（跟你家有關的）": local.get("outages") or "沒有",
+            "停班停課": al.get("dayoff"), "天氣警報": al.get("warnings") or "沒有",
+        }, ensure_ascii=False, default=str)
+
+    @staticmethod
+    def _when(t: float | None) -> str | None:
+        return datetime.fromtimestamp(t).strftime("%m/%d %H:%M") if t else None
+
+    def _come_go(self, since: float) -> list[str]:
+        return [f"{self._when(x['t'])} {x['name']} {'回家' if x['home'] else '出門'}" for x in self.hub.store.data.get("presence_log") or []
+                if x.get("t", 0) >= since and x.get("name") and isinstance(x.get("home"), bool)][-60:]
+
+    async def chat(self, history: list[dict[str, str]], can_view: bool = True, emit: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+        """emit：有的話，回答一邊寫一邊送出去：{"text"} 多的字、{"clear"} 前面的字不要了（那是查資料前的過場話）、{"doing"} 正在查什麼。"""
+        send = emit or (lambda _ev: None)
+        actions: list[dict[str, Any]] = []
+        tools = self._tools(actions, can_view)
+        try:
+            quick = await quickask.answer(history, self.hub, {t.name: t for t in tools})
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("馬上回答的部分出錯，改問 Claude")
+            quick = None
+            actions.clear()
+        if quick:
+            return {"reply": quick, "actions": actions, "usd": 0.0, "quick": True}
         key = self._secrets().get("anthropic_api_key")
         if not key:
             raise RuntimeError("還沒設定 Anthropic API 金鑰")
@@ -123,14 +197,12 @@ class Assistant:
         st = self.status()
         if st["cap"] and st["month_usd"] >= st["cap"]:
             raise RuntimeError(f"這個月已經用了 US${st['month_usd']:.2f}，到了上限（設定 → 問家裡 可以調高）")
-        actions: list[dict[str, Any]] = []
-        tools = self._tools(actions, can_view)
-        # base_url 只有測試時才會設定（假的 API 伺服器）
-        client = anthropic.AsyncAnthropic(api_key=key, timeout=90.0, base_url=self._secrets().get("anthropic_base_url") or None)
+        client = self._api(key)
         kwargs: dict[str, Any] = {
             "model": model,
             "max_tokens": 4000,
-            "system": SYSTEM + self._camera_note(),
+            "system": [{"type": "text", "text": SYSTEM + self._camera_note(), "cache_control": {"type": "ephemeral"}},
+                       {"type": "text", "text": "現在的狀況：\n" + self._situation()}],
             "tools": tools,
             "messages": messages,
             "output_config": {"effort": "low"},
@@ -140,10 +212,18 @@ class Assistant:
             # 被安全機制擋下時，由伺服器自動改用其他模型回答
             kwargs["betas"] = ["server-side-fallback-2026-07-01"]
             kwargs["fallbacks"] = "default"
-        runner = client.beta.messages.tool_runner(max_iterations=8, **kwargs)
+        runner = client.beta.messages.tool_runner(max_iterations=8, stream=True, **kwargs)
         usd = 0.0
         last = None
-        async for message in runner:
+        async for stream in runner:
+            if last is not None:
+                send({"clear": True})
+            async for ev in stream:
+                if ev.type == "content_block_delta" and ev.delta.type == "text_delta":
+                    send({"text": ev.delta.text})
+                elif ev.type == "content_block_start" and ev.content_block.type == "tool_use":
+                    send({"doing": DOING.get(ev.content_block.name, "正在查")})
+            message = await stream.get_final_message()
             last = message
             usd += self._track(model, message.usage)
         self.hub.store.data["assistant_usage"][date.today().strftime("%Y-%m")]["count"] += 1
@@ -191,7 +271,7 @@ class Assistant:
 
         @beta_async_tool
         async def get_home() -> str:
-            """現在家裡的狀態：時間、每個插座（ID、名稱、房間、開關、開了多久、定時、防呆）、情境、誰在家。開關或回答問題前先呼叫。"""
+            """現在家裡的狀態：時間、每個插座（ID、名稱、房間、開關、開了多久、定時、防呆）、情境、誰在家。「現在的狀況」裡已經有同樣的資料，動手之後想確認結果才用。"""
             s = hub.snapshot()
             now = datetime.now()
             return json.dumps({
@@ -293,12 +373,21 @@ class Assistant:
             return json.dumps({"weather": c["weather"], "rain_skip_today": c.get("rain")}, ensure_ascii=False)
 
         @beta_async_tool
+        async def get_neighborhood() -> str:
+            """家附近：公車幾分鐘後到（只有設定裡選的路線）、YouBike 站還有幾台、停水停電。垃圾車在「現在的狀況」裡。"""
+            c = hub.snapshot()["calendar"].get("local") or {}
+            bus = [{"route": r["name"], "to": d.get("to"), "stop": (d.get("stop") or {}).get("name"),
+                    "minutes": round(d["sec"] / 60) if isinstance(d.get("sec"), (int, float)) and d["sec"] >= 0 else None, "first_bus": d.get("first")}
+                   for r in (c.get("bus") or {}).get("routes") or [] for d in r["dirs"]]
+            bikes = [{k: b.get(k) for k in ("name", "bikes", "ebikes", "docks", "m")} for b in (c.get("bike") or {}).get("near") or []]
+            return json.dumps({"bus": bus, "youbike": bikes, "outages": c.get("outages") or [],
+                               "note": "minutes 是 null：現在沒有車在跑或還沒發車。m 是離家幾公尺"}, ensure_ascii=False)
+
+        @beta_async_tool
         async def get_energy() -> str:
             """插座使用時間的摘要（插座自己記錄的開機時數；插座量不到電，所以不算度數和電費）：今天、本月、比上月同期、各裝置本月排行、最近 14 天每天全家的時數、值得注意的事。
             要看某些裝置、某幾天或某幾個月的細項（例如「今天比昨天多用在哪」），用 query_usage 自己查。"""
-            # 和用電頁一樣：插座的使用紀錄太舊（或剛重開還沒讀）就先向插座讀一次
-            if not hub._usage or time.time() - hub._usage_at > 600:
-                await hub.refresh_usage()
+            await hub.fresh_usage()
             r = hub.energy_report()
             top = sorted(r["plugs"], key=lambda p: -(p.get("month_min") or 0))[:8]
             return json.dumps({
@@ -323,8 +412,7 @@ class Assistant:
                 plug_ids: 只看這些插座（ID 從 get_home 拿）；省略就是全部
                 by: "day" 一天一筆（只有最近 30 天）或 "month" 一個月一筆（最近 12 個月）
             """
-            if not hub._usage or time.time() - hub._usage_at > 600:
-                await hub.refresh_usage()
+            await hub.fresh_usage()
             month = by == "month"
             fmt_ = "%Y-%m" if month else "%Y-%m-%d"
             try:
@@ -371,7 +459,7 @@ class Assistant:
 
         @beta_async_tool
         async def get_history(days: int = 1, plug_id: str | None = None) -> str:
-            """開關紀錄（誰在什麼時候開關了哪個插座：App、Google Home、插座按鈕、自動）、Wi-Fi 斷線紀錄、誰在家。
+            """開關紀錄（誰在什麼時候開關了哪個插座：App、Google Home、插座按鈕、自動）、家人每次回家和出門的時間（come_go）、Wi-Fi 斷線紀錄、誰在家。
 
             Args:
                 days: 看最近幾天（1～14）
@@ -389,7 +477,7 @@ class Assistant:
             people = [{"name": p["name"], "home": p.get("home"),
                        "since": datetime.fromtimestamp(p["since"]).strftime("%m/%d %H:%M") if p.get("since") else None}
                       for p in hub.people_report()]
-            return json.dumps({"switches": ev[-200:], "wifi_outages": net, "people_now": people}, ensure_ascii=False, default=str)
+            return json.dumps({"switches": ev[-200:], "come_go": self._come_go(since), "wifi_outages": net, "people_now": people}, ensure_ascii=False, default=str)
 
         @beta_async_tool
         async def get_schedules() -> str:
@@ -609,7 +697,7 @@ class Assistant:
                 if it:
                     aps.append({"name": a["name"], "node": a.get("node"), "_xy": (it["x"], it["y"]), "x_m": round(it["x"] * mpp, 1), "y_m": round(it["y"] * mpp, 1),
                                 "height_m": a.get("z") or 1.0, "room": room_at(it["x"], it["y"])})
-            hist = hub.sensing_history("24h")
+            hist = await hub.sense_history("24h")
             motion = {d["key"]: [c["motion"] for c in d["cols"] if c["motion"] is not None] for d in hist["devices"]}
             names = {d["key"]: d["name"] for d in hist["devices"]}
             devs = []
@@ -642,7 +730,7 @@ class Assistant:
                          "link_passes_rooms：這條訊號線經過的區域，某裝置有動靜時，人應該在這些區域之一",
             }, ensure_ascii=False)
 
-        tools = [get_home, set_power, set_timer, run_scene, turn_off_all, get_weather, get_energy, query_usage, get_history,
+        tools = [get_home, set_power, set_timer, run_scene, turn_off_all, get_weather, get_neighborhood, get_energy, query_usage, get_history,
                  get_schedules, propose_schedule, propose_scene, get_signal_map, get_automations, propose_arrive_rule, propose_motion_rule]
         cv = getattr(hub, "claude", None)
         if cv is not None and cv.allowed("ask") and can_view:  # 沒有看攝影機權限的裝置，問家裡也看不到
