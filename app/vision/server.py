@@ -492,6 +492,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/search":
             try:
                 b = json.loads(data or b"{}")
+                if b.get("warm"):
+                    index.warm()
+                    return 200, {"ok": True}
                 return 200, index.search(str(b.get("q") or ""), int(b.get("days") or 7), b.get("cam"))
             except Exception as err:  # noqa: BLE001
                 LOG.exception("找錄影失敗")

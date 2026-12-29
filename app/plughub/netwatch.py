@@ -551,7 +551,10 @@ class NetWatch:
         self._udp: list[tuple[list[float | None], list[list[float | None]]]] = []
         self._bucket_start = int(time.time() // LAT_BUCKET * LAT_BUCKET)
         self.speed_busy = False
+        self.speed_err: str | None = None  # 上一次按「現在測速」沒成功的原因
         self._check_lock = asyncio.Lock()
+        self.check_err: str | None = None  # 上一次按「重新檢查」沒成功的原因
+        self.recheck = False  # 使用者按了「重新檢查」、還沒好
 
     def save(self) -> None:
         self.s["checks"], self.s["checked_at"] = self.checks, self.checked_at
@@ -827,6 +830,7 @@ class NetWatch:
             if not res:
                 raise RuntimeError("路由器測速沒有結果")
             res["t"] = time.time()
+            self.speed_err = None
             self.s["speed"] = (self.s["speed"] + [res])[-SPEED_KEEP:]
             self.save()
             return res
@@ -848,6 +852,9 @@ class NetWatch:
             "lat": self.s["lat"][-(7 * 86400 // LAT_BUCKET):],
             "speed": self.s["speed"][-12:],
             "speed_busy": self.speed_busy,
+            "speed_err": self.speed_err,
+            "check_busy": self.recheck,
+            "check_err": self.check_err,
             "adguard": {
                 "today": [{"ip": ip, "name": names.get(ip) or ("VPN 連進來的裝置" if ip.startswith(VPN) else ip), "q": q, "blocked": b} for ip, q, b in ag_today[:20]],
                 "daily": [{"day": d, "q": sum(v[0] for v in days[d].values()), "blocked": sum(v[1] for v in days[d].values())} for d in sorted(days)[-14:]],

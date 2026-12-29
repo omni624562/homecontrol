@@ -17,6 +17,7 @@ import { WeekHeat } from "@/components/week-heat";
 import { needsConfirm } from "@/lib/batch";
 import { Segmented } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { fmt } from "@/lib/format";
 import { useHub, useMedia } from "@/lib/hub";
 import { useOutside } from "@/lib/logout";
@@ -152,7 +153,7 @@ export function MapPage() {
   const narrow = !useMedia("(min-width: 1024px)");
   const [fp, setFpState] = useState<Floorplan | null>(null);
   const [failed, setFailed] = useState(false);
-  const [sense, setSense] = useState<MapSense | null>(null);
+  const sense = useLoad<MapSense>("/api/sensing?lite=1", 10000).d; // 動靜和路由器資料：每 10 秒更新
   const [edit, setEdit] = useState(false);
   // 圖層：平常想看的是「家人在哪、哪裡有動靜」，所以預設是動靜；Wi-Fi 訊號是要查問題時才切過去。選過的記在這台裝置上
   const savedLayer = (): MapLayer | null => { try { const v = localStorage.getItem("map.layer"); return v === "signal" || v === "coverage" || v === "motion" || v === "activity" ? v : null; } catch { return null; } };
@@ -272,17 +273,6 @@ export function MapPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomsReady]);
 
-  // 動靜和路由器資料：每 10 秒更新
-  useEffect(() => {
-    let alive = true;
-    const load = () => api<MapSense>("GET", "/api/sensing?lite=1").then((d) => alive && setSense(d)).catch(() => {});
-    load();
-    const t = setInterval(load, 10000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, []);
 
   // 動靜回放的資料：看動靜圖層時才讀，每 5 分鐘更新
   const wantReplay = layer === "motion" && !edit;

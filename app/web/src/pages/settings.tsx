@@ -25,6 +25,9 @@ import { CatTitle } from "@/lib/settings-cat";
 import { put } from "@/lib/settings-put";
 import { PatrolRows } from "@/components/patrol-rows";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
+import { useSaved } from "@/lib/use-saved";
+import { LoadFail } from "@/components/sec-ui";
 import { passkeySupported, registerPasskey, verifyPasskey } from "@/lib/passkey";
 import { askNotify, disablePush, enablePush, enablePushQuiet, isMobile, pushHere, pushSupported, type PushInfo } from "@/lib/push";
 import { SetupList, useSetup } from "@/components/setup-bits";
@@ -471,10 +474,9 @@ const TLS_STEPS: [string, string[]][] = [
 ];
 
 function TlsCard() {
-  const [info, setInfo] = useState<TlsInfo | null>(null);
+  const info = useLoad<TlsInfo>("/api/tls").d;
   const [open, setOpen] = useState<string | null>(null);
   const [more, setMore] = useState(false);
-  useEffect(() => { api<TlsInfo>("GET", "/api/tls").then(setInfo).catch(() => {}); }, []);
   if (!info) return null;
   const url = `https://${location.hostname}:${info.port}${location.pathname}${location.hash}`;
   return (
@@ -542,10 +544,7 @@ function Advanced({ hint, ids, children }: { hint: string; ids: string[]; childr
 
 // 掃不了 QR code 時的加入方式：備用配對碼、家裡 Wi-Fi 自動認得
 function AccessCard() {
-  const [trusted, setTrusted] = useState<{ mac: string; name: string; online: boolean; current: boolean }[]>([]);
-  useEffect(() => {
-    api<{ trusted?: { mac: string; name: string; online: boolean; current: boolean }[] }>("GET", "/api/auth/devices").then((r) => setTrusted(r.trusted || [])).catch(() => {});
-  }, []);
+  const trusted = useLoad<{ trusted?: { mac: string; name: string; online: boolean; current: boolean }[] }>("/api/auth/devices").d?.trusted || [];
   return (
     <SCard id="s-pair" icon={KeyRound} title="其他加入方式">
       <SRow wrap label="配對碼（備用）" hint="平常用上面「加一台」的 QR code。掃不了的時候才用這個：只能在家用，10 分鐘有效">
@@ -1193,21 +1192,21 @@ const CV_ITEMS: [keyof CVInfo, string, string][] = [
   ["classify", "看不出多了什麼時問 Claude", "包裹辨識比較準"],
 ];
 function ClaudeVisionRows() {
-  const [c, setC] = useState<CVInfo | null>(null);
-  const [cams, setCams] = useState<{ id: string; name: string; role?: string }[]>([]);
-  useEffect(() => {
-    api<CVInfo>("GET", "/api/claude-vision").then(setC).catch(() => setC(null));
-    api<{ cameras: { id: string; name: string; role?: string }[] }>("GET", "/api/cameras").then((r) => setCams(r.cameras)).catch(() => {});
-  }, []);
-  if (!c) return null;
+  const { d: c, set: setC, err, denied, retry } = useLoad<CVInfo>("/api/claude-vision");
+  const camL = useLoad<{ cameras: { id: string; name: string; role?: string }[] }>("/api/cameras");
+  const cams = camL.d?.cameras || [];
   const put = async (body: Partial<CVInfo>, ok = "已更新") => {
     try {
       setC(await api<CVInfo>("PUT", "/api/claude-vision", body));
       toast.success(ok);
+      return true;
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
+      return false;
     }
   };
+  const [sent, setSent] = useSaved<string[]>(c?.cams || [], (v) => put({ cams: v }));
+  if (!c) return err && !denied ? <LoadFail retry={retry} /> : null; // 沒有看攝影機的權限：這一段不出現
   return (
     <div className="border-t">
       <div className="m-4 flex items-center gap-3 rounded-xl border border-orange-500/60 bg-orange-500/5 p-3 sm:mx-5">
@@ -1225,8 +1224,8 @@ function ClaudeVisionRows() {
           <SRow wrap label="哪些攝影機可以送" hint="房間裡的攝影機比較私密，可以只開門口">
             <div className="flex flex-wrap gap-1.5">
               {cams.map((x) => {
-                const on = c.cams.includes(x.id);
-                return <button key={x.id} type="button" aria-pressed={on} onClick={() => put({ cams: on ? c.cams.filter((y) => y !== x.id) : [...c.cams, x.id] })}
+                const on = sent.includes(x.id);
+                return <button key={x.id} type="button" aria-pressed={on} onClick={() => setSent((v) => (v.includes(x.id) ? v.filter((y) => y !== x.id) : [...v, x.id]))}
                   className={cn("rounded-full border px-2.5 py-0.5 text-sm", on ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted")}>{x.name}</button>;
               })}
             </div>
@@ -1265,23 +1264,39 @@ interface RecInfo {
   disk?: { free_gb: number; total_gb: number; rec_gb?: number; event_gb?: number }; cams?: Record<string, { recording: boolean }>;
 }
 function RecordingRows() {
-  const [r, setR] = useState<RecInfo | null>(null);
-  useEffect(() => { api<RecInfo>("GET", "/api/recorder").then(setR).catch(() => setR(null)); }, []);
-  if (!r?.configured || !r.keep) return null;
-  const keep = r.keep;
-  const put = async (body: object) => {
+  const { d: r, set: setR, err, denied, retry } = useLoad<RecInfo>("/api/recorder");
+  const [ask, setAsk] = useState<{ keep_all?: number; keep_event?: number } | null>(null); // 留得比現在短：會刪掉錄影，先問
+  const [keep, setKeep] = useSaved(r?.keep || { all: 0, event: 0 }, async (v) => {
     try {
-      setR(await api<RecInfo>("PUT", "/api/recorder", body));
+      setR(await api<RecInfo>("PUT", "/api/recorder", { keep_all: v.all, keep_event: v.event }));
       toast.success("已更新", { description: "超過的錄影會在 5 分鐘內清掉" });
+      return true;
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
+      return false;
     }
-  };
+  });
+  if (!r) return err && !denied ? <LoadFail retry={retry} /> : null;
+  if (!r.configured || !r.keep) return null;
+  const doPut = (b: { keep_all?: number; keep_event?: number }) => setKeep((k) => ({ all: b.keep_all ?? k.all, event: Math.max(b.keep_event ?? k.event, b.keep_all ?? k.all) }));
+  const put = (b: { keep_all?: number; keep_event?: number }) => ((b.keep_all ?? keep.all) < keep.all || (b.keep_event ?? keep.event) < keep.event ? setAsk(b) : doPut(b));
   const d = r.disk;
   const camsOn = Object.values(r.cams || {}).filter((c) => c.recording).length;
   const pct = (gb: number) => `${Math.min(100, (gb / Math.max(1, d?.total_gb || 1)) * 100)}%`;
   return (
     <>
+      <AlertDialog open={!!ask} onOpenChange={(v) => !v && setAsk(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>只留 {ask?.keep_all ?? ask?.keep_event} 天？</AlertDialogTitle>
+            <AlertDialogDescription className="leading-relaxed">比 {ask?.keep_all ?? ask?.keep_event} 天更早的{ask?.keep_all ? "錄影" : "有事的片段"}，5 分鐘內就會刪掉，不能復原。</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>先不要</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => ask && doPut(ask)}>改成 {ask?.keep_all ?? ask?.keep_event} 天</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <SRow label="錄影" hint={r.ok ? `${camsOn} 台正在錄（Jetson）` : `錄影機連不上${r.error ? `：${r.error}` : ""}`}>
         <span className={cn("size-2.5 rounded-full", r.ok && camsOn ? "bg-red-500" : "bg-muted-foreground")} aria-hidden />
       </SRow>
@@ -1432,12 +1447,8 @@ function SettingsHome({ view, go, state }: { view: string; go: (to: string) => v
   const [q, setQ] = useState("");
   const away = useOutside();
   const setup = useSetup();
-  const [rec, setRec] = useState<{ configured: boolean; cams?: Record<string, { recording: boolean }> } | null>(null);
-  const [cv, setCv] = useState<{ on: boolean } | null>(null);
-  useEffect(() => {
-    api<typeof rec>("GET", "/api/recorder").then(setRec).catch(() => {});
-    api<typeof cv>("GET", "/api/claude-vision").then(setCv).catch(() => {});
-  }, []);
+  const rec = useLoad<{ configured: boolean; cams?: Record<string, { recording: boolean }> }>("/api/recorder").d;
+  const cv = useLoad<{ on: boolean }>("/api/claude-vision").d;
   const recOn = Object.values(rec?.cams || {}).filter((c) => c.recording).length;
   // 綠＝正常、橘＝該處理、灰＝自己關的、AI＝會送畫面出去
   const chip: Record<CatKey, [string, "ok" | "warn" | "ai" | "off"] | null> = {

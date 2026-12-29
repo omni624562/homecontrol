@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useLoad } from "@/lib/use-load";
 import { ChevronDown, ChevronRight, Loader2, NotebookPen, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { More, WhatIs } from "@/components/sec-ui";
+import { LoadFail, More, WhatIs } from "@/components/sec-ui";
 import { SCard } from "@/components/settings-rows";
 import { api } from "@/lib/api";
 import { whenShort } from "@/lib/sec-kinds";
@@ -23,15 +24,8 @@ const AFFECTS: Record<Campaign["affects_home"], [string, string]> = {
 };
 
 export function AttackNotes() {
-  const [d, setD] = useState<Notes | null>(null);
+  const { d, set: setD, err, retry } = useLoad<Notes>("/api/secwatch/notes", (x) => (x?.busy ? 5000 : 0));
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    let live = true;
-    const load = () => api<Notes>("GET", "/api/secwatch/notes").then((r) => { if (live) setD(r); }).catch(() => {});
-    load();
-    const id = window.setInterval(() => { if (d?.busy) load(); }, 5000);
-    return () => { live = false; window.clearInterval(id); };
-  }, [d?.busy]);
   const run = async () => {
     setBusy(true);
     try {
@@ -54,7 +48,7 @@ export function AttackNotes() {
       setBusy(false);
     }
   };
-  if (!d) return null;
+  if (!d) return err ? <LoadFail retry={retry} /> : <div className="h-24 animate-pulse rounded-xl bg-muted" />;
   const idea = (x: Idea, bait: boolean) => (
     <li key={x.id} className="flex items-start gap-3 px-4 py-3 sm:px-5">
       <div className="min-w-0 flex-1 space-y-0.5">

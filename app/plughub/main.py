@@ -82,6 +82,7 @@ import secrets
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -546,10 +547,19 @@ async def _tls_renew(srv: uvicorn.Server) -> None:
         await asyncio.sleep(600)
 
 
+def _warm() -> None:
+    """第一次打開要問外面的，先問好放著。"""
+    with contextlib.suppress(Exception):
+        hub.notifier.usage()
+
+
 @asynccontextmanager
 async def lifespan(app_: FastAPI):
     global _LOOP  # noqa: PLW0603
     _LOOP = asyncio.get_running_loop()
+    # 預設只有 8 個執行緒：幾台攝影機同時沒回應就會全部卡住，別的功能要排隊
+    _LOOP.set_default_executor(ThreadPoolExecutor(32, thread_name_prefix="work"))
+    threading.Thread(target=_warm, daemon=True).start()
     try:
         await asyncio.to_thread(sec.export, DATA_DIR)
     except Exception as err:  # noqa: BLE001
@@ -2142,13 +2152,20 @@ async def update_plug(plug_id: str, body: dict = Body(...)) -> dict[str, Any]:
     return await _done()
 
 
+def _batch(done: Any) -> dict[str, Any]:
+    """整批動作的回答：做了幾個、哪幾個沒有回應、哪幾個早就連不上所以沒動（畫面要講是哪一顆）。"""
+    def names(ids: list[str]) -> list[str]:
+        return [hub.name(hub.plugs[p]) for p in ids if p in hub.plugs]
+    return {"ok": True, "count": len(done), "failed": names(getattr(done, "failed", [])), "away": names(getattr(done, "away", []))}
+
+
 @app.post("/api/off")
 async def turn_off(body: dict = Body(default={})) -> dict[str, Any]:
     done = await hub.turn_off(
         room=body.get("room"), standby_only=bool(body.get("standby_only")), remember="undo"
     )
     await hub.changed()
-    return {"ok": True, "count": len(done)}
+    return _batch(done)
 
 
 @app.post("/api/on")
@@ -2158,14 +2175,14 @@ async def turn_on(body: dict = Body(default={})) -> dict[str, Any]:
         raise HTTPException(404, "找不到這個區域")
     done = await hub.turn_on(room, remember="undo")
     await hub.changed()
-    return {"ok": True, "count": len(done)}
+    return _batch(done)
 
 
 @app.post("/api/restore")
 async def restore() -> dict[str, Any]:
     done = await hub.restore("undo")
     await hub.changed()
-    return {"ok": True, "count": len(done)}
+    return _batch(done)
 
 
 @app.post("/api/discover")
@@ -2276,7 +2293,7 @@ async def run_scene(scene_id: str) -> dict[str, Any]:
         raise HTTPException(404, "沒有這個情境")
     done = await hub.run_scene(scene_id, remember="undo")
     await hub.changed()
-    return {"ok": True, "count": len(done)}
+    return _batch(done)
 
 
 # ---- 排程 ----
@@ -3179,6 +3196,14 @@ async def cameras_frame(cam_id: str, request: Request, t: float, w: int = 640) -
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
+@app.post("/api/recordings/warm")
+async def recordings_warm(request: Request) -> dict[str, Any]:
+    """點了「找錄影」的輸入框：先請 Jetson 準備，打完字就能找。不等它。"""
+    _need_view(request)
+    hub._spawn(asyncio.to_thread(hub.gpu.warm))
+    return {"ok": True}
+
+
 @app.get("/api/recordings/search")
 async def recordings_search(request: Request, q: str, days: int = 7, cam: str | None = None) -> dict[str, Any]:
     """打字找錄影：{"hits": [{"cam", "name", "t", "cls", "box", "score"}]}。"""
@@ -3270,7 +3295,7 @@ async def cameras_clip(cam_id: str, request: Request, t: float, before: float = 
     if t + after > time.time() - 5:
         raise HTTPException(425, "影片還在錄，等一下再看")
     CLIP_DIR.mkdir(mode=0o700, exist_ok=True)
-    _clean_clips()
+    await asyncio.to_thread(_clean_clips)
     safe = re.sub(r"[^\w-]", "", cam_id)
     path = CLIP_DIR / f"{safe}-{int(t)}-{int(before)}-{int(after)}.mp4"
     if not path.exists():
@@ -3279,8 +3304,8 @@ async def cameras_clip(cam_id: str, request: Request, t: float, before: float = 
         except Exception as err:  # noqa: BLE001
             code = getattr(err, "code", None)
             raise HTTPException(404 if code == 404 else 502, "這段時間沒有錄到" if code == 404 else f"錄影機連不上：{getattr(err, 'reason', err)}") from None
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(data)
+        tmp = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.tmp")  # 兩個人同時看同一段也不會寫到同一個檔
+        await asyncio.to_thread(tmp.write_bytes, data)
         tmp.replace(path)
     hub.usage.hit("view:clip", every=60)
     return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
@@ -4040,6 +4065,12 @@ async def assistant_settings(body: dict = Body(...)) -> dict[str, Any]:
     return assistant.status()
 
 
+async def _start(coro: Any) -> None:
+    """要等很久的工作在背景做，馬上回答；畫面看 busy，做完自己更新（關掉畫面也不會做到一半停下來）。"""
+    hub._spawn(coro)
+    await asyncio.sleep(0.05)  # 讓它先開始，busy 才會是 True
+
+
 @app.get("/api/patrol")
 async def patrol_get() -> dict[str, Any]:
     """Claude 巡家：設定和最近一次的結果。"""
@@ -4057,12 +4088,12 @@ async def patrol_set(body: dict = Body(...)) -> dict[str, Any]:
 
 @app.post("/api/patrol/run")
 async def patrol_run() -> dict[str, Any]:
-    """現在巡一次（要等 Claude 回來，大約 10 秒）。"""
+    """現在巡一次（在背景做，大約 10 秒；busy 變成 false 就是好了）。"""
     if not assistant.configured:
         raise HTTPException(400, "還沒設定 Anthropic API 金鑰")
     if hub.patrol.busy:
         raise HTTPException(409, "正在巡")
-    await hub.patrol.run()
+    await _start(hub.patrol.run())
     return hub.patrol.status()
 
 
@@ -4076,7 +4107,17 @@ async def netwatch_get() -> dict[str, Any]:
 async def netwatch_check() -> dict[str, Any]:
     """現在重新檢查一次（會重讀路由器的設定）。"""
     hub.netwatch._router_at = 0.0
-    await hub.netwatch.check()
+    if not hub.netwatch.recheck:
+        async def go() -> None:
+            hub.netwatch.recheck, hub.netwatch.check_err = True, None
+            try:
+                await hub.netwatch.check()
+            except Exception as err:  # noqa: BLE001  畫面要講沒成功，不能說「檢查好了」
+                hub.netwatch.check_err = str(err)[:200] or type(err).__name__
+                raise
+            finally:
+                hub.netwatch.recheck = False
+        await _start(go())
     return hub.netwatch.status()
 
 
@@ -4120,13 +4161,18 @@ async def todo_snooze_set(body: dict = Body(...)) -> dict[str, Any]:
 
 @app.post("/api/netwatch/speedtest")
 async def netwatch_speedtest() -> dict[str, Any]:
-    """現在在路由器上測一次速度（大約 30 秒，會用掉約 2 GB 流量）。"""
+    """現在在路由器上測一次速度（在背景測，大約 30 秒，會用掉約 2 GB 流量）。"""
     if hub.netwatch.speed_busy:
         raise HTTPException(409, "正在測速")
-    try:
-        await hub.netwatch.speedtest()
-    except RuntimeError as err:
-        raise HTTPException(502, str(err)) from err
+
+    async def go() -> None:
+        try:
+            await hub.netwatch.speedtest()
+        except Exception as err:  # noqa: BLE001
+            hub.netwatch.speed_err = str(err)[:200] or "路由器沒有回應"
+
+    hub.netwatch.speed_err = None
+    await _start(go())
     return hub.netwatch.status()
 
 
@@ -4257,7 +4303,8 @@ async def ideas_run() -> dict[str, Any]:
         raise HTTPException(400, "還沒設定 Anthropic API 金鑰")
     if hub.ideas.busy:
         raise HTTPException(409, "正在想")
-    return await hub.ideas.run()
+    await _start(hub.ideas.run())
+    return hub.ideas.status()
 
 
 @app.post("/api/ideas/{item_id}/{what}")

@@ -16,6 +16,7 @@ import { DEVICE_ICONS, deviceIcon, guessIcon } from "@/components/icons";
 import { api } from "@/lib/api";
 import { needsConfirm } from "@/lib/batch";
 import { fmtDur, fmtLeft, fmtSec, pad2 } from "@/lib/format";
+import { useSaved } from "@/lib/use-saved";
 import { useHub, useTick } from "@/lib/hub";
 import type { KasaRule, Plug, Protect } from "@/lib/types";
 import { suggestShort } from "@/lib/map-model";
@@ -72,13 +73,6 @@ function ruleText(r: KasaRule) {
   const days = r.wday.every(Boolean) ? "每天" : r.wday.map((v, i) => (v ? "日一二三四五六"[i] : "")).join("");
   const t = r.opt ? `${r.opt === 1 ? "日出" : "日落"}${r.val ? `${r.val < 0 ? "前" : "後"} ${Math.abs(r.val)} 分` : ""}` : `${pad2(Math.floor(r.val / 60))}:${pad2(r.val % 60)}`;
   return `${r.sact ? "開" : "關"} ${t} ${days}${r.enable ? "" : "（停用）"}`;
-}
-
-// 伺服器的值變了才更新；按下去先顯示新的值（樂觀更新）
-function useLocal<T>(server: T): [T, (v: T) => void] {
-  const [v, set] = useState(server);
-  useEffect(() => set(server), [server]);
-  return [v, set];
 }
 
 interface Usage {
@@ -171,11 +165,6 @@ function DeviceBody({ p }: { p: Plug }) {
   const [draft, setDraft] = useState(Math.min(600, max));
   const [maxDraft, setMaxDraft] = useState<number | null>(null);
   const [usage, setUsage] = useState<Usage | false | null>(null);
-  const [keepOn, setKeepOn] = useLocal(p.keep_on);
-  const [risky, setRisky] = useLocal(!!p.risky);
-  const [matter, setMatter] = useLocal(p.matter !== false);
-  const [led, setLed] = useLocal(!!p.led);
-  const [protect, setProtect] = useLocal<Protect>(p.protect);
   const [adv, setAdv] = useState(false);
 
   useEffect(() => {
@@ -198,6 +187,13 @@ function DeviceBody({ p }: { p: Plug }) {
       return false;
     }
   };
+  // 按下去先顯示新的，沒存成功就跳回去
+  const [keepOn, setKeepOn] = useSaved(p.keep_on, (v) => patch({ keep_on: v }));
+  const [risky, setRisky] = useSaved(!!p.risky, (v) => patch({ risky: v }));
+  const [matter, setMatter] = useSaved(p.matter !== false, (v) => patch({ matter: v }));
+  const [led, setLed] = useSaved(!!p.led, (v) => patch({ led: v }));
+  const [protect, setProtect] = useSaved<Protect>(p.protect, (v) => patch({ protect: v }));
+  const [room, setRoom] = useSaved<string | null>(p.room || null, (v) => patch({ room: v }));
   const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
     setBusy(key);
     try {
@@ -371,7 +367,7 @@ function DeviceBody({ p }: { p: Plug }) {
           <IconPick p={p} patch={patch} />
           <div className="space-y-1 max-sm:col-span-2">
             <div className="text-sm font-medium">區域</div>
-            <Select value={p.room || "none"} onValueChange={(v) => patch({ room: v === "none" ? null : v })}>
+            <Select value={room || "none"} onValueChange={(v) => setRoom(v === "none" ? null : v)}>
               <SelectTrigger className="w-full bg-background" aria-label="區域"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="none">還沒分區域</SelectItem>
@@ -381,7 +377,7 @@ function DeviceBody({ p }: { p: Plug }) {
           </div>
           <div className="space-y-1">
             <div className="text-sm font-medium">防誤按</div>
-            <Select value={protect || "none"} onValueChange={(v) => { const k = (v === "none" ? "" : v) as Protect; setProtect(k); patch({ protect: k }); }}>
+            <Select value={protect || "none"} onValueChange={(v) => setProtect((v === "none" ? "" : v) as Protect)}>
               <SelectTrigger className="w-full bg-background" aria-label="防誤按"><SelectValue>{PROTECT.find(([k]) => k === protect)?.[1]}</SelectValue></SelectTrigger>
               <SelectContent>
                 {PROTECT.map(([k, label, desc]) => (
@@ -444,10 +440,10 @@ function DeviceBody({ p }: { p: Plug }) {
         {adv && (
           <div className="divide-y overflow-hidden rounded-b-xl border border-t-0 bg-muted/30">
             <Row label="常開" hint="全部關閉、情境、排程都不會關它（路由器、冰箱）" htmlFor="keep-on">
-              <Switch id="keep-on" size="lg" checked={keepOn} onCheckedChange={(v) => { setKeepOn(v); patch({ keep_on: v }); }} />
+              <Switch id="keep-on" size="lg" checked={keepOn} onCheckedChange={setKeepOn} />
             </Row>
             <Row label="高風險電器" hint="電暖器、熨斗這類：最後一個人出門就馬上關掉並通知（要在「管理 → 網路 → 誰在家」設定家人）" htmlFor="risky">
-              <Switch id="risky" size="lg" checked={risky} disabled={keepOn} onCheckedChange={(v) => { setRisky(v); patch({ risky: v }); }} />
+              <Switch id="risky" size="lg" checked={risky} disabled={keepOn} onCheckedChange={setRisky} />
             </Row>
             <Row label="最長開啟時間" hint={p.max_on_s ? `開了 ${fmtSec(p.max_on_s)}一定關，不能取消。App、Google Home、排程、情境、插座按鈕打開都算；樹莓派停掉照樣會關` : "澆水、電暖器這類開太久會出事的"} htmlFor="max-on">
               <Switch id="max-on" size="lg" checked={!!p.max_on_s} onCheckedChange={(v) => { setMaxDraft(null); patch({ max_on_s: v ? 600 : null }); }} />
@@ -470,11 +466,11 @@ function DeviceBody({ p }: { p: Plug }) {
               </div>
             )}
             <Row label="讓 Google Home 控制" hint="關掉後，語音說「全部關掉」也不會動到它" htmlFor="matter">
-              <Switch id="matter" size="lg" checked={matter} onCheckedChange={(v) => { setMatter(v); patch({ matter: v }); }} />
+              <Switch id="matter" size="lg" checked={matter} onCheckedChange={setMatter} />
             </Row>
             {p.online && (
               <Row label="指示燈" hint={shared ? "整條排插共用一個燈" : undefined} htmlFor="led">
-                <Switch id="led" size="lg" checked={led} onCheckedChange={(v) => { setLed(v); patch({ led: v }); }} />
+                <Switch id="led" size="lg" checked={led} onCheckedChange={setLed} />
               </Row>
             )}
             {p.online && (

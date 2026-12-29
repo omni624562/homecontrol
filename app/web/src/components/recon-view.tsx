@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useLoad } from "@/lib/use-load";
 import { Telescope } from "lucide-react";
 import { SCard } from "@/components/settings-rows";
-import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { WhatIs } from "@/components/sec-ui";
+import { Stale, LoadFail, WhatIs } from "@/components/sec-ui";
 import { toolName } from "@/lib/tool-name";
 
 // 安全頁：慢慢偵察（後端 plughub/recon.py）。每個外面來源留一年的精簡紀錄，看有沒有人潛伏、一點一點收集弱點
@@ -20,19 +19,15 @@ const STRONG = new Set(["trip", "app"]);
 const MIX_ORDER = ["tor", "vpn", "cloud", "isp", "research"];
 
 export function ReconView() {
-  const [d, setD] = useState<ReconData | null>(null);
-  useEffect(() => {
-    const load = () => api<ReconData>("GET", "/api/recon").then(setD).catch(() => {});
-    load();
-    const t = setInterval(load, 300000);
-    return () => clearInterval(t);
-  }, []);
+  const { d, err, retry } = useLoad<ReconData>("/api/recon", 300000);
+  if (!d && err) return <LoadFail retry={retry} />;
   if (!d) return <div className="h-24 animate-pulse rounded-xl bg-muted" />;
 
   const strong = d.signals.filter((s) => s.signals.some((x) => STRONG.has(x)));
   const relays = d.signals.filter((s) => s.signals.includes("relay")).length;
   return (
     <SCard icon={Telescope} title="長期觀察（慢慢偵察）">
+      <Stale err={err} retry={retry} />
       <div className="px-4 py-3 text-sm sm:px-5">
         {strong.length ? <span className="font-semibold text-red-700 dark:text-red-400">有 {strong.length} 群在研究這個網站。</span> : relays ? `有 ${relays} 群用跳板輪換來看過，還沒有在研究這個網站的樣子。` : d.signals.length ? "沒有人在研究這個網站，" : "沒有看到慢慢偵察的樣子。"}
         <span className="text-muted-foreground">{day(d.since)} 開始記，一共 {d.sources} 個來源，這週 {d.week} 個。</span>

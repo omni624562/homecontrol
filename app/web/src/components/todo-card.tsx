@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, Bell, BellOff, CheckCircle2, ChevronRight } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, Bell, BellOff, CheckCircle2, ChevronRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/responsive-sheet";
@@ -7,6 +7,8 @@ import { secUrl } from "@/lib/sec-url";
 import type { WatchData } from "@/components/net-watch";
 import type { GuardStats } from "@/components/guard-stats";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
+import { Partial } from "@/components/sec-ui";
 import { useHub } from "@/lib/hub";
 import { adminHref, useOutside } from "@/lib/logout";
 import { isRawName, netName, type NetData } from "@/lib/net";
@@ -49,32 +51,24 @@ function Go({ href, children }: { href: string; children: ReactNode }) {
 
 export function useTodos() {
   const { state } = useHub();
-  const [w, setW] = useState<WatchData | null>(null);
-  const [plugs, setPlugs] = useState<PlugHealth[]>([]);
-  const [net, setNet] = useState<NetData | null>(null);
-  const [snooze, setSnooze] = useState<Record<string, Snooze>>({});
-  const [guard, setGuard] = useState<GuardStats["alerts"]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [cams, setCams] = useState<StuckCam[]>([]);
   const configured = !!state?.router?.configured;
-  const load = useCallback(() => {
-    api<WatchData>("GET", "/api/netwatch").then(setW).catch(() => {});
-    api<{ plugs: PlugHealth[] }>("GET", "/api/net/plug-health").then((d) => setPlugs(d.plugs || [])).catch(() => {});
-    api<GuardStats>("GET", "/api/guard/stats?days=1").then((d) => setGuard(d.alerts || [])).catch(() => {});
-    api<{ items: Record<string, Snooze> }>("GET", "/api/todo/snooze").then((d) => setSnooze(d.items || {})).catch(() => {});
-    api<{ cameras: StuckCam[] }>("GET", "/api/cameras").then((d) => setCams(d.cameras || [])).catch(() => {});
-    if (configured) api<NetData>("GET", "/api/net").then(setNet).catch(() => {});
-  }, [configured]);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 5 * 60000);
-    return () => clearInterval(t);
-  }, [load]);
+  const every = 5 * 60000;
+  const away = useOutside(); // 管理用的在外面本來就讀不到：不要去要，也不要說「讀不到」
+  const wL = useLoad<WatchData>(away ? "" : "/api/netwatch", every), pL = useLoad<{ plugs: PlugHealth[] }>("/api/net/plug-health", every), gL = useLoad<GuardStats>(away ? "" : "/api/guard/stats?days=1", every);
+  const sL = useLoad<{ items: Record<string, Snooze> }>("/api/todo/snooze", every), cL = useLoad<{ cameras: StuckCam[] }>("/api/cameras", every), nL = useLoad<NetData>(configured && !away ? "/api/net" : "", every);
+  const all6 = [wL, pL, gL, sL, cL, ...(configured && !away ? [nL] : [])];
+  const w = wL.d, plugs = pL.d?.plugs || [], guard = gL.d?.alerts || [], cams = cL.d?.cameras || [], net = nL.d;
+  // 還不知道哪些按過「先不用提醒」之前不要亮：不然每次打開鈴鐺都先跳出一堆、再消失
+  const snooze: Record<string, Snooze> = sL.d?.items || {};
+  const known = !!sL.d || !!sL.err;
+  const failed = all6.filter((x) => x.err && !x.denied);
+  const reading = all6.some((x) => !x.d && !x.err && !(away && (x === wL || x === gL)));
 
   const accept = async (id: string) => {
     setBusy(id);
     try {
-      setW(await api<WatchData>("POST", "/api/netwatch/accept", { id }));
+      wL.set(await api<WatchData>("POST", "/api/netwatch/accept", { id }));
       toast.success("好，以後用現在的設定為準");
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
@@ -87,7 +81,7 @@ export function useTodos() {
     try {
       await api("POST", `/api/cameras/${cam.id}/ignore-stuck`, { box });
       toast.success(`好，${cam.name} 不再看那一塊`, { description: "要改回來：攝影機 → 畫面，點那塊灰色的「不要看」刪掉" });
-      load();
+      cL.retry();
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
     } finally {
@@ -97,7 +91,7 @@ export function useTodos() {
   const mute = async (x: Todo, clear = false) => {
     try {
       const d = await api<{ items: Record<string, Snooze> }>("POST", "/api/todo/snooze", clear ? { key: x.key, clear: true } : { key: x.key, tone: x.tone, n: x.n || 0, days: 30 });
-      setSnooze(d.items || {});
+      sL.set({ items: d.items || {} });
       if (!clear) toast.success("好，30 天內先不提醒", { description: "變嚴重的話會再出現" });
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
@@ -105,7 +99,7 @@ export function useTodos() {
   };
 
   const all: Todo[] = [];
-  if (state) {
+  if (state && known) {
     if (state.router?.configured && !state.router.ok) all.push({ key: "router", tone: "bad", title: "路由器連不上", why: state.router.error || "看不到誰在家、家裡有哪些裝置", act: <Go href="#net">看看</Go> });
     // LINE 則數用完，但手機推播已經收「其他通知」：通知照樣收得到，不用提醒
     if (state.notify?.error && !(state.notify.covered && state.notify.error.includes("免費則數"))) all.push({ key: "line", tone: "bad", title: "LINE 通知送不出去", why: state.notify.error, act: <Go href="#settings/s-notify">去設定</Go> });
@@ -167,7 +161,7 @@ export function useTodos() {
   };
   const todo = all.filter((x) => !quiet(x));
   const muted = all.filter(quiet);
-  return { ready: !!state, todo, muted, mute };
+  return { ready: !!state && !reading, away, todo, muted, mute, failed: failed.length > 0, retry: () => failed.forEach((x) => x.retry()) };
 }
 
 export type Todos = ReturnType<typeof useTodos>;
@@ -179,7 +173,7 @@ export function TodoBell({ t, open, onOpenChange }: { t: Todos; open: boolean; o
   return (
     <>
       <Button variant="outline" className="relative h-9 rounded-full bg-background px-2.5" onClick={() => onOpenChange(true)}
-        title={n ? `要你做的事：${n} 件` : "沒有要你處理的事"} aria-label={n ? `要你做的事 ${n} 件` : "要你做的事：沒有"}>
+        title={n ? `要你做的事：${n} 件` : t.ready && !t.failed ? "沒有要你處理的事" : "要你做的事"} aria-label={n ? `要你做的事 ${n} 件` : t.ready && !t.failed ? "要你做的事：沒有" : "要你做的事"}>
         <Bell />
         {n > 0 && (
           <span className={cn("absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-xs font-bold tabular-nums",
@@ -188,7 +182,10 @@ export function TodoBell({ t, open, onOpenChange }: { t: Todos; open: boolean; o
       </Button>
       <Sheet open={open} onOpenChange={onOpenChange} icon={<Bell />} title="要你做的事" wide
         description={n ? "處理好或按「先不用提醒」就會從這裡消失" : undefined}>
-        {!n ? (
+        {t.failed && <div className="mb-3"><Partial retry={t.retry} /></div>}
+        {!n && t.failed ? null : !n && !t.ready ? (
+          <div className="flex items-center gap-2 py-6 text-muted-foreground"><Loader2 className="size-5 animate-spin" />正在看…</div>
+        ) : !n ? (
           <div className="flex items-center gap-2 py-6 text-muted-foreground"><CheckCircle2 className="size-5 text-emerald-600" />沒有要你處理的事</div>
         ) : (
           <ul className="-mx-4 divide-y sm:-mx-5">
@@ -207,6 +204,7 @@ export function TodoBell({ t, open, onOpenChange }: { t: Todos; open: boolean; o
             ))}
           </ul>
         )}
+        {t.away && <p className="mt-3 text-sm text-muted-foreground">你在外面：網路和安全的提醒要在家裡 Wi-Fi 或連 VPN 才看得到。</p>}
         {t.muted.length > 0 && (
           <details className="mt-4 text-sm text-muted-foreground">
             <summary className="cursor-pointer select-none">先不提醒的 {t.muted.length} 件</summary>

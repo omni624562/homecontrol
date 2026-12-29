@@ -61,3 +61,12 @@ export function LoadFail({ retry }: { retry: () => void }) {
     </p>
   );
 }
+
+/** 好幾種資料合在一起、其中有幾種讀不到：不能說「都沒事」。 */
+export function Partial({ retry }: { retry: () => void }) {
+  return (
+    <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 sm:px-5 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100" role="status">
+      有一部分現在讀不到，所以不確定是不是都沒事。<button type="button" className="tap ml-1 font-medium underline underline-offset-4" onClick={retry}>再試一次</button>
+    </p>
+  );
+}

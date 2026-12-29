@@ -220,6 +220,17 @@ class GpuVision:
             _LOGGER.warning("找錄影失敗：%s", err)
             return None
 
+    def warm(self) -> None:
+        """有人要打字找錄影了：請 Jetson 先把文字模型載入（第一次要好幾秒）。"""
+        if not self.url:
+            return
+        try:
+            req = urllib.request.Request(self.url + "/search", data=b'{"warm": true}', method="POST",
+                                         headers={"Authorization": f"Bearer {self._token()}", "Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=5).close()  # noqa: S310
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Jetson 沒有先準備好：%s", err)
+
     def public(self) -> dict[str, Any]:
         if not self.url:
             return {"configured": False}

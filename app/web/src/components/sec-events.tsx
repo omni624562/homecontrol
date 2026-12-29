@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { Stale, LoadFail } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
 import { hubLink } from "@/lib/hub-base";
 import { cn } from "@/lib/utils";
 import { EVIDENCE_KIND, outsideIp, whenFull, whenShort } from "@/lib/sec-kinds";
@@ -42,16 +44,11 @@ const state = (f: Finding): [string, Filter] => (f.mark?.v === "real" ? ["真的
 const keyOf = (f: Finding) => `${f.t}|${f.title}`;
 
 export function SecEvents() {
-  const [d, setD] = useState<Data | null>(null);
+  const { d, set: setD, err, retry } = useLoad<Data>("/api/secwatch", 30000);
   const [filter, setFilter] = useState<Filter>("todo");
   const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => api<Data>("GET", "/api/secwatch").then(setD).catch(() => {}), []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 30000);
-    return () => clearInterval(t);
-  }, [load]);
+  if (!d && err) return <LoadFail retry={retry} />;
   if (!d) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
 
   const all = [...d.findings, ...(d.background || [])].sort((a, b) => b.t - a.t);
@@ -74,6 +71,7 @@ export function SecEvents() {
 
   return (
     <div className="space-y-3">
+      <Stale err={err} retry={retry} />
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="要看哪些事件">
         {([["todo", "要處理"], ["real", "真的"], ["done", "不用處理"], ["all", "全部"]] as [Filter, string][]).map(([k, t]) => (
           <button key={k} type="button" aria-pressed={filter === k} onClick={() => { setFilter(k); setSel(null); }}

@@ -2,6 +2,7 @@ import { Moon } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SCard, SRow } from "@/components/settings-rows";
 import { put } from "@/lib/settings-put";
+import { useSaved } from "@/lib/use-saved";
 import type { HubState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -9,7 +10,8 @@ import { cn } from "@/lib/utils";
 export function GoodnightCard({ s }: { s: HubState }) {
   const gn = (s.settings.goodnight || {}) as { at?: string; mode?: "notify" | "off" | "none"; keep?: string[] };
   const mode = gn.mode || "notify";
-  const keep = new Set(gn.keep || []);
+  const [keepIds, setKeep] = useSaved<string[]>(gn.keep || [], (v) => put({ goodnight: { keep: v } }));
+  const keep = new Set(keepIds);
   const times = ["21:30", "22:00", "22:30", "23:00", "23:30", "00:00", "00:30", "01:00"];
   const at = gn.at || "23:30";
   const cands = s.plugs.filter((p) => !p.keep_on);
@@ -44,7 +46,7 @@ export function GoodnightCard({ s }: { s: HubState }) {
               const on = keep.has(p.id);
               return (
                 <button key={p.id} aria-pressed={on}
-                  onClick={() => { const next = new Set(keep); if (on) next.delete(p.id); else next.add(p.id); put({ goodnight: { keep: [...next] } }); }}
+                  onClick={() => setKeep((x) => (x.includes(p.id) ? x.filter((y) => y !== p.id) : [...x, p.id]))}
                   className={cn("rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", on ? "border-primary bg-primary/10 font-medium text-primary" : "bg-background text-muted-foreground hover:bg-muted")}>
                   {p.name}
                 </button>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Ban, CheckCircle2, ChevronDown, Gauge, Loader2, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { BarChart, type Bar } from "@/components/bar-chart";
 import { api } from "@/lib/api";
-import { Wait } from "@/components/sec-ui";
+import { LoadFail, Stale, Wait } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
 // 網路監測：健康、設定被改回去、外網品質、AdGuard（後端 plughub/netwatch.py）
@@ -22,6 +23,9 @@ export interface WatchData {
   lat: Lat[];
   speed: Speed[];
   speed_busy: boolean;
+  speed_err?: string | null;
+  check_busy?: boolean;
+  check_err?: string | null;
   adguard: {
     today: { ip: string; name: string; q: number; blocked: number }[];
     daily: { day: string; q: number; blocked: number }[];
@@ -72,20 +76,39 @@ function Stat({ k, v, unit, sub, warn }: { k: string; v: ReactNode; unit?: strin
 
 // 品質分頁：上面一排數字；左欄 網路監測＋插座連線，右欄 外網＋AdGuard
 export function NetWatch({ side }: { side?: ReactNode }) {
-  const [d, setD] = useState<WatchData | null>(null);
+  const { d, set: setD, err, retry } = useLoad<WatchData>("/api/netwatch", (x) => (x?.speed_busy || x?.check_busy ? 2500 : 60000));
   const [busy, setBusy] = useState<string | null>(null);
   const [openOk, setOpenOk] = useState(false);
-  const load = useCallback(() => { api<WatchData>("GET", "/api/netwatch").then(setD).catch(() => {}); }, []);
+  // 測速、重新檢查在背景做：自己按的那次做完講一聲
+  const asked = useRef<{ speed: number | null; check: number | null }>({ speed: null, check: null }); // 按的時候，上一次的時間
+  const speeding = !!d?.speed_busy, checking = !!d?.check_busy;
+  const speedErr = d?.speed_err;
+  const checkErr = d?.check_err, checkedAt = d?.checked_at || 0;
+  const newest = d?.speed[d.speed.length - 1];
   useEffect(() => {
-    load();
-    const t = setInterval(load, 60000);
-    return () => clearInterval(t);
-  }, [load]);
+    if (speeding || asked.current.speed === null) return;
+    const before = asked.current.speed;
+    asked.current.speed = null;
+    if (speedErr) toast.error("測速沒有成功", { description: speedErr });
+    else if ((newest?.t || 0) === before) toast.error("測速沒有做完", { description: "可能剛好重新啟動，再按一次" });
+    else if (newest) toast.success(`測好了：下載 ${newest.down}、上傳 ${newest.up} Mbps`);
+  }, [speeding, speedErr, newest]);
+  useEffect(() => {
+    if (checking || asked.current.check === null) return;
+    const before = asked.current.check;
+    asked.current.check = null;
+    if (checkErr) toast.error("重新檢查沒有成功", { description: checkErr });
+    else if (checkedAt === before) toast.error("重新檢查沒有做完", { description: "可能剛好重新啟動，再按一次" });
+    else toast.success("重新檢查好了");
+  }, [checking, checkErr, checkedAt]);
 
   const act = async (key: string, path: string, body?: object, ok?: string) => {
     setBusy(key);
     try {
-      setD(await api<WatchData>("POST", path, body));
+      const r = await api<WatchData>("POST", path, body);
+      if (key === "speed") asked.current.speed = newest?.t || 0;
+      if (key === "check") asked.current.check = checkedAt;
+      setD(r);
       if (ok) toast.success(ok);
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
@@ -94,7 +117,7 @@ export function NetWatch({ side }: { side?: ReactNode }) {
     }
   };
 
-  if (!d) return <Wait className="h-48" />;
+  if (!d) return err ? <LoadFail retry={retry} /> : <Wait className="h-48" />;
   const problems = d.checks.filter((c) => c.status !== "ok");
   const groups = Object.entries(d.groups).map(([k, title]) => ({ k, title, list: d.checks.filter((c) => c.group === k && c.status === "ok") })).filter((g) => g.list.length);
   const okN = d.checks.length - problems.length;
@@ -118,7 +141,7 @@ export function NetWatch({ side }: { side?: ReactNode }) {
   const lossPct = pl.length ? (pl.reduce((a, x) => a + (x.ploss || 0), 0) / pl.length) * 100 : day.length ? (day.reduce((a, x) => a + (x.loss || 0), 0) / day.length) * 100 : null;
   const jitMed = median(day.map((x) => x.jit).filter((v): v is number => v != null));
   const last = d.speed[d.speed.length - 1];
-  const speedBusy = busy === "speed" || d.speed_busy;
+  const speedBusy = busy === "speed" || speeding;
 
   const ag = d.adguard;
   const agMax = Math.max(1, ...ag.today.map((x) => x.q));
@@ -127,6 +150,7 @@ export function NetWatch({ side }: { side?: ReactNode }) {
 
   return (
     <div className="space-y-4">
+      <Stale err={err} retry={retry} />
       {/* 一排數字 */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <Stat k="網路監測" v={problems.length || "正常"} unit={problems.length ? "項注意" : undefined} sub={`${okN} / ${d.checks.length} 項正常`} warn={problems.length > 0} />
@@ -143,8 +167,8 @@ export function NetWatch({ side }: { side?: ReactNode }) {
             icon={ShieldCheck}
             title="網路監測"
             end={
-              <Button variant="outline" size="sm" className="bg-background" disabled={busy === "check"} onClick={() => act("check", "/api/netwatch/check", undefined, "重新檢查好了")}>
-                {busy === "check" ? <Loader2 className="animate-spin" /> : <RefreshCw />}重新檢查
+              <Button variant="outline" size="sm" className="bg-background" disabled={busy === "check" || checking} onClick={() => act("check", "/api/netwatch/check")}>
+                {busy === "check" || checking ? <Loader2 className="animate-spin" /> : <RefreshCw />}重新檢查
               </Button>
             }
           >
@@ -233,7 +257,7 @@ export function NetWatch({ side }: { side?: ReactNode }) {
             icon={Gauge}
             title="外網品質"
             end={
-              <Button variant="outline" size="sm" className="bg-background" disabled={speedBusy} onClick={() => act("speed", "/api/netwatch/speedtest", undefined, "測好了")}>
+              <Button variant="outline" size="sm" className="bg-background" disabled={speedBusy} onClick={() => act("speed", "/api/netwatch/speedtest")}>
                 {speedBusy ? <><Loader2 className="animate-spin" />測速中（約 30 秒）</> : "現在測速"}
               </Button>
             }

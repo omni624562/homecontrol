@@ -1,5 +1,5 @@
 // 攝影機頁：每台一張卡片（即時畫面、在做什麼、還差哪一步）；點進去同一頁：畫面＋偵測、要做什麼、紀錄、設定（電腦左右兩欄，手機上面有快速跳轉）
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Cat, ChevronLeft, ChevronRight, DoorOpen, Ear, HeartPulse, ImagePlus, Lightbulb, Loader2, Play, Plus, PowerOff, ScanFace, ShieldAlert, Trash2, UserRoundX } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -21,6 +21,9 @@ import { WhoDialog } from "@/components/who-dialog";
 import type { MotionRule } from "@/components/motion-rules";
 import { api } from "@/lib/api";
 import { useHub } from "@/lib/hub";
+import { useLoad } from "@/lib/use-load";
+import { useSaved } from "@/lib/use-saved";
+import { LoadFail, Stale } from "@/components/sec-ui";
 import type { Plug } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -128,13 +131,16 @@ function DeepClip() {
   return <ClipPlayer target={target} onClose={() => { history.replaceState(null, "", "#cameras"); setTarget(null); }} />;
 }
 
+const NONE: Room[] = [], NONE_RULES: MotionRule[] = [];
+
 export function CamerasPage() {
   const { state } = useHub();
-  const [cams, setCams] = useState<Cam[] | null>(null);
-  const [acc, setAcc] = useState<CamAccess | null>(null);
-  const [faces, setFaces] = useState<FaceRep | null>(null);
-  const [rooms, setRooms] = useState<Room[]>([]);
-  const [rules, setRules] = useState<MotionRule[]>([]);
+  // 剛存好的不會被晚到的舊回應蓋掉；讀不到會自己再試
+  const camL = useLoad<{ cameras: Cam[]; access: CamAccess }>("/api/cameras", 3000);
+  const cams = camL.d?.cameras ?? null, acc = camL.d?.access ?? null;
+  const setCams = (c: Cam[]) => { if (camL.d) camL.set({ ...camL.d, cameras: c }); };
+  const setAcc = (a: CamAccess) => { if (camL.d) camL.set({ ...camL.d, access: a }); };
+  const loadCams = camL.retry;
   // 選了哪一台放在網址（#cameras/cam/<id>/<段落>）：手機的返回鍵回得到清單，選單點「攝影機」也回得來
   const [sel, setSelState] = useState(readSel);
   useEffect(() => {
@@ -144,33 +150,20 @@ export function CamerasPage() {
   }, []);
   const setSel = (v: { id: string; tab: Tab } | null) => { location.hash = v ? `#cameras/cam/${encodeURIComponent(v.id)}/${v.tab}` : "#cameras"; };
   const can = !!acc?.can_view;
-
-  const loadCams = useCallback(() => api<{ cameras: Cam[]; access: CamAccess }>("GET", "/api/cameras").then((r) => { setCams(r.cameras); setAcc(r.access); }).catch(() => {}), []);
-  const loadFaces = useCallback(() => api<FaceRep>("GET", "/api/faces").then(setFaces).catch(() => {}), []);
-  const loadRules = useCallback(() => api<{ rules: MotionRule[] }>("GET", "/api/motion-rules").then((r) => setRules(r.rules)).catch(() => {}), []);
-  useEffect(() => {
-    loadCams();
-    api<{ rooms?: Room[] }>("GET", "/api/floorplan").then((f) => setRooms(f.rooms || [])).catch(() => {});
-    const t = setInterval(loadCams, 3000);
-    return () => clearInterval(t);
-  }, [loadCams]);
+  const { d: faces, set: setFaces } = useLoad<FaceRep>(can ? "/api/faces" : "", (x) => (x?.enroll ? 1500 : 10000));
+  const rooms = useLoad<{ rooms?: Room[] }>("/api/floorplan").d?.rooms || NONE;
+  const rules = useLoad<{ rules: MotionRule[] }>(can ? "/api/motion-rules" : "", 15000).d?.rules || NONE_RULES;
+  // 登記臉的結果：只講這次打開這頁之後登記的，之前的舊結果不要每次進來又跳一次
   const enrolling = !!faces?.enroll;
+  const watching = useRef(false);
   useEffect(() => {
-    if (!can) return;
-    loadFaces();
-    loadRules();
-    const t = setInterval(loadFaces, enrolling ? 1500 : 10000);
-    return () => clearInterval(t);
-  }, [can, enrolling, loadFaces, loadRules]);
-  const shown = useRef<string | null>(null);
-  useEffect(() => {
+    if (enrolling) watching.current = true;
     const r = faces?.result;
-    if (r && r.msg !== shown.current) {
-      shown.current = r.msg;
-      if (r.ok) toast.success(r.msg);
-      else toast.error("沒有登記成功", { description: r.msg });
-    }
-  }, [faces?.result]);
+    if (enrolling || !watching.current || !r) return;
+    watching.current = false;
+    if (r.ok) toast.success(r.msg);
+    else toast.error("沒有登記成功", { description: r.msg });
+  }, [enrolling, faces?.result]);
 
   const ruleOf = (c: Cam) => rules.find((r) => c.room && r.room === c.room);
   const cam = sel ? cams?.find((c) => c.id === sel.id) : null;
@@ -178,7 +171,7 @@ export function CamerasPage() {
     return (
       <CamDetail key={cam.id} cam={cam} tab={sel!.tab} onBack={() => setSel(null)}
         rooms={rooms} faces={faces} rules={rules} plugs={state?.plugs || []} scenes={state?.scenes || []}
-        setCams={setCams} setFaces={setFaces} setRules={setRules} />
+        setCams={setCams} setFaces={setFaces} />
     );
   }
   return (
@@ -187,7 +180,8 @@ export function CamerasPage() {
       <DeepClip />
       <div className="mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
         {acc && !acc.can_view && <Card className="gap-0 py-0 pb-3"><CamAccessBox acc={acc} onChange={(a) => { setAcc(a); loadCams(); }} /></Card>}
-        {cams === null ? (
+        {cams && <Stale err={camL.err} retry={camL.retry} />}
+        {cams === null && camL.err ? <LoadFail retry={camL.retry} /> : cams === null ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1].map((i) => <Skeleton key={i} className="h-72 rounded-xl" />)}</div>
         ) : cams.length === 0 ? (
           <Card className="p-6 text-center text-muted-foreground">還沒有攝影機。{can && "按下面的「新增攝影機」。"}</Card>
@@ -273,10 +267,18 @@ function AddCamera({ onAdded }: { onAdded: () => void }) {
 
 // ---- 一台攝影機的詳細頁 ----
 
+type Upd = (b: object, ok?: string) => Promise<boolean>;
+// 一組設定（好幾格一起存）：連按好幾下要疊上去，不能後面的把前面的蓋掉
+function useGroup<T extends object>(server: T, key: string, upd: Upd) {
+  const say = useRef("已更新");
+  const [v, set] = useSaved<T>(server, (x) => upd({ [key]: x }, say.current));
+  return [v, (patch: Partial<T> | ((x: T) => Partial<T>), ok = "已更新") => { say.current = ok; set((x) => ({ ...x, ...(typeof patch === "function" ? patch(x) : patch) })); }] as const;
+}
+
 interface DetailProps {
   cam: Cam; tab: Tab; onBack: () => void; rooms: Room[]; faces: FaceRep | null; rules: MotionRule[]; plugs: Plug[];
   scenes: { id: string; name: string }[];
-  setCams: (c: Cam[]) => void; setFaces: (f: FaceRep) => void; setRules: (r: MotionRule[]) => void;
+  setCams: (c: Cam[]) => void; setFaces: (f: FaceRep) => void;
 }
 
 const go = (id: Tab) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -286,6 +288,7 @@ function CamDetail(p: DetailProps) {
   const upd = async (body: object, ok?: string) => {
     const r = await call<{ cameras: Cam[] }>("PUT", `/api/cameras/${cam.id}`, body, ok);
     if (r) p.setCams(r.cameras);
+    return !!r;
   };
   // 從卡片的「去設定」點進來：捲到那一段
   useEffect(() => {
@@ -317,7 +320,7 @@ function CamDetail(p: DetailProps) {
 }
 
 // 這台的設定：拍的是門口還是房間、區域、名稱、啟用、移除
-function CamSettings({ cam, rooms, setCams, upd, onBack }: DetailProps & { upd: (b: object, ok?: string) => Promise<void> }) {
+function CamSettings({ cam, rooms, setCams, upd, onBack }: DetailProps & { upd: Upd }) {
   const [name, setName] = useState(cam.name);
   return (
       <Card className="gap-0 divide-y py-0">
@@ -381,7 +384,7 @@ function Task({ icon: I, title, hint, on, onChange, children, disabled }: { icon
   );
 }
 
-function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: DetailProps & { upd: (b: object, ok?: string) => Promise<void> }) {
+function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: DetailProps & { upd: Upd }) {
   const [guest, setGuest] = useState("");
   const [grp, setGrp] = useState<"safe" | "auto" | "log">(tab === "c-tasks" ? "auto" : "safe"); // 要做什麼：安全／自動化／紀錄；從「登記家人的臉」點進來先開自動化
   const entry = cam.role === "entry";
@@ -389,18 +392,15 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: Det
   const facesCall = async (method: string, path: string, body?: object, ok?: string) => { const r = await call<FaceRep>(method, path, body, ok); if (r) setFaces(r); };
   const lights = plugs.filter((p) => /燈|lamp|light/i.test(p.name));
   const doors = (cam.zones || []).filter((z) => z.kind === "door");
-  const eo: EmptyOff = { on: false, plugs: [], min: 30, quiet: "23:00-07:00", ask: false, ...(cam.empty_off || {}) };
-  const setEo = (patch: Partial<EmptyOff>, ok = "已更新") => upd({ empty_off: { ...eo, ...patch } }, ok);
-  const sl: Still = { on: false, window: "07:00-22:00", min: 0, ...(cam.still || {}) };
-  const setSl = (patch: Partial<Still>, ok = "已更新") => upd({ still: { ...sl, ...patch } }, ok);
+  const [eo, setEo] = useGroup<EmptyOff>({ on: false, plugs: [], min: 30, quiet: "23:00-07:00", ask: false, ...(cam.empty_off || {}) }, "empty_off", upd);
+  const [sl, setSl] = useGroup<Still>({ on: false, window: "07:00-22:00", min: 0, ...(cam.still || {}) }, "still", upd);
   const info = cam.still_info;
   const onCount = {
     safe: [cam.alert, doors.some((z) => z.act.notify !== "off"), !!cam.fall, !entry && !!cam.still?.on, !!cam.sound?.on].filter(Boolean).length,
     auto: [cam.faces !== false, !!rule?.enabled, !!cam.empty_off?.on].filter(Boolean).length,
     log: [cam.pets !== false].filter(Boolean).length,
   };
-  const snd: Sound = { on: false, alarm: "urgent", glass: "urgent", scream: "urgent", dog: "normal", ...(cam.sound || {}) };
-  const setSnd = (patch: Partial<Sound>, ok = "已更新") => upd({ sound: { ...snd, ...patch } }, ok);
+  const [snd, setSnd] = useGroup<Sound>({ on: false, alarm: "urgent", glass: "urgent", scream: "urgent", dog: "normal", ...(cam.sound || {}) }, "sound", upd);
   const e = faces?.enroll;
   const enroll = (person: string | null, name?: string) => facesCall("POST", "/api/faces/enroll", { person, name, camera: cam.id });
   const photoIn = useRef<HTMLInputElement>(null);
@@ -607,7 +607,7 @@ function TasksTab({ cam, faces, rules, plugs, setFaces, setCams, upd, tab }: Det
             {plugs.map((pl) => {
               const sel = eo.plugs.includes(pl.id);
               return (
-                <button key={pl.id} type="button" aria-pressed={sel} onClick={() => setEo({ plugs: sel ? eo.plugs.filter((x) => x !== pl.id) : [...eo.plugs, pl.id] })}
+                <button key={pl.id} type="button" aria-pressed={sel} onClick={() => setEo((x) => ({ plugs: x.plugs.includes(pl.id) ? x.plugs.filter((y) => y !== pl.id) : [...x.plugs, pl.id] }))}
                   className={cn("rounded-full border px-2.5 py-0.5 text-sm", sel ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-muted")}>{pl.name}</button>
               );
             })}

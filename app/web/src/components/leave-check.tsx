@@ -4,7 +4,7 @@ import { Bus, DoorOpen, Droplets, Loader2, Moon, Power, Sun, Truck, Umbrella, X,
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/responsive-sheet";
-import { UNDO, needsConfirm, sceneHits } from "@/lib/batch";
+import { needsConfirm, sceneHits, batchToast, type Batch } from "@/lib/batch";
 import { BatchConfirm, type BatchAsk } from "@/components/batch-confirm";
 import { deviceIcon, weatherIcon } from "@/components/icons";
 import { api } from "@/lib/api";
@@ -81,9 +81,11 @@ export function LeaveSheet({ open, onClose }: { open: boolean; onClose: () => vo
   const offAll = async () => {
     const list = on.filter((p) => p.protect !== "lock" && !needsConfirm(p, true));
     setBusy("all");
-    await Promise.all(list.map((p) => setPower(p, false)));
+    const done = (await Promise.all(list.map((p) => setPower(p, false)))).filter(Boolean).length; // 沒成功的，setPower 已經講了是哪一個
     setBusy(null);
-    toast.success(`關了 ${list.length} 個`);
+    const left = on.length - done;
+    if (done) toast.success(`關了 ${done} 個${left ? `，還有 ${left} 個開著` : ""}`);
+    else if (!list.length) toast(`這 ${on.length} 個要自己確認才能關，按每一列的「關閉」`);
   };
   const runScene = () => {
     if (!scene) return;
@@ -95,9 +97,9 @@ export function LeaveSheet({ open, onClose }: { open: boolean; onClose: () => vo
     if (!scene) return;
     setBusy("scene");
     try {
-      const r = await api<{ count: number }>("POST", `/api/scenes/${scene.id}/run`);
-      toast.success(r.count ? `「${scene.name}」：改了 ${r.count} 個插座` : `「${scene.name}」：插座本來就是這樣`, r.count ? UNDO : undefined);
-      onClose();
+      const r = await api<Batch>("POST", `/api/scenes/${scene.id}/run`);
+      // 有沒回應的就不收起來：上面的清單看得到哪些還開著
+      if (batchToast(r, `「${scene.name}」：改了 ${r.count} 個插座`, `「${scene.name}」：插座本來就是這樣`)) onClose();
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
     } finally {
@@ -202,11 +204,12 @@ export function NightSheet({ open, onClose }: { open: boolean; onClose: () => vo
   const offAll = async () => {
     const list = on.filter((p) => p.protect !== "lock" && !needsConfirm(p, true));
     setBusy("all");
-    await Promise.all(list.map((p) => setPower(p, false)));
+    const done = (await Promise.all(list.map((p) => setPower(p, false)))).filter(Boolean).length;
     setBusy(null);
-    const left = on.length - list.length;
-    toast.success(`關了 ${list.length} 個${left ? `，還有 ${left} 個要自己確認` : ""}`);
-    if (!left) onClose();
+    const ask = on.length - list.length;
+    if (done) toast.success(`關了 ${done} 個${ask ? `，還有 ${ask} 個要自己確認` : ""}`);
+    else if (!list.length) toast(`這 ${on.length} 個要自己確認才能關，按每一列的「關閉」`);
+    if (done === on.length) onClose();
   };
   const TI = tmr ? weatherIcon(tmr.code, tmr.text, 1) : Sun;
   return (

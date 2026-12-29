@@ -9,7 +9,7 @@ import { CollapseBtn } from "@/components/collapse-btn";
 import { useCollapsed } from "@/lib/collapse";
 import { BatchConfirm, type BatchAsk } from "@/components/batch-confirm";
 import { api } from "@/lib/api";
-import { UNDO, guardedHits } from "@/lib/batch";
+import { guardedHits, batchToast, type Batch } from "@/lib/batch";
 import { useHub } from "@/lib/hub";
 import type { Plug, Room } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -34,10 +34,9 @@ export function RoomCard({ g, onOpen, onToggle, handle, className }: { g: Group;
   const all = async (turnOn: boolean) => {
     setBusy(true);
     try {
-      const res = await api<{ count: number }>("POST", turnOn ? "/api/on" : "/api/off", { room: g.id });
+      const res = await api<Batch>("POST", turnOn ? "/api/on" : "/api/off", { room: g.id });
       // 做了什麼要講，按錯可以復原（跟「全部關閉」一樣）
-      if (!res.count) toast(turnOn ? "沒有可以打開的插座" : "沒有開著的插座");
-      else toast.success(`${g.name}：${turnOn ? "打開" : "關閉"}了 ${res.count} 個`, UNDO);
+      batchToast(res, `${g.name}：${turnOn ? "打開" : "關閉"}了 ${res.count} 個`, turnOn ? "沒有可以打開的插座" : "沒有開著的插座");
     } catch (err) {
       toast.error("沒有成功", { description: (err as Error).message });
     } finally {

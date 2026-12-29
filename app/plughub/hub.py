@@ -132,6 +132,16 @@ class Plug:
     cloud: bool | None = None
 
 
+class Done(list):
+    """整批動作的結果：做成的插座 ID；failed 是沒有回應的（鎖定的本來就不動，不算）；
+    away 是早就連不上、所以沒去動的（最後看到的樣子跟要的不一樣，不能說「本來就是這樣」）。"""
+
+    def __init__(self, ids: Any = (), failed: Any = (), away: Any = ()) -> None:
+        super().__init__(ids)
+        self.failed: list[str] = list(failed)
+        self.away: list[str] = list(away)
+
+
 @dataclass
 class DeviceEntry:
     device: Device
@@ -1028,6 +1038,7 @@ class Hub(PresenceMixin, OwedMixin):
         if plug.is_on != on:
             self._log_switch(plug, on, SOURCE.get())
         self._set_is_on(plug, on)
+        await self.changed()  # 插座已經答應了：畫面馬上變，不用等下面重讀
         try:
             await asyncio.wait_for(entry.device.update(), DEVICE_TIMEOUT)
             self._read(entry)
@@ -1035,53 +1046,66 @@ class Hub(PresenceMixin, OwedMixin):
             pass
         await self.changed()
 
+    async def _switch_many(self, targets: dict[str, bool]) -> Done:
+        """一起開關；一顆沒回應不影響別顆，沒成功的記在 failed。"""
+        results = await asyncio.gather(*(self.set_power(pid, on) for pid, on in targets.items()), return_exceptions=True)
+        return Done((pid for pid, r in zip(targets, results) if not isinstance(r, Exception)),
+                    (pid for pid, r in zip(targets, results) if isinstance(r, Exception) and not isinstance(r, Locked)))
+
     async def turn_off(self, room: str | None = None, standby_only: bool = False,
-                       night_only: bool = False, remember: str | None = None) -> list[str]:
+                       night_only: bool = False, remember: str | None = None) -> Done:
         """關閉插座（常開的不關）；remember 有給就記住關了哪些，之後可以 restore。"""
-        targets = []
+        targets, away = [], []
         for plug in self.plugs.values():
             meta = self.store.meta(plug.id)
-            if not plug.online or not plug.is_on or meta.keep_on:
+            if not plug.is_on or meta.keep_on:
                 continue
             if room is not None and meta.room != room:
                 continue
             if night_only and not meta.night:
                 continue
+            if not plug.online:
+                if not standby_only:
+                    away.append(plug.id)
+                continue
             if standby_only and not self.is_standby(plug):
                 continue
             targets.append(plug.id)
-        results = await asyncio.gather(*(self.set_power(pid, False) for pid in targets), return_exceptions=True)
-        done = [pid for pid, r in zip(targets, results) if not isinstance(r, Exception)]
+        done = await self._switch_many(dict.fromkeys(targets, False))
+        done.away = away
         if remember and done:  # 什麼都沒關到就不要蓋掉上一次還能復原的
-            self.store.data["remembered"][remember] = done
+            self.store.data["remembered"][remember] = list(done)
             self.store.save()
         return done
 
-    async def turn_on(self, room: str, remember: str | None = None) -> list[str]:
+    async def turn_on(self, room: str, remember: str | None = None) -> Done:
         """打開一個房間裡關著的插座；remember 有給就記住，之後 restore 會把它們關回去。"""
         targets = [
             plug.id for plug in self.plugs.values()
             if plug.online and not plug.is_on and self.store.meta(plug.id).room == room
             and not self.store.meta(plug.id).max_on_s  # 澆水這類不會被「整間打開」打開
         ]
-        results = await asyncio.gather(*(self.set_power(pid, True) for pid in targets), return_exceptions=True)
-        done = [pid for pid, r in zip(targets, results) if not isinstance(r, Exception)]
+        done = await self._switch_many(dict.fromkeys(targets, True))
         if remember and done:
             self.store.data["remembered"][remember] = {pid: False for pid in done}
             self.store.save()
         return done
 
-    async def restore(self, remember: str) -> list[str]:
+    async def restore(self, remember: str) -> Done:
         """恢復 remember 記住的狀態。
 
         清單 = 被關掉的插座，打開還關著的；字典 = {插座: 原本開著嗎}，改回原本的樣子。
+        沒有回應的留著，再按一次「復原」只補那幾顆。
         """
         saved = self.store.data["remembered"].pop(remember, [])
         self.store.save()
         wanted = saved if isinstance(saved, dict) else {pid: True for pid in saved}
         targets = {pid: on for pid, on in wanted.items() if pid in self.plugs and self.plugs[pid].is_on is not on}
-        results = await asyncio.gather(*(self.set_power(pid, on) for pid, on in targets.items()), return_exceptions=True)
-        return [pid for pid, r in zip(targets, results) if not isinstance(r, Exception)]  # 只算真的改回去的
+        done = await self._switch_many(targets)  # 只算真的改回去的
+        if done.failed and remember not in self.store.data["remembered"]:  # 這段時間又按了別的整批動作：以新的為準
+            self.store.data["remembered"][remember] = {pid: targets[pid] for pid in done.failed}
+            self.store.save()
+        return done
 
     # ---- 定時關閉 ----
 
@@ -3084,18 +3108,18 @@ class Hub(PresenceMixin, OwedMixin):
 
     async def cloud_unbind_all(self) -> dict[str, int]:
         ok = failed = 0
-        for key, entry in self.devices.items():
-            if not native.supported(entry.device):
+        entries = [(k, e) for k, e in self.devices.items() if native.supported(e.device)]
+        # 一起做：一台沒回應不會讓後面的排隊等
+        results = await asyncio.gather(*(native.cloud_unbind(e.device) for _, e in entries), return_exceptions=True)
+        for (key, _entry), err in zip(entries, results):
+            if not isinstance(err, Exception):
+                ok += 1
+            elif "not bind" in str(err):  # 本來就沒綁 = 已經斷開了
+                ok += 1
+            else:
+                _LOGGER.warning("斷開雲端失敗：%s", err)
+                failed += 1
                 continue
-            try:
-                await native.cloud_unbind(entry.device)
-                ok += 1
-            except Exception as err:  # noqa: BLE001
-                if "not bind" not in str(err):  # 本來就沒綁 = 已經斷開了
-                    _LOGGER.warning("斷開雲端失敗：%s", err)
-                    failed += 1
-                    continue
-                ok += 1
             self.dev_info.setdefault(key, {})["cloud_bound"] = False
         return {"ok": ok, "failed": failed}
 
@@ -3170,7 +3194,7 @@ class Hub(PresenceMixin, OwedMixin):
         self.store.save_scene(None, "睡覺", "mdi:weather-night", sleep, "keep")
         self.store.save_scene(None, "看電影", "mdi:television", movie, "keep")
 
-    async def run_scene(self, scene_id: str, remember: str | None = None, why: str | None = None) -> list[str]:
+    async def run_scene(self, scene_id: str, remember: str | None = None, why: str | None = None) -> Done:
         """執行情境；常開的插座不會被關。remember 有給就記住原本的狀態，可以復原。
         why 有給（排程自己跑的，沒有人在看結果）：連不上、沒回應的插座欠著，連回來補做。"""
         scene = self.store.scene(scene_id)
@@ -3183,20 +3207,25 @@ class Hub(PresenceMixin, OwedMixin):
             done, owed = await self.switch_all(wants, why)
             if owed:
                 self.notifier.send("排程沒做完", f"{why}：{self.owed_text(owed)}", "high")
-            return done
+            return Done(done, owed)
         targets: dict[str, bool] = {}
+        away: list[str] = []
         for pid, plug in self.plugs.items():
             act = scene["actions"].get(pid, scene.get("others", "keep"))
-            if act == "keep" or not plug.online:
+            if act == "keep":
                 continue
             on = act == "on"
             if not on and self.store.meta(pid).keep_on:
                 continue
-            if plug.is_on is not on:
+            if plug.is_on is on:
+                continue
+            if plug.online:
                 targets[pid] = on
+            else:
+                away.append(pid)
         before = {pid: not on for pid, on in targets.items()}
-        results = await asyncio.gather(*(self.set_power(pid, on) for pid, on in targets.items()), return_exceptions=True)
-        done = [pid for pid, r in zip(targets, results) if not isinstance(r, Exception)]
+        done = await self._switch_many(targets)
+        done.away = away
         if remember and done:
             self.store.data["remembered"][remember] = {pid: before[pid] for pid in done}
             self.store.save()
@@ -3542,7 +3571,13 @@ class Hub(PresenceMixin, OwedMixin):
         task.add_done_callback(done)
 
     async def _restore_sched(self, key: str) -> None:
-        done = await self.restore(f"sched:{key}")
+        # 沒有人在看結果：連不上的欠著，連回來再補開（跟排程一樣）
+        saved = self.store.data["remembered"].pop(f"sched:{key}", [])
+        self.store.save()
+        wants = dict(saved) if isinstance(saved, dict) else dict.fromkeys(saved, True)
+        done, owed = await self.switch_all(wants, "排程的「再打開」")
+        if owed:
+            self.notifier.send("排程沒做完", f"排程的「再打開」：{self.owed_text(owed)}", "high")
         _LOGGER.info("排程 %s 打開 %d 個插座", key, len(done))
 
     async def _run_one(self, sched: dict[str, Any]) -> None:

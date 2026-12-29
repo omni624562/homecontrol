@@ -1,6 +1,6 @@
 // 一週動靜：每間房「星期幾 × 幾點」有動靜的比例（最近 4 週），看得出家人的作息
-import { useEffect, useMemo, useState } from "react";
-import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
+import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { FpRoom } from "@/lib/map-model";
 
@@ -9,18 +9,8 @@ const DAYS = ["一", "二", "三", "四", "五", "六", "日"];
 const ALL = "__all";
 
 export function WeekHeat({ rooms }: { rooms: FpRoom[] }) {
-  const [data, setData] = useState<Week | null>(null);
+  const { d: data } = useLoad<Week>("/api/sensing/week?days=28", 600000);
   const [room, setRoom] = useState(ALL);
-  useEffect(() => {
-    let alive = true;
-    const load = () => api<Week>("GET", "/api/sensing/week?days=28").then((d) => alive && setData(d)).catch(() => {});
-    load();
-    const t = setInterval(load, 600000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, []);
   const list = useMemo(() => rooms.filter((r) => data?.rooms[r.id]), [rooms, data]);
   // 全家：每格取最熱鬧的那間
   const grid = useMemo(() => {

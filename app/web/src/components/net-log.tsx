@@ -1,8 +1,9 @@
 // 斷線紀錄：外網斷、基地台卡住、整個 Wi-Fi 斷、單一插座斷線、停電後恢復插座（最近 30 天）
-import { useEffect, useState } from "react";
+import { Stale, LoadFail } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
+import { useState } from "react";
 import { Globe, Plug, Power, RadioTower, Wifi } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export interface NetEvent {
@@ -51,19 +52,9 @@ function text(e: NetEvent, now: number): string {
 }
 
 export function NetLog() {
-  const [data, setData] = useState<Resp | null>(null);
+  const { d: data, err, retry } = useLoad<Resp>("/api/net/events?days=30", 30000);
   const [all, setAll] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    const load = () => api<Resp>("GET", "/api/net/events?days=30").then((d) => alive && setData(d)).catch(() => {});
-    load();
-    const t = setInterval(load, 30000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, []);
-  if (!data) return null;
+  if (!data) return err ? <LoadFail retry={retry} /> : <div className="m-4 h-16 animate-pulse rounded-xl bg-muted" />;
   // 還沒恢復的排最前面，其他新的在前
   const evs = [...data.events].sort((a, b) => (b.end == null ? 1 : 0) - (a.end == null ? 1 : 0) || b.start - a.start);
   const wan = data.events.filter((e) => e.kind === "wan");
@@ -72,6 +63,7 @@ export function NetLog() {
   const shown = all ? evs : evs.slice(0, 8);
   return (
     <div className="space-y-2 px-4 py-3 sm:px-5">
+      <Stale err={err} retry={retry} />
       <p className="text-sm text-muted-foreground">
         最近 {data.days} 天：
         {wan.length ? `外網斷了 ${wan.length} 次、共 ${fmtDur(wanSec)}` : "外網都正常"}

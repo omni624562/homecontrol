@@ -3,17 +3,20 @@
 - 錄影是錄影機（app/recorder）存的 1 分鐘一段 MP4；這裡只解關鍵影格（Jetson 硬體解碼，一分鐘的影片 0.6 秒），每 2 張取 1 張
 - 每張：YOLOX 找東西 → 會動的東西（人、狗、貓、包包、行李箱、腳踏車…）裁下來，SigLIP 2（Apache 2.0，多語言）算特徵
   同一個地方一直放著的東西（同類、框幾乎一樣）2 分鐘內只算一次
-- 存在 /index/<攝影機>/<YYYYMMDD>.npz（時間、類別、分數、框、特徵 FP16），保留 KEEP_DAYS 天
+- 存在 /index/<攝影機>/<YYYYMMDD>.npz（時間、類別、分數、框、特徵 FP16），保留 KEEP_DAYS 天；旁邊的 .npy 是沒壓縮的特徵，找錄影用
 - 摘要：有人出現的時段（中間斷不到 VISIT_GAP 秒算同一次）、每類東西出現幾次
 - 找：關鍵字先對到類別（人、狗…，很準），其餘的描述用 SigLIP 排名（顏色、穿著；從上往下拍的小人比較不準）
 影像不存檔；特徵是數字，看不出原本的畫面。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +38,8 @@ PERSON_MIN = 0.55  # 人：跟即時判斷「有人」同一個門檻（床上�
 VISIT_GAP = 20  # 秒：人不見這麼久才算這次結束
 VISIT_MIN = 2  # 至少幾張看到人才算一次「有人來」
 STATIC_S = 600  # 秒：同一個地方一直放著的東西（同類、框幾乎一樣），多久才再算一次特徵
+PER_DAY = 12  # 找錄影：一台一天最多拿幾個最像的（最後只留 12 個）
+WORDS_KEEP = 200  # 找過的字留幾個（只存雜湊和特徵，不存打了什麼）
 TEXT_IDLE = 600  # 秒：文字模型多久沒用就放掉（1 GB 多）
 DYNAMIC = {"person", "dog", "cat", "bird", "backpack", "handbag", "suitcase", "umbrella", "bicycle", "motorcycle", "car", "truck",
            "sports_ball", "skateboard"}  # 會移動、會被帶進帶出的東西（椅子、瓶子、書這些家裡本來就有的不記）
@@ -81,6 +86,14 @@ def visits(times: np.ndarray, cls: np.ndarray) -> list[dict[str, Any]]:
     return out
 
 
+def _read_words() -> dict[str, list[float]]:
+    try:
+        d = json.loads((OUT / ".words.json").read_text())
+        return {k: v for k, v in d.items() if len(v) == 768}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
 class Index:
     def __init__(self, detect: Callable[[np.ndarray], list[dict[str, Any]]], gpu: list[str]) -> None:
         import onnxruntime as ort
@@ -92,6 +105,8 @@ class Index:
         self.text_used = 0.0
         self._labels: dict[str, np.ndarray] | None = None
         self.lock = threading.Lock()
+        self._small: dict[str, tuple[int, dict[str, np.ndarray]]] = {}  # 找錄影：時間、類別、框（小，留在記憶體）
+        self._words = _read_words()
         self.status: dict[str, Any] = {"running": False, "last": None, "error": None}
         from tokenizers import Tokenizer
 
@@ -103,6 +118,25 @@ class Index:
         x = np.stack([((cv2.resize(cv2.cvtColor(c, cv2.COLOR_BGR2RGB), (224, 224)).astype(np.float32) / 255.0 - 0.5) / 0.5).transpose(2, 0, 1) for c in crops])
         e = self.vision.run(["pooler_output"], {"pixel_values": x})[0].astype(np.float32)
         return (e / np.linalg.norm(e, axis=1, keepdims=True)).astype(np.float16)
+
+    def warm(self) -> None:
+        """有人點了「找錄影」的輸入框：先把文字模型載入，打完字就能找。"""
+        if self.text is None:
+            threading.Thread(target=self._txt_emb, args=("人",), daemon=True).start()
+
+    def _query(self, q: str) -> np.ndarray:
+        """找過的字留著算好的特徵：再找一次不用載入模型。"""
+        k = hashlib.sha256(q.lower().encode()).hexdigest()[:24]
+        if k not in self._words:
+            e = self._txt_emb(q)
+            with self.lock:
+                self._words[k] = [round(float(v), 5) for v in e]
+                for old in list(self._words)[:-WORDS_KEEP]:
+                    del self._words[old]
+                tmp = OUT / ".words.tmp"
+                tmp.write_text(json.dumps(self._words))
+                tmp.replace(OUT / ".words.json")
+        return np.array(self._words[k], np.float32)
 
     def _txt_emb(self, q: str) -> np.ndarray:
         import onnxruntime as ort
@@ -183,9 +217,12 @@ class Index:
             cap.release()
         out = OUT / cam
         out.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(out / f"{day:%Y%m%d}.npz", t=np.array(rows_t, np.float64), cls=np.array(rows_c, dtype="U16"),
-                            score=np.array(rows_s, np.float32), box=np.array(rows_b, np.float32).reshape(-1, 4),
-                            emb=np.concatenate(embs) if embs else np.zeros((0, 768), np.float16))
+        tmp = out / f".{day:%Y%m%d}.npz.tmp"  # 寫好才換上去：這時候有人在找，不會讀到寫一半的
+        with tmp.open("wb") as f:
+            np.savez_compressed(f, t=np.array(rows_t, np.float64), cls=np.array(rows_c, dtype="U16"),
+                                score=np.array(rows_s, np.float32), box=np.array(rows_b, np.float32).reshape(-1, 4),
+                                emb=np.concatenate(embs) if embs else np.zeros((0, 768), np.float16))
+        tmp.replace(out / f"{day:%Y%m%d}.npz")
         LOG.info("%s %s：%d 段、%d 個東西、%.0f 秒", cam, day, len(segs), len(rows_t), time.time() - t0)
         return len(rows_t)
 
@@ -202,6 +239,50 @@ class Index:
             return None
         with np.load(p) as z:
             return {k: z[k] for k in z.files}
+
+    def _day(self, cam: str, day: date) -> tuple[dict[str, np.ndarray], Path] | None:
+        """找錄影用的一天：小的欄位留在記憶體；特徵另外放一份沒壓縮的（解壓縮要 0.1 秒以上，30 天就是好幾秒）。"""
+        p = OUT / cam / f"{day:%Y%m%d}.npz"
+        try:
+            at = p.stat().st_mtime_ns
+        except OSError:
+            return None
+        side = p.with_suffix(".npy")
+        got = self._small.get(str(p))
+        if got is None or got[0] != at:
+            with np.load(p) as z:
+                got = (at, {"t": z["t"], "cls": z["cls"], "box": z["box"]})
+            self._small[str(p)] = got
+        # 旁邊那份的時間跟 .npz 一模一樣才算同一份（那天重新分析過就重做）
+        if not side.exists() or side.stat().st_mtime_ns != at:
+            with np.load(p) as z:
+                emb = z["emb"]
+            tmp = p.with_name(f".{p.stem}-{threading.get_ident()}.tmp")
+            with tmp.open("wb") as f:
+                np.save(f, emb)
+            os.utime(tmp, ns=(at, at))
+            tmp.replace(side)
+        return got[1], side
+
+    @staticmethod
+    def _best(cam: str, z: dict[str, np.ndarray], side: Path, want: list[str], te: np.ndarray) -> list[tuple[float, str, float, str, list[float]]]:
+        """一天裡最像的幾個（太多同一段的會在外面合併，所以多拿一點）。"""
+        idx = np.nonzero(np.isin(z["cls"], want))[0] if want else np.arange(len(z["t"]))
+        emb = np.load(side, mmap_mode="r")
+        if not len(idx) or len(emb) != len(z["t"]):
+            return []
+        sc = (emb if len(idx) == len(emb) else emb[idx]).astype(np.float32) @ te
+        out: list[tuple[float, str, float, str, list[float]]] = []
+        # 照分數從高到低，30 秒內的算同一筆，拿到夠多就停
+        for j in np.argsort(-sc):
+            i = int(idx[j])
+            t = float(z["t"][i])
+            if any(abs(o[2] - t) < 30 for o in out):
+                continue
+            out.append((float(sc[j]), cam, t, str(z["cls"][i]), z["box"][i].tolist()))
+            if len(out) >= PER_DAY:
+                break
+        return out
 
     def summary(self, day: date, ghosts: set[str] | None = None) -> dict[str, Any]:
         """ghosts：門口的攝影機，一直不動、分數不高的「人」（鞋子、雨傘）不算有人來。"""
@@ -226,23 +307,23 @@ class Index:
         if not q:
             return {"hits": []}
         want = sorted({c for w, c in WORDS.items() if w in q})
-        te = self._txt_emb(q)
-        hits = []
+        te = self._query(q)
+        jobs = []
         today = date.today()
         for d in sorted(OUT.iterdir()) if OUT.is_dir() else []:
             if cam and d.name != cam:
                 continue
             for i in range(days + 1):
-                z = self._load(d.name, today - timedelta(days=i))
-                if z is None or not len(z["t"]):
+                try:
+                    got = self._day(d.name, today - timedelta(days=i))
+                except Exception as err:  # noqa: BLE001  一天壞掉不能讓整個找不到
+                    LOG.warning("%s 前 %d 天讀不出來：%s", d.name, i, err)
                     continue
-                m = np.isin(z["cls"], want) if want else np.ones(len(z["t"]), bool)
-                if not m.any():
-                    continue
-                sc = z["emb"][m].astype(np.float32) @ te
-                for j, s in zip(np.nonzero(m)[0], sc):
-                    hits.append((float(s), d.name, float(z["t"][j]), str(z["cls"][j]), z["box"][j].tolist()))
-        hits.sort(reverse=True)
+                if got is not None and len(got[0]["t"]):
+                    jobs.append((d.name, *got, want, te))
+        with ThreadPoolExecutor(4) as pool:
+            hits = [h for one in pool.map(lambda a: self._best(*a), jobs) for h in one]
+        hits.sort(key=lambda h: -h[0])
         out: list[dict[str, Any]] = []
         for s, c, t, cl, b in hits:  # 同一台、30 秒內的算同一筆
             if any(h["cam"] == c and abs(h["t"] - t) < 30 for h in out):
@@ -273,8 +354,14 @@ class Index:
                 try:
                     if (now - datetime.strptime(f.stem, "%Y%m%d")).days > KEEP_DAYS:
                         f.unlink()
+                        f.with_suffix(".npy").unlink(missing_ok=True)
+                        self._small.pop(str(f), None)
+                    else:
+                        self._day(d.name, datetime.strptime(f.stem, "%Y%m%d").date())  # 先準備好，找的時候才快
                 except ValueError:
                     pass
+                except Exception as err:  # noqa: BLE001  一個檔案壞掉不能讓整晚的分析停下來
+                    LOG.warning("%s 讀不出來：%s", f, err)
         if now.hour < RUN_AT:
             return
         for i in range(KEEP_DAYS, 0, -1):
