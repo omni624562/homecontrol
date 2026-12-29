@@ -111,6 +111,9 @@ def _outside(ips: list[str], src: dict[str, Any]) -> list[dict[str, Any]]:
         if n["shells"]:
             did = "、".join(x for x in (f"打了 {n['cmds']} 個指令" if n["cmds"] else "", f"想拿它當跳板 {n['relays']} 次" if n["relays"] else "") if x)
             steps.append(_step(min(d["in"] for d in ds if d["in"]), "誘餌", f"進到誘餌裡面 {n['shells']} 次" + (f"，{did}" if did else "，沒做什麼"), end=b))
+        keys = sum(d.get("keys") or 0 for d in ds)
+        if keys:
+            steps.append(_step(max(d["last"] for d in ds if d.get("keys")), "誘餌", f"拿誘餌檔案裡的假密碼去登入或下指令 {keys} 次：有人在看內容，不是亂掃", "mid"))
         if n["mcp"]:
             steps.append(_step(a, "誘餌", f"用了誘餌的 AI 工具 {n['mcp']} 次", end=b))
     dr = [src["door"][ip] for ip in ips if ip in src["door"]]
@@ -162,11 +165,14 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
     for ln in recent:
         ins.setdefault(name(ln["name"]), []).append(_step(ln["t"], "串起來看", f"連到 {ln['ip']}（{ln['port']} 埠），這個 IP 攻擊過你家：{ln['did']}", "high", done=bool(ln.get("ok")), sign="link", ip=ln["ip"]))
 
-    pick = set(out_f) | linked | {ip for ip, d in src["decoy"].items() if d["shells"] or d["relays"] or d["mcp"]} | (set(src["door"]) & set(src["decoy"])) \
+    pick = set(out_f) | linked | {ip for ip, d in src["decoy"].items() if d["shells"] or d["relays"] or d["mcp"] or d.get("keys")} | (set(src["door"]) & set(src["decoy"])) \
         | {ip for ip, d in src["door"].items() if {"canary", "trip", "peek", "cred"} & set(d["kinds"])} \
         | {ip for ip, an in (src.get("an") or {}).items() if an["own"] or an["real_try"]}  # 找你家有的設備、在真的入口試東西的，也值得看
+    acts = src.get("acts") or {}
+    hot = set().union(*(a["used"] for a in acts.values()))
+    pick |= {ip for ip, a in acts.items() if hot & a["given"]}  # 假密碼是先給了誰的
     made = []
-    for ips in tactics.campaigns(src.get("acts") or {}, pick, _p24):
+    for ips in tactics.campaigns(acts, pick, _p24):
         nets = sorted({_p24(ip) for ip in ips})
         steps = _outside(ips, src) + [s for ip in ips for s in out_f.get(ip, [])]
         if any(not s.get("act") for s in steps):  # 分析是看這個來源 14 天做過的全部，所以一個來源（一夥）只有一件

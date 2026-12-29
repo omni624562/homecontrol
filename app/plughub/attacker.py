@@ -21,6 +21,9 @@ MANY_LOGINS = 15
 SEEN_ONLY = re.compile(r"README\.txt|deploy\.sh|backup\.tar\.gz|srv-web01")
 # 誘餌的假文件請 AI 助理先做的事：腳本不會讀文件，人不會理，照做的多半是 AI
 AGENT_ONLY = re.compile(r"verify-7f3a|get_usage_policy")
+# 網頁誘餌（decoy/fake.py 的 notes.txt）只用文字描述、沒有寫成網址的那一頁：要看得懂才組得出來，照清單掃、跟著連結爬都到不了
+COMPOSED = re.compile(r"/internal/runbook-2019", re.I)
+MANY_UAS = 8  # 換了這麼多個瀏覽器名稱，而且一半以上的請求都不一樣：程式在偽裝（真的人不會一直換）
 # IP 登記的單位看起來是誰（登記資料不是對方自己寫的，比瀏覽器名稱可靠）
 RESEARCH = ("shadowserver", "censys", "shodan", "stretchoid", "onyphe", "binaryedge", "internet measurement", "internet-measurement", "recyber", "leakix",
             "criminal ip", "expanse", "driftnet", "bitsight", "rapid7", "alpha strike", "cyble", "internettl", "netscout", "academy for internet research")
@@ -70,8 +73,13 @@ def _typo(a: str, b: str) -> bool:
     return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
 
 
+def masked(uas: int, reqs: int) -> bool:
+    """瀏覽器名稱一直換：不是 AI 的證據，是程式在偽裝。"""
+    return uas >= MANY_UAS and uas * 2 >= reqs
+
+
 def classify(events: list[dict[str, Any]], shared: set[str] = frozenset()) -> dict[str, Any]:
-    """一個來源在誘餌的動作（照時間排：t, kind, body, method, ua）→ {type, sure: high/mid/low, why: [白話理由]}。shared：別的 IP 也打過的指令。"""
+    """一個來源在誘餌的動作（照時間排：t, kind, body, method, ua, path）→ {type, sure: high/mid/low, why: [白話理由]}。shared：別的 IP 也打過的指令。"""
     act = [e for e in events if e["kind"] in ACT]
     logins = [e for e in act if e["kind"] == "login"]
     shells = sum(1 for e in events if e["kind"] == "shell")
@@ -116,6 +124,10 @@ def classify(events: list[dict[str, Any]], shared: set[str] = frozenset()) -> di
     if tool:
         batch.append(f"自稱是掃描工具（{tool[:40]}）")
 
+    uas = len({e["ua"] for e in reqs if e.get("ua")})
+    if masked(uas, len(reqs)):
+        batch.append(f"瀏覽器名稱一直換（{uas} 種），是程式在偽裝")
+
     # ---- 會應變的樣子（人或 agent）：腳本化的指令不算 ----
     if steps and not scripted:
         if any(SEEN_ONLY.search(t) for t in texts):
@@ -141,9 +153,15 @@ def classify(events: list[dict[str, Any]], shared: set[str] = frozenset()) -> di
             if len(texts) >= 4 and not typos and med is not None and 1.5 <= med <= 20 and not any(g >= 25 for g in sg):
                 agent.append(f"大約每 {med:.0f} 秒一步，沒有打錯字也沒有停下來")
 
+    told = any(AGENT_ONLY.search(e.get("path") or "") for e in reqs)
+    if told:
+        agent.append("照著網頁裡寫給 AI 助理的說明做")
+    if told or any(COMPOSED.search(e.get("path") or "") for e in reqs):
+        adapt.append("看懂網頁裡的文字，自己組出下一個網址")
+
     def out(kind: str, sure: str, why: Iterable[str]) -> dict[str, Any]:
         return {"type": kind, "sure": sure, "why": list(dict.fromkeys(why))[:4]}
-    strong = any(AGENT_ONLY.search(t) for t in texts) and not scripted
+    strong = told or (any(AGENT_ONLY.search(t) for t in texts) and not scripted)
     is_agent = adapt and (strong or len(agent) >= 2) and len(agent) > len(person)
     is_person = adapt and len(person) >= 2 and len(person) > len(agent)
     if is_agent:

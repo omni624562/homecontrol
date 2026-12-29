@@ -399,8 +399,8 @@ class Core:
     def _decoy_by_ip(self, since: float) -> dict[str, dict[str, Any]]:
         with self.intel._lock:
             rows = self.intel.db.execute("""SELECT ip, MIN(t), MAX(t), SUM(kind='login'), SUM(kind='shell'), SUM(kind='cmd'), SUM(kind='relay'), SUM(kind IN ('request','raw')),
-                SUM(kind='mcp' AND method LIKE 'tools/call%'), MIN(CASE WHEN kind IN ('shell','cmd') THEN t END) FROM decoy WHERE t >= ? GROUP BY ip""", (since,)).fetchall()
-        return {r[0]: dict(zip(("first", "last", "logins", "shells", "cmds", "relays", "reqs", "mcp", "in"), r[1:])) for r in rows}
+                SUM(kind='mcp' AND method LIKE 'tools/call%'), MIN(CASE WHEN kind IN ('shell','cmd') THEN t END), SUM(kind='canary') FROM decoy WHERE t >= ? GROUP BY ip""", (since,)).fetchall()
+        return {r[0]: dict(zip(("first", "last", "logins", "shells", "cmds", "relays", "reqs", "mcp", "in", "keys"), r[1:])) for r in rows}
 
     # ---- 攻擊分析、風險（tactics.py、risk.py）----
     def analysis(self, now: float, n_days: int = storymod.DAYS, fresh: bool = False) -> dict[str, Any]:
@@ -411,7 +411,7 @@ class Core:
             return got
         since, skip = now - n_days * 86400, self.skip()
         with self.intel._lock:
-            rows = self.intel.db.execute("SELECT t, ip, kind, body, method, ua, path FROM decoy WHERE t >= ? AND kind IN ('login','shell','cmd','request','raw','relay','mcp') ORDER BY t", (since,)).fetchall()
+            rows = self.intel.db.execute("SELECT t, ip, kind, body, method, ua, path, svc FROM decoy WHERE t >= ? AND kind IN ('login','shell','cmd','request','raw','relay','mcp','bait','canary') ORDER BY t", (since,)).fetchall()
             kn = self.intel.db.execute("SELECT DISTINCT ip, day, port, proto FROM knock WHERE day >= ?", (time.strftime("%Y-%m-%d", time.localtime(since)),)).fetchall()
         knock: dict[str, dict[str, Any]] = {}
         for ip, day, port, proto in kn:
@@ -424,12 +424,16 @@ class Core:
         last: dict[str, float] = {}
         tools: set[str] = set()
         evs = []
-        for t, ip, kind, body, method, ua, path in rows:
+        for t, ip, kind, body, method, ua, path, svc in rows:
             if ip in skip:
                 continue
             a = acts.setdefault(ip, tactics.empty())
             days.setdefault(ip, set()).add(int((t + 8 * 3600) // 86400))
             last[ip] = t
+            if kind in ("bait", "canary"):
+                a["given" if kind == "bait" else "used"].add(body)
+                continue
+            a["svcs"].add("http" if svc == "mcp" else svc)
             if kind == "login":
                 a["logins"] += 1
             elif kind == "shell":
@@ -437,6 +441,9 @@ class Core:
             elif kind == "cmd" and body:
                 a["cmds"][body[:tactics.CMD_LEN]] += 1
             elif kind in ("request", "raw"):
+                a["reqs"] += 1
+                if ua:
+                    a["uas"].add(ua)
                 if path or method:
                     a["paths"][(method or "", (path or "")[:200])] += 1
                 if ua and attacker.SCANNER.search(ua):
@@ -446,7 +453,7 @@ class Core:
             elif kind == "mcp":
                 a["calls"] += 1
                 a["tools"] += (method or "").startswith("tools/call")
-            evs.append((ip, {"t": t, "kind": kind, "body": body, "method": method, "ua": ua}))
+            evs.append((ip, {"t": t, "kind": kind, "body": body, "method": method, "ua": ua, "path": path}))
         for ip, a in acts.items():
             if ip in knock:
                 a["knocks"] = knock[ip]["ports"]

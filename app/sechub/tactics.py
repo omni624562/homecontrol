@@ -12,7 +12,7 @@ import re
 from collections import Counter
 from typing import Any, Iterable
 
-from plughub.attacker import _norm
+from plughub.attacker import _norm, masked
 
 STAGES = ["找門", "試門", "看環境", "動手", "留後門", "拿來用"]
 STAGE_HINT = ["掃描、敲門，看有什麼開著", "猜密碼、試漏洞", "進到系統後，先看是什麼機器", "下載、執行程式，拿更高的權限", "加自己的鑰匙和排程，趕走別人", "挖礦、當跳板、偷資料"]
@@ -92,7 +92,8 @@ def text_of(i: str, n: int, text: str) -> str:
 
 
 def empty() -> dict[str, Any]:
-    return {"cmds": Counter(), "paths": Counter(), "relays": Counter(), "calls": 0, "tools": 0, "logins": 0, "shells": 0, "knocks": 0, "door": Counter(), "door_paths": []}
+    return {"cmds": Counter(), "paths": Counter(), "relays": Counter(), "calls": 0, "tools": 0, "logins": 0, "shells": 0, "knocks": 0, "door": Counter(), "door_paths": [],
+            "svcs": set(), "uas": set(), "reqs": 0, "given": set(), "used": set()}  # 試過哪幾種服務、用過的瀏覽器名稱、要了幾次網頁、拿到和用過的假密碼
 
 
 def analyze(a: dict[str, Any]) -> dict[str, Any]:
@@ -154,11 +155,15 @@ def analyze(a: dict[str, Any]) -> dict[str, Any]:
         hit("aitool", USE, text_of("aitool", a["tools"], ""), "ai", a["tools"])
     elif a["calls"]:
         hit("ailist", TRY, "問這台有哪些 AI 工具可以用", "ai", a["calls"])
+    if {"ssh", "telnet", "http"} <= a["svcs"]:
+        hit("wide", FIND, "SSH、Telnet、網頁都試了：一次找好幾種服務", None, 1)
+    if masked(len(a["uas"]), a["reqs"]):
+        hit("mask", FIND, "瀏覽器名稱一直換：是程式在偽裝成很多人", None, 1)
     d = a["door"]
     if d.get("cred"):
         hit("fakelogin", TRY, text_of("fakelogin", d["cred"], ""), None, d["cred"])
-    if d.get("canary"):
-        hit("canary", TRY, "拿誘餌裡的假密碼回來用：有人在看結果、不是亂掃", "steal", d["canary"])
+    if d.get("canary") or a["used"]:
+        hit("canary", TRY, "拿誘餌裡的假密碼回來用：有人在看結果、不是亂掃", "steal", d.get("canary", 0) + len(a["used"]))
     if d.get("trip") or d.get("peek"):
         hit("trip", TRY, "碰了正常使用不會碰的網址（絆線）", None, d.get("trip", 0) + d.get("peek", 0))
     auth = sum(d.get(k, 0) for k in AUTH)
@@ -225,7 +230,7 @@ def acted(an: dict[str, Any], logins: int = 0) -> str | None:
 def kit(a: dict[str, Any]) -> set[str]:
     """拿來比「是不是同一套工具」的特徵：夠長的指令（把會變的數字拿掉）、跳板的目標。"""
     cmds = {_norm(c[:CMD_LEN]) for c, _n in a["cmds"].most_common(CMD_MAX)}
-    return {f"c:{c}" for c in cmds if len(c) >= 20} | {f"r:{r}" for r in a["relays"] if not COMMON_RELAY.match(r)}
+    return {f"c:{c}" for c in cmds if len(c) >= 20} | {f"r:{r}" for r in a["relays"] if not COMMON_RELAY.match(r)} | {f"k:{k}" for k in a["given"] | a["used"]}
 
 
 _RELAY_IP = re.compile(r"^r:\d+\.\d+\.\d+\.\d+:\d+$")
@@ -264,6 +269,9 @@ def campaigns(acts: dict[str, dict[str, Any]], pick: Iterable[str], same_net: An
         if len(who) < 2:
             continue
         if k.startswith("c:") and len(k) >= 62:  # 「c:」加 60 個字
+            for other in who[1:]:
+                join(who[0], other)
+        elif k.startswith("k:"):  # 假密碼每個來源一把：拿到的和拿來用的是同一夥（換了 IP 也一樣）
             for other in who[1:]:
                 join(who[0], other)
         elif _RELAY_IP.match(k) and len(who) <= KIT_MANY:  # 跳板的目標直接寫 IP 和埠（不是網站名稱）：多半是那套工具自己的主機，1 個就算

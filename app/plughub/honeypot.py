@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -127,6 +128,17 @@ def find_urls(*texts: str, fetch_only: tuple[str, ...] = (), skip_hosts: tuple[s
     return seen[:8]
 
 
+def basic_auth(headers: list[tuple[str, str]]) -> str:
+    """Authorization: Basic … 解開來看：拿假密碼來登入的，密碼會包在裡面。"""
+    v = next((v for k, v in headers if k.lower() == "authorization"), "")
+    if not v.lower().startswith("basic "):
+        return ""
+    try:
+        return base64.b64decode(v[6:400]).decode("utf-8", "replace")
+    except ValueError:
+        return ""
+
+
 def new_canary() -> str:
     alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
     return CANARY_PREFIX + "".join(secrets.choice(alphabet) for _ in range(16))
@@ -178,6 +190,8 @@ class Trap:
     def __init__(self, data_dir: Path, clock: Callable[[], float] = time.time) -> None:
         self.extra_page: Callable[[str], str | None] | None = None  # 主程式接上：攻擊者筆記裡家人開過的假頁面（網址 → 範本名稱）
         self.path = Path(data_dir) / "honeypot.json"
+        self.decoy_given = Path(data_dir) / "decoy" / "given.jsonl"  # 另一個誘餌（SSH／網頁）發出去的假密碼
+        self._decoy_keys: tuple[Any, dict[str, dict[str, Any]]] = (None, {})
         self.clock = clock
         self.events: list[dict[str, Any]] = []
         self.groups: dict[str, dict[str, Any]] = {}
@@ -252,6 +266,28 @@ class Trap:
             del self.canaries[k]
         return tok
 
+    def _from_decoy(self, tok: str) -> dict[str, Any] | None:
+        """這把假密碼是不是 SSH／網頁誘餌發的。檔案沒變就用上次讀的（外面的人一直送假的來，也不會每次重讀）。
+        那個容器直接面對外面，寫的東西不能相信：只認普通檔案、最多讀 2 MB、每一欄都檢查。"""
+        files = [f for f in (self.decoy_given.with_name("given.jsonl.1"), self.decoy_given) if f.is_file() and not f.is_symlink()]
+        try:
+            mark = [(f.name, f.stat().st_size, f.stat().st_mtime) for f in files]
+            if mark != self._decoy_keys[0]:
+                keys: dict[str, dict[str, Any]] = {}
+                for f in files:
+                    with open(f, "rb") as fh:
+                        for ln in fh.read(2 * 1024 * 1024).splitlines():
+                            try:
+                                d = json.loads(ln)
+                                if _CANARY.fullmatch(d["tok"]):
+                                    keys[d["tok"]] = {"ip": clean(d["ip"], 45), "path": clean(d.get("path"), 60), "t": int(d["t"])}
+                            except (ValueError, KeyError, TypeError, OverflowError):
+                                continue
+                self._decoy_keys = (mark, keys)
+        except OSError:
+            return None
+        return self._decoy_keys[1].get(tok)
+
     def record(self, ip: str, method: str, path: str, query: str, headers: list[tuple[str, str]], body: bytes, ctype: str, page: str,
                to: str | None = None) -> dict[str, Any]:
         """記一次來訪；回這次的紀錄（含抓到的帳密、下載位址、被用的餌）。"""
@@ -265,8 +301,8 @@ class Trap:
         ua_hdr = " ".join(v for k, v in headers if k.lower() == "user-agent")
         body_text = body[:BODY_MAX].decode("utf-8", "replace")
         urls = find_urls(path, query, body_text, plain_hdr, fetch_only=(ua_hdr,), skip_hosts=(to or "", *self.home_names))
-        used = sorted({m for m in _CANARY.findall(" ".join([path, query, body_text, hdr_text]))})
-        hits = [{"tok": t, **self.canaries[t]} for t in used if t in self.canaries]
+        used = sorted({m for m in _CANARY.findall(" ".join([path, query, body_text, hdr_text, basic_auth(headers)]))})
+        hits = [{"tok": t, **got} for t in used if (got := self.canaries.get(t) or self._from_decoy(t))]
         e: dict[str, Any] = {"t": now, "ip": ip, "m": clean(method, 8), "path": clean(path + (f"?{query}" if query else ""), 160), "fp": fp, "page": page}
         if to and _IP.match(to):
             e["to"] = to
