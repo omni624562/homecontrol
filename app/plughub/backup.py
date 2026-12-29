@@ -176,7 +176,7 @@ class Backup:
         self._done_day: str | None = None
         self.busy = False
         self._listing: dict[str, Any] | None = None
-        self._scanning = False
+        self._scanning, self._scan_at, self._told = False, 0.0, False
 
     def _scan(self) -> dict[str, Any]:
         """看備份資料夾裡有幾份（NAS 上，不要每次畫面更新都去讀）。"""

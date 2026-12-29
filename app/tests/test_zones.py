@@ -117,6 +117,7 @@ def test_object_zone_learns_and_reports(app_module, monkeypatch):
     assert len(cam["zones"][0]["refs"]) == 1  # 沒人、穩定 60 秒：自己記住正常的樣子
     rng = np.random.default_rng(1)
     sigs["now"] = (rng.random((64, 64)) * 3).astype(np.float32)  # 變很多（邊緣量變多）
+    monkeypatch.setattr(hub, "_spawn", lambda coro: hub._bg.add(t := asyncio.ensure_future(coro)) or t.add_done_callback(hub._bg.discard))
     asyncio.run(_zones(hub, cam, st, b"j", 100, [], False))
     asyncio.run(_zones(hub, cam, st, b"j", 100 + 120, [], False))
     assert "門口地板多了東西" in sent[-1][0] and hub.face_log.items[-1]["thumb"]
