@@ -3,7 +3,8 @@
 - 錄影是錄影機（app/recorder）存的 1 分鐘一段 MP4；這裡只解關鍵影格（Jetson 硬體解碼，一分鐘的影片 0.6 秒），每 2 張取 1 張
 - 每張：YOLOX 找東西 → 會動的東西（人、狗、貓、包包、行李箱、腳踏車…）裁下來，SigLIP 2（Apache 2.0，多語言）算特徵
   同一個地方一直放著的東西（同類、框幾乎一樣）2 分鐘內只算一次
-- 存在 /index/<攝影機>/<YYYYMMDD>.npz（時間、類別、分數、框、特徵 FP16），保留 KEEP_DAYS 天；旁邊的 .npy 是沒壓縮的特徵，找錄影用
+- 存在 /index/<攝影機>/<YYYYMMDD>.npz（時間、類別、分數、框、特徵 FP16），保留 KEEP_DAYS 天；旁邊的 .npy 是沒壓縮的特徵、
+  .q8.npy 是縮成一格一個位元組的（先用它快速挑，再用 .npy 算準），找錄影用
 - 摘要：有人出現的時段（中間斷不到 VISIT_GAP 秒算同一次）、每類東西出現幾次
 - 找：關鍵字先對到類別（人、狗…，很準），其餘的描述用 SigLIP 排名（顏色、穿著；從上往下拍的小人比較不準）
 影像不存檔；特徵是數字，看不出原本的畫面。
@@ -83,6 +84,37 @@ def visits(times: np.ndarray, cls: np.ndarray) -> list[dict[str, Any]]:
             out[-1]["n"] += 1
         else:
             out.append({"start": float(t), "end": float(t), "n": 1})
+    return out
+
+
+def _shrink(emb: np.ndarray) -> np.ndarray:
+    """特徵縮成 int8（每一欄各自的比例放在最前面 4 列）：FP16 轉換很慢，int8 快三倍以上。"""
+    f = emb.astype(np.float32)
+    s = (np.maximum(np.abs(f).max(0), 1e-6) / 127 if len(f) else np.ones(emb.shape[1])).astype(np.float32)
+    return np.concatenate([np.frombuffer(s.tobytes(), np.int8).reshape(4, -1), np.round(f / s).astype(np.int8)])
+
+
+def _rough(q8: np.ndarray, idx: np.ndarray, te: np.ndarray) -> tuple[np.ndarray, float]:
+    """用 int8 算大概的分數，和誤差最多多少。"""
+    qs = te * np.frombuffer(np.ascontiguousarray(q8[:4]).tobytes(), np.float32)
+    body = q8[4:]
+    full = len(idx) == len(body)
+    sc = np.empty(len(idx), np.float32)
+    for i in range(0, len(idx), 2048):
+        sc[i:i + 2048] = (body[i:i + 2048] if full else body[idx[i:i + 2048]]).astype(np.float32) @ qs
+    return sc, 6 * float(np.sqrt((qs ** 2).sum() / 12)) + 1e-5
+
+
+def _spread(sc: np.ndarray, t: np.ndarray, n: int) -> list[int]:
+    """照分數從高到低，30 秒內的算同一筆，拿到 n 個就停。"""
+    out: list[int] = []
+    left = sc.copy()
+    while len(out) < n and len(left):
+        j = int(left.argmax())
+        if left[j] == -np.inf:
+            break
+        out.append(j)
+        left[np.abs(t - t[j]) < 30] = -np.inf
     return out
 
 
@@ -254,14 +286,16 @@ class Index:
                 got = (at, {"t": z["t"], "cls": z["cls"], "box": z["box"]})
             self._small[str(p)] = got
         # 旁邊那份的時間跟 .npz 一模一樣才算同一份（那天重新分析過就重做）
-        if not side.exists() or side.stat().st_mtime_ns != at:
+        q8 = p.with_suffix(".q8.npy")
+        if any(not x.exists() or x.stat().st_mtime_ns != at for x in (side, q8)):
             with np.load(p) as z:
                 emb = z["emb"]
-            tmp = p.with_name(f".{p.stem}-{threading.get_ident()}.tmp")
-            with tmp.open("wb") as f:
-                np.save(f, emb)
-            os.utime(tmp, ns=(at, at))
-            tmp.replace(side)
+            for x, make in ((side, lambda: emb), (q8, lambda: _shrink(emb))):
+                tmp = p.with_name(f".{p.stem}-{threading.get_ident()}.tmp")
+                with tmp.open("wb") as f:
+                    np.save(f, make())
+                os.utime(tmp, ns=(at, at))
+                tmp.replace(x)
         return got[1], side
 
     @staticmethod
@@ -271,18 +305,25 @@ class Index:
         emb = np.load(side, mmap_mode="r")
         if not len(idx) or len(emb) != len(z["t"]):
             return []
-        sc = (emb if len(idx) == len(emb) else emb[idx]).astype(np.float32) @ te
-        out: list[tuple[float, str, float, str, list[float]]] = []
-        # 照分數從高到低，30 秒內的算同一筆，拿到夠多就停
-        for j in np.argsort(-sc):
-            i = int(idx[j])
-            t = float(z["t"][i])
-            if any(abs(o[2] - t) < 30 for o in out):
-                continue
-            out.append((float(sc[j]), cam, t, str(z["cls"][i]), z["box"][i].tolist()))
-            if len(out) >= PER_DAY:
-                break
-        return out
+        pick: list[int] | None = None
+        sc = np.empty(0, np.float32)
+        if len(idx) > 1000:
+            q8 = np.load(side.with_suffix(".q8.npy"), mmap_mode="r")
+            if len(q8) != len(emb) + 4:
+                return []
+            near, eps = _rough(q8, idx, te)
+            got = _spread(near, z["t"][idx], PER_DAY)
+            cut = float(near[got[-1]]) - 3 * eps
+            few = idx[near >= cut]
+            sc = emb[few].astype(np.float32) @ te
+            got = _spread(sc, z["t"][few], PER_DAY)
+            # 沒挑進來的，真的分數最多是 cut + eps：選到的都比它高，就跟整份算的一模一樣
+            if len(got) == PER_DAY and sc[got[-1]] > cut + eps:
+                idx, pick = few, got
+        if pick is None:
+            sc = (emb if len(idx) == len(emb) else emb[idx]).astype(np.float32) @ te
+            pick = _spread(sc, z["t"][idx], PER_DAY)
+        return [(float(sc[j]), cam, float(z["t"][idx[j]]), str(z["cls"][idx[j]]), z["box"][idx[j]].tolist()) for j in pick]
 
     def summary(self, day: date, ghosts: set[str] | None = None) -> dict[str, Any]:
         """ghosts：門口的攝影機，一直不動、分數不高的「人」（鞋子、雨傘）不算有人來。"""
@@ -355,6 +396,7 @@ class Index:
                     if (now - datetime.strptime(f.stem, "%Y%m%d")).days > KEEP_DAYS:
                         f.unlink()
                         f.with_suffix(".npy").unlink(missing_ok=True)
+                        f.with_suffix(".q8.npy").unlink(missing_ok=True)
                         self._small.pop(str(f), None)
                     else:
                         self._day(d.name, datetime.strptime(f.stem, "%Y%m%d").date())  # 先準備好，找的時候才快

@@ -11,6 +11,7 @@ services:
     environment:
       - VISION_TOKEN=${VISION_TOKEN:?要給 VISION_TOKEN}
       - VISION_MODEL=${VISION_MODEL:-yolox_m}
+      - OPENBLAS_NUM_THREADS=1  # 找錄影自己分 4 條執行緒算；numpy 再各自開一堆會互搶，慢 4 倍
     volumes:
       - ./models:/models
       - ./index:/index  # 錄影分析的結果（特徵數字，保留 8 天）
