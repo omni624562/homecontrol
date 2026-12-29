@@ -28,7 +28,7 @@ import { LifeSheet, type LifeTopic } from "@/components/life-sheet";
 import { RoomCard, type DragHandle, type Group } from "@/components/room-card";
 import { WeatherSheet } from "@/components/weather-sheet";
 import { api } from "@/lib/api";
-import { UNDO, needsConfirm, sceneHits } from "@/lib/batch";
+import { needsConfirm, sceneHits, batchToast, type Batch } from "@/lib/batch";
 import { busEta, dayPart, fmt, pad2 } from "@/lib/format";
 import { useHub, useMedia, useTick } from "@/lib/hub";
 import { useLook } from "@/lib/look";
@@ -331,8 +331,8 @@ export function HomePage() {
   const doScene = async (id: string, name: string) => {
     setRunning(id);
     try {
-      const res = await api<{ count: number }>("POST", `/api/scenes/${id}/run`);
-      toast.success(res.count ? `「${name}」：改了 ${res.count} 個插座` : `「${name}」：插座本來就是這樣`, res.count ? UNDO : undefined);
+      const res = await api<Batch>("POST", `/api/scenes/${id}/run`);
+      batchToast(res, `「${name}」：改了 ${res.count} 個插座`, `「${name}」：插座本來就是這樣`);
     } catch (err) {
       toast.error("沒有成功", { description: (err as Error).message });
     } finally {
@@ -348,12 +348,9 @@ export function HomePage() {
   const doAllOff = async () => {
     setRunning("all");
     try {
-      const res = await api<{ count: number }>("POST", "/api/off", {});
-      if (!res.count) toast("沒有開著的插座");
-      else {
-        playFx("lights-out");
-        toast.success(`已關閉 ${res.count} 個插座`, UNDO);
-      }
+      const res = await api<Batch>("POST", "/api/off", {});
+      if (res.count && !res.failed?.length) playFx("lights-out");
+      batchToast(res, `已關閉 ${res.count} 個插座`, "沒有開著的插座");
     } catch (err) {
       toast.error("沒有成功", { description: (err as Error).message });
     } finally {
@@ -499,7 +496,6 @@ export function HomePage() {
       <div className="mx-auto max-w-[112rem] px-4 pt-2 sm:px-6 lg:px-8">
         <MorningCard onLeave={() => setLeave(true)} onSheet={setSheet} />
         <TodoBanner t={todos} onOpen={() => setTodoOpen(true)} />
-        <SummaryCard />
         {/* 不放進標題列時：在畫面外量情境按鈕要多寬，用來判斷放不放得下 */}
         {!compact && <div aria-hidden className="pointer-events-none invisible fixed top-0 -left-[9999px]">{sceneBar}</div>}
         {!compact && <div className="mb-5 grid grid-cols-4 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] sm:gap-3">
@@ -530,6 +526,8 @@ export function HomePage() {
             );
           })}
         </div>}
+        {/* 摘要晚一點才讀到：放在情境按鈕下面，出現時才不會把按鈕往下推、按錯 */}
+        <SummaryCard />
 
         <div className={cn(side && "grid grid-cols-[minmax(0,1fr)_20rem] items-start gap-4")}>
           <div className="min-w-0">

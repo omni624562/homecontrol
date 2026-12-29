@@ -1,12 +1,15 @@
 // 回家自動開：誰（的手機連上 Wi-Fi）回家 → 打開插座或執行情境。可以新增、修改、刪除、暫停（後端 /api/arrive-rules）
-import { useEffect, useState } from "react";
-import { Lightbulb, Plus } from "lucide-react";
+import { useState } from "react";
+import { Lightbulb, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
+import { LoadFail, Stale } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
+import { useOnce } from "@/lib/use-saved";
 import { cn } from "@/lib/utils";
 import type { HubState } from "@/lib/types";
 
@@ -54,10 +57,11 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 export function ArriveRules({ s }: { s: HubState }) {
-  const [d, setD] = useState<Data | null>(null);
+  const { d, set: setD, err, retry } = useLoad<Data>("/api/arrive-rules");
+  const [busy, once] = useOnce();
+  const [flip, setFlip] = useState<Record<string, boolean>>({}); // 按下開關先顯示新的樣子
   const [edit, setEdit] = useState<{ id: string | null; r: Omit<ArriveRule, "id" | "last"> } | null>(null);  // id null = 新增
   const [del, setDel] = useState<string | null>(null);
-  useEffect(() => { api<Data>("GET", "/api/arrive-rules").then(setD).catch(() => setD({ rules: [], suggestions: [] })); }, []);
 
   const people = s.people || [];
   const plugName = (id: string) => s.plugs.find((p) => p.id === id)?.name || "（已移除的插座）";
@@ -81,8 +85,10 @@ export function ArriveRules({ s }: { s: HubState }) {
     if (r) { setD(r); setEdit(null); }
   };
   const toggle = async (r: ArriveRule, v: boolean) => {
+    setFlip((f) => ({ ...f, [r.id]: v }));
     const x = await call("PUT", `/api/arrive-rules/${r.id}`, { enabled: v }, v ? "已啟用" : "已暫停");
     if (x) setD(x);
+    setFlip((f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== r.id)));
   };
   const remove = async (id: string) => {
     const x = await call("DELETE", `/api/arrive-rules/${id}`, undefined, "已刪除");
@@ -148,15 +154,17 @@ export function ArriveRules({ s }: { s: HubState }) {
         )}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={() => setEdit(null)}>取消</Button>
-          <Button size="sm" disabled={!ok} onClick={save}>儲存</Button>
+          <Button size="sm" disabled={!ok || busy} onClick={() => once(save)}>{busy && <Loader2 className="animate-spin" />}儲存</Button>
         </div>
       </div>
     );
   })();
 
+  if (!d && err) return <div className="px-4 py-3.5 sm:px-5"><LoadFail retry={retry} /></div>;
   if (!d) return <div className="px-4 py-3.5 text-sm text-muted-foreground sm:px-5">讀取中…</div>;
   return (
     <div className="space-y-3 px-4 py-3.5 sm:px-5">
+      <Stale err={err} retry={retry} />
       <div className="flex items-center gap-3">
         <p className="min-w-0 flex-1 text-sm leading-relaxed text-muted-foreground">誰的手機連上家裡 Wi-Fi，就照這裡的規則打開插座或執行情境。已經開著的不動。</p>
         {!edit && <Button size="sm" onClick={() => setEdit({ id: null, r: { ...BLANK } })} disabled={!people.length}><Plus />新增</Button>}
@@ -172,13 +180,13 @@ export function ArriveRules({ s }: { s: HubState }) {
                   <span className="font-bold">{whoName(r.who)}</span>・{whenText(r)}
                   <div className="text-muted-foreground">{doText(r)}</div>
                 </div>
-                <Switch checked={r.enabled} onCheckedChange={(v) => toggle(r, v)} aria-label={r.enabled ? "暫停這條規則" : "啟用這條規則"} />
+                <Switch checked={flip[r.id] ?? r.enabled} disabled={r.id in flip} onCheckedChange={(v) => toggle(r, v)} aria-label={r.enabled ? "暫停這條規則" : "啟用這條規則"} />
               </div>
               {del === r.id ? (
                 <div className="flex flex-wrap items-center gap-2 rounded-md bg-destructive/10 px-2.5 py-2 text-sm">
                   <span className="min-w-0 flex-1">確定刪除「{whoName(r.who)}回家 → {doText(r)}」？</span>
                   <Button variant="ghost" size="sm" onClick={() => setDel(null)}>取消</Button>
-                  <Button variant="destructive" size="sm" onClick={() => remove(r.id)}>刪除</Button>
+                  <Button variant="destructive" size="sm" disabled={busy} onClick={() => once(() => remove(r.id))}>刪除</Button>
                 </div>
               ) : (
                 <div className="flex items-center gap-1">

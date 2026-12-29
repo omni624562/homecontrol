@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Bug, Loader2, Radar, ShieldAlert, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { SCard, SRow } from "@/components/settings-rows";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-import { More, Wait, WhatIs } from "@/components/sec-ui";
+import { Stale, LoadFail, More, Wait, WhatIs } from "@/components/sec-ui";
 
 // 安全巡查（試用中，後端 plughub/secwatch.py）：六項各自記紀錄，通知一項一項打開
 
@@ -76,14 +77,9 @@ function NasLogin({ nas, seen, busy, post }: { seen: { model: string; version: s
 }
 
 export function SecWatchView() {
-  const [d, setD] = useState<SecData | null>(null);
+  const { d, set: setD, err, retry } = useLoad<SecData>("/api/secwatch", 30000);
   const [busy, setBusy] = useState<string | null>(null);
-  const load = useCallback(() => api<SecData>("GET", "/api/secwatch").then(setD).catch(() => {}), []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 30000);
-    return () => clearInterval(t);
-  }, [load]);
+  if (!d && err) return <LoadFail retry={retry} />;
   if (!d) return <Wait className="h-40" />;
 
   const post = async (key: string, path: string, body: object, ok: string) => {
@@ -102,6 +98,7 @@ export function SecWatchView() {
 
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+      {err && <div className="lg:col-span-2"><Stale err={err} retry={retry} /></div>}
       <div className="min-w-0 space-y-6">
         <SCard icon={Radar} title="家裡裝置開的埠"
           badge={<Button variant="outline" size="sm" className="bg-background" disabled={p.busy || busy === "scan"} onClick={() => post("scan", "/api/secwatch/run", { what: "scan" }, "開始掃，大約要 10～30 分鐘")}>
@@ -209,9 +206,9 @@ export function SecWatchView() {
 
 /** 安全頁 →「安全的設定」：哪幾項發通知、要不要請 Claude 看。extra：接在最下面的其他開關（可疑連線請 Claude 判讀） */
 export function SecWatchSettings({ extra }: { extra?: React.ReactNode }) {
-  const [d, setD] = useState<SecData | null>(null);
+  const { d, set: setD, err, retry } = useLoad<SecData>("/api/secwatch");
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => { api<SecData>("GET", "/api/secwatch").then(setD).catch(() => {}); }, []);
+  if (!d && err) return <SCard id="s-secwatch" icon={ShieldAlert} title="安全巡查（試用中）"><LoadFail retry={retry} /></SCard>;
   if (!d) return <SCard id="s-secwatch" icon={ShieldAlert} title="安全巡查（試用中）"><div className="h-24 animate-pulse" /></SCard>;
   const post = async (key: string, path: string, body: object, ok: string) => {
     setBusy(key);
@@ -226,6 +223,7 @@ export function SecWatchSettings({ extra }: { extra?: React.ReactNode }) {
   };
   return (
     <SCard id="s-secwatch" icon={ShieldAlert} title="安全巡查（試用中）">
+      <Stale err={err} retry={retry} />
       <div className="px-4 py-3 text-sm text-muted-foreground sm:px-5">{day(d.since)} 開始只記錄、不通知・{d.kinds.filter((k) => k.notify).length ? `${d.kinds.filter((k) => k.notify).length} 項會發通知` : "還沒有打開任何通知"}</div>
       <details className="border-t">
         <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-muted/60 sm:px-5">哪幾項要發通知（{d.kinds.length} 項）</summary>

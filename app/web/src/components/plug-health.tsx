@@ -1,8 +1,9 @@
 // 插座連線健檢：最近 30 天每個插座自己斷了幾次（整個 Wi-Fi 斷、停電不算）、訊號強度、建議怎麼做
-import { useEffect, useState } from "react";
+import { Stale, LoadFail } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
+import { useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface Health {
@@ -25,15 +26,10 @@ const dur = (s: number) => {
 };
 
 export function PlugHealth() {
-  const [rows, setRows] = useState<Health[] | null>(null);
+  const { d, err, retry } = useLoad<{ plugs: Health[] }>("/api/net/plug-health", 60000);
+  const rows = d?.plugs;
   const [all, setAll] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    const load = () => api<{ plugs: Health[] }>("GET", "/api/net/plug-health").then((r) => alive && setRows(r.plugs)).catch(() => {});
-    load();
-    const t = setInterval(load, 60000);
-    return () => { alive = false; clearInterval(t); };
-  }, []);
+  if (!rows && err) return <LoadFail retry={retry} />;
   if (!rows) return <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">讀取中…</p>;
   if (!rows.length) return <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">還沒有插座。</p>;
   const issues = rows.filter((r) => r.level !== "ok" || !r.online);  // 偶爾斷一下的不列，按「看全部」才看
@@ -46,6 +42,7 @@ export function PlugHealth() {
   const manySsid = new Set(rows.map((r) => r.ssid).filter(Boolean)).size > 1;
   return (
     <div>
+      <Stale err={err} retry={retry} />
       <div className="flex items-center gap-2 px-4 pt-3 pb-3 text-sm sm:px-5">
         {issues.some((r) => r.level !== "ok") ? (
           <span className="text-muted-foreground">最近 30 天，{bad.length} 個常斷線、{rows.filter((r) => r.level === "warn").length} 個訊號偏弱（整個 Wi-Fi 斷或停電不算）</span>

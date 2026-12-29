@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Fish, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { SCard } from "@/components/settings-rows";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { More, WhatIs } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
+import { Stale, LoadFail, More, WhatIs } from "@/components/sec-ui";
 import { toolName } from "@/lib/tool-name";
 
 // 安全頁：陷阱（後端 plughub/honeypot.py）。外面直接敲 IP 的訪客進假網站，這裡看他們做了什麼
@@ -24,14 +25,9 @@ const when = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth
 const day = (t: number) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
 
 export function TrapView() {
-  const [d, setD] = useState<TrapData | null>(null);
+  const { d, err, retry } = useLoad<TrapData>("/api/trap", 60000);
   const [busy, setBusy] = useState<string | null>(null);
-  const load = useCallback(() => api<TrapData>("GET", "/api/trap").then(setD).catch(() => {}), []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 60000);
-    return () => clearInterval(t);
-  }, [load]);
+  if (!d && err) return <LoadFail retry={retry} />;
   if (!d) return <div className="h-32 animate-pulse rounded-xl bg-muted" />;
 
   const report = async (ip: string) => {
@@ -56,6 +52,7 @@ export function TrapView() {
   const research = d.groups.length - bad.length;
   return (
     <SCard icon={Fish} title="App 的誘餌">
+      <Stale err={err} retry={retry} />
       <div className="px-4 py-3 text-sm sm:px-5">
         {d.week ? <>最近 7 天 <b>{d.week}</b> 次、<b>{d.ips}</b> 個來源進了 App 的誘餌・發出 {d.given} 組有記號的假密碼</> : d.groups.length ? <>最近 7 天沒有人進來。<span className="text-muted-foreground">下面是以前的（{day(d.since)} 開始放誘餌）。</span></> : `${day(d.since)} 開始放誘餌，還沒有人進來。`}
       </div>

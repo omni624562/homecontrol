@@ -1,6 +1,13 @@
 import { prove } from "@/lib/devkey";
 
 // 呼叫家庭中控的 API；錯誤訊息用伺服器回的中文說明
+/** 伺服器不給的（status 有寫是哪一種：403＝這台沒有權限，再試也一樣） */
+export class ApiError extends Error {
+  status: number;
+  constructor(msg: string, status: number) { super(msg); this.status = status; }
+}
+export const isDenied = (e: unknown) => e instanceof ApiError && e.status === 403;
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   return (await call(method, path, body)).json() as Promise<T>;
 }
@@ -41,7 +48,7 @@ async function call(method: string, path: string, body?: unknown, again = true):
     if (res.status === 401 && proof && again && (await prove())) return call(method, path, body, false);
     // 這台裝置還沒配對（或被移除了）：換成配對畫面
     if (res.status === 401) window.dispatchEvent(new Event("plughub:unpaired"));
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   return res;
 }

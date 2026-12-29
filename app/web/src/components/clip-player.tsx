@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api";
+import { api, isDenied } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { ZoomPan } from "@/components/zoom-pan";
 
@@ -36,6 +37,8 @@ export function ClipPlayer({ target, onClose }: { target: ClipTarget | null; onC
   const [photo, setPhoto] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [pos, setPos] = useState(0);
+  const [ready, setReady] = useState(""); // 哪一段已經有畫面了（剪影片要幾秒，先講在做什麼）
+  const showing = useRef("");
   const [zoomed, setZoomed] = useState(false);
   const vid = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -50,6 +53,20 @@ export function ClipPlayer({ target, onClose }: { target: ClipTarget | null; onC
   if (!target) return null;
   const before = target.replay ? 0 : EVENT_BEFORE, after = target.replay ? REPLAY_LEN : EVENT_AFTER;
   const src = `/api/cameras/${target.cam}/clip.mp4?t=${Math.round(t)}&before=${before}&after=${after}`;
+  showing.current = src;
+  // 播不出來：問一下真正的原因（沒有錄到、錄影機連不上、還在錄）
+  const why = async () => {
+    let text = "這段影片播不出來，等一下再試";
+    try {
+      const r = await fetch(src, { headers: { Range: "bytes=0-0" } });
+      const code = r.status;
+      if (!r.ok) text = ((await r.json().catch(() => null)) as { detail?: string } | null)?.detail || text;
+      if (code === 404) text = `${text}（沒事的錄影只留幾天，有事的片段留比較久）`;
+    } catch {
+      text = "連不上家庭中控，看一下網路";
+    }
+    if (showing.current === src) setErr(text);
+  };
   const later = t + after > Date.now() / 1000 - 5;
   const n = (target.photos?.frames || 0) + 1;
   const shift = (d: number) => { setErr(null); setT((x) => Math.min(x + d, Date.now() / 1000 - after - 5)); };
@@ -73,11 +90,13 @@ export function ClipPlayer({ target, onClose }: { target: ClipTarget | null; onC
               <div className="flex aspect-video items-center justify-center rounded-md bg-muted px-6 text-center text-sm text-muted-foreground">{err}</div>
             ) : (
               <ZoomPan key={src} className="aspect-video w-full rounded-md bg-black" onZoom={setZoomed}>
+              {ready !== src && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-white/80"><Loader2 className="size-4 animate-spin" />正在準備影片…</div>}
               {/* 放大時拿掉內建控制列（會跟著被放大、跑出畫面）：點一下畫面就暫停／播放 */}
               <video key={src} ref={vid} src={src} controls={!zoomed} autoPlay muted playsInline className="size-full"
                 onClick={(e) => { if (zoomed) { const el = e.currentTarget; if (el.paused) el.play(); else el.pause(); } }}
                 onTimeUpdate={(e) => setPos(e.currentTarget.currentTime / Math.max(1, e.currentTarget.duration || before + after))}
-                onError={() => setErr("這段時間沒有錄到（沒事的錄影只留幾天，有事的片段留比較久）")}
+                onLoadedData={() => setReady(src)}
+                onError={() => void why()}
                 onEnded={() => { if (target.replay && t + 2 * REPLAY_LEN < Date.now() / 1000) setT(t + REPLAY_LEN); }} />
               </ZoomPan>
             )}
@@ -147,10 +166,12 @@ export function SummaryCard() {
   useEffect(() => {
     let n = 0;
     let t: ReturnType<typeof setTimeout>;
+    let live = true;
     const load = () => api<Summary>("GET", "/api/summary").then((r) => {
+      if (!live) return;
       setS(r);
       if (r.story_pending && n++ < 6) t = setTimeout(load, 15000); // Claude 正在寫一段話：等一下再拿
-    }).catch(() => setS(null));
+    }).catch((e) => { if (live && !isDenied(e)) t = setTimeout(load, 10000); }); // 沒有看攝影機的權限：不用再試； 讀不到：畫面上的先留著，等一下再試
     load();
     // 頁面一直開著（電腦、平板）：過了半夜要換成新的「昨天」；半夜錄影分析做完也要換上去。每 30 分鐘、切回這個畫面時重拿
     let day = new Date().toDateString();
@@ -167,6 +188,7 @@ export function SummaryCard() {
     const onVis = () => document.visibilityState === "visible" && again();
     document.addEventListener("visibilitychange", onVis);
     return () => {
+      live = false;
       clearTimeout(t);
       clearInterval(iv);
       document.removeEventListener("visibilitychange", onVis);
@@ -241,34 +263,35 @@ const SUGGEST = ["穿紅衣服的人", "背包", "狗", "腳踏車"];
 export function ReplayCard({ cam, camName }: { cam: string; camName: string }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [asked, setAsked] = useState(""); // 現在的結果是找什麼
+  const [busy, setBusy] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [day, setDay] = useState(0); // 0 = 今天
-  const [hours, setHours] = useState<number[] | null>(null);
   const [play, setPlay] = useState<ClipTarget | null>(null);
-  const [rec, setRec] = useState<boolean | null>(null);
-  useEffect(() => { api<{ configured: boolean }>("GET", "/api/recorder").then((r) => setRec(r.configured)).catch(() => setRec(false)); }, []);
+  const rec = useLoad<{ configured: boolean }>("/api/recorder").d?.configured;
   const dayStart = useCallback((d: number) => { const x = new Date(); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - d); return x; }, []);
-  useEffect(() => {
-    const d = dayStart(day);
-    const iso = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-    setHours(null);
-    api<Summary>("GET", `/api/summary?day=${iso}`).then((s) => setHours(s.cams.find((c) => c.id === cam)?.hours || Array(24).fill(0))).catch(() => setHours(Array(24).fill(0)));
-  }, [cam, day, dayStart]);
+  const d0 = dayStart(day);
+  const line = useLoad<Summary>(`/api/summary?day=${d0.getFullYear()}-${pad2(d0.getMonth() + 1)}-${pad2(d0.getDate())}`);
+  const hours = line.d ? line.d.cams.find((c) => c.id === cam)?.hours || Array<number>(24).fill(0) : null;
+  const seq = useRef(0);
   const search = async (text: string) => {
     const v = text.trim();
     if (!v) return;
+    const my = ++seq.current; // 又找了別的：前一次晚回來的不要蓋掉
     setQ(v);
-    setBusy(true);
+    setBusy(v);
     setErr(null);
     try {
       const r = await api<{ hits: Hit[] }>("GET", `/api/recordings/search?q=${encodeURIComponent(v)}&cam=${encodeURIComponent(cam)}&days=30`);
+      if (my !== seq.current) return;
       setHits(r.hits);
+      setAsked(v);
     } catch (e) {
+      if (my !== seq.current) return;
       setErr((e as Error).message);
       setHits(null);
     } finally {
-      setBusy(false);
+      if (my === seq.current) setBusy("");
     }
   };
   const nowH = new Date().getHours();
@@ -277,25 +300,26 @@ export function ReplayCard({ cam, camName }: { cam: string; camName: string }) {
   return (
     <Card className="gap-3 p-4">
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); search(q); }}>
-        <Input id="replay-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="打字找錄影，例如：穿紅衣服的人" className="bg-background" aria-label="找錄影" />
-        <Button type="submit" disabled={busy || !q.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Search />}找</Button>
+        <Input id="replay-q" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => { api("POST", "/api/recordings/warm").catch(() => undefined); }} placeholder="打字找錄影，例如：穿紅衣服的人" className="bg-background" aria-label="找錄影" />
+        <Button type="submit" disabled={!!busy || !q.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Search />}找</Button>
       </form>
       <div className="flex flex-wrap gap-1.5">
         {SUGGEST.map((s) => <button key={s} type="button" onClick={() => search(s)} className="rounded-full border border-dashed px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-muted">{s}</button>)}
       </div>
+      {busy && <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Loader2 className="size-4 animate-spin" />正在最近 30 天的錄影裡找「{busy}」…</p>}
       {err && <p className="text-sm text-destructive">{err}</p>}
       {hits && (hits.length ? (
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className={cn("grid grid-cols-3 gap-1.5", busy && "opacity-50")}>
           {hits.map((h) => (
-            <button key={`${h.cam}${h.t}`} type="button" onClick={() => setPlay({ cam: h.cam, t: h.t, title: `${h.name}：「${q}」` })}
+            <button key={`${h.cam}${h.t}`} type="button" onClick={() => setPlay({ cam: h.cam, t: h.t, title: `${h.name}：「${asked}」` })}
               className="relative aspect-video overflow-hidden rounded-md bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${dayLabel(h.t)} ${hm(h.t)}`}>
-              <img src={`/api/cameras/${h.cam}/frame.jpg?t=${Math.round(h.t)}&w=320`} alt="" loading="lazy" className="size-full object-cover" />
+              <img src={`/api/cameras/${h.cam}/frame.jpg?t=${Math.round(h.t)}&w=320`} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} className="size-full object-cover" />
               <i className="absolute rounded-sm border-2 border-amber-400" style={{ left: `${h.box[0] * 100}%`, top: `${h.box[1] * 100}%`, width: `${h.box[2] * 100}%`, height: `${h.box[3] * 100}%` }} />
               <span className="absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[10px] tabular-nums text-white">{dayLabel(h.t)} {hm(h.t)}</span>
             </button>
           ))}
         </div>
-      ) : <p className="text-sm text-muted-foreground">最近 30 天沒找到。</p>)}
+      ) : <p className="text-sm text-muted-foreground">最近 30 天沒找到「{asked}」。</p>)}
       <p className="text-xs text-muted-foreground">可以找人（穿著、顏色）、動物、包包、車；門、電梯這種固定的東西找不到。當天的錄影要等半夜 2 點分析完才找得到。</p>
 
       <div className="space-y-2 border-t pt-3">
@@ -320,6 +344,7 @@ export function ReplayCard({ cam, camName }: { cam: string; camName: string }) {
           })}
         </div>
         <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+        {line.err && !line.d && <p className="text-sm text-muted-foreground">時間軸現在讀不到，<button type="button" className="tap font-medium text-primary hover:underline" onClick={line.retry}>再試一次</button></p>}
         <p className="text-xs text-muted-foreground">柱子越高，那個小時事件越多。點一下從那個小時開始播，一次 2 分鐘，播完接下一段。</p>
       </div>
       <ClipPlayer target={play} onClose={() => setPlay(null)} />

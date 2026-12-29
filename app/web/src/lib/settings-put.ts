@@ -6,7 +6,9 @@ export const put = async (body: object, ok?: string) => {
   try {
     await api("PUT", "/api/settings", body);
     if (ok) toast.success(ok);
+    return true;
   } catch (e) {
     toast.error("沒有成功", { description: (e as Error).message });
+    return false;
   }
 };

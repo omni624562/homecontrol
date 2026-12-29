@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { FollowChip, hhmm, useCamFeed, useFollow, zoomStyle, type Act, type Cam, type Line, type Zone } from "@/components/camera-bits";
 import { api } from "@/lib/api";
+import { useOnce } from "@/lib/use-saved";
 import { cn } from "@/lib/utils";
 
 // 攝影機的偵測：門、有人進來、東西多了／少了、經過的線、不要看的地方，全部在同一個清單。
@@ -60,7 +61,7 @@ function notifyText(a: Act, what: string) {
   return a.scene ? `${n}・${a.dark ? "天黑" : ""}執行情境` : n;
 }
 
-interface Props { cam: Cam; scenes: { id: string; name: string }[]; setCams: (c: Cam[]) => void; upd: (b: object, ok?: string) => Promise<void> }
+interface Props { cam: Cam; scenes: { id: string; name: string }[]; setCams: (c: Cam[]) => void; upd: (b: object, ok?: string) => Promise<boolean> }
 
 export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
   const zones = cam.zones || [], lines = cam.lines || [], ignore = cam.ignore || [];
@@ -71,6 +72,7 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
   const [segBusy, setSegBusy] = useState(false);
   const [hover, setHover] = useState<P | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, once] = useOnce(); // 存的時候不能再按（連按會多出一個一樣的）
   const svgRef = useRef<SVGSVGElement>(null);
   const feed = useCamFeed(cam.id, 2000);
   const [follow, toggleFollow] = useFollow();
@@ -127,8 +129,10 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
   const drawDone = async () => {
     if (!wiz) return;
     if (wiz.kind === "ignore") {
-      await upd({ ignore: [...ignore, r4(wiz.pts)] }, "存好了：這一塊之後不會看（路人、樹影不會被當成有人）");
-      setWiz(null);
+      await once(async () => {
+        // 沒存成功就留著畫好的，可以再按一次
+        if (await upd({ ignore: [...ignore, r4(wiz.pts)] }, "存好了：這一塊之後不會看（路人、樹影不會被當成有人）")) setWiz(null);
+      });
       return;
     }
     setWiz({ ...wiz, step: 3 });
@@ -140,14 +144,14 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
       const ln: Line = { id: "", name, a: r4([wiz.pts[0]])[0], b: r4([wiz.pts[1]])[0], in: { notify: "away", scene: null, dark: false }, out: off };
       const c = await putLines([...lines, ln]);
       if (!c) return;
-      setWiz({ ...wiz, name, step: 5, id: c.lines?.[c.lines.length - 1]?.id });
+      setWiz((w) => (w ? { ...w, name, step: 5, id: c.lines?.[c.lines.length - 1]?.id } : w)); // 存的時候按了取消：不要又打開
       return;
     }
     const z: Zone = { id: "", name, kind: wiz.kind as Zone["kind"], poly: r4(wiz.pts), linger: 0, act: { notify: "away", scene: null, dark: wiz.kind === "door" } };
     const c = await putZones([...zones, z]);
     if (!c) return;
     const id = c.zones?.[c.zones.length - 1]?.id;
-    setWiz({ ...wiz, name, id, step: wiz.kind === "area" ? 5 : 4 });
+    setWiz((w) => (w ? { ...w, name, id, step: w.kind === "area" ? 5 : 4 } : w));
   };
   const wizZone = wiz?.id ? zones.find((z) => z.id === wiz.id) : undefined;
   const wizLine = wiz?.id ? lines.find((l) => l.id === wiz.id) : undefined;
@@ -173,20 +177,22 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
   const selLine = sel?.t === "line" ? lines[sel.i] : undefined;
   const selIgn = sel?.t === "ignore" ? ignore[sel.i] : undefined;
   const selPts: P[] | null = draft || (selZone ? selZone.poly : selIgn ? selIgn : selLine ? [selLine.a, selLine.b] : null);
-  const saveShape = async () => {
+  const saveShape = () => once(async () => {
     if (!draft || !sel) return;
-    if (sel.t === "zone") await putZones(zones.map((z, j) => (j === sel.i ? { ...z, poly: r4(draft) } : z)), selZone?.kind === "door" ? "形狀存好了；門關著時請重新記住樣子" : "形狀存好了");
-    else if (sel.t === "line") await putLines(lines.map((l, j) => (j === sel.i ? { ...l, a: r4([draft[0]])[0], b: r4([draft[1]])[0] } : l)), "存好了");
-    else await upd({ ignore: ignore.map((z, j) => (j === sel.i ? r4(draft) : z)) }, "存好了");
-    setDraft(null);
-  };
-  const remove = async () => {
+    let ok: unknown;
+    if (sel.t === "zone") ok = await putZones(zones.map((z, j) => (j === sel.i ? { ...z, poly: r4(draft) } : z)), selZone?.kind === "door" ? "形狀存好了；門關著時請重新記住樣子" : "形狀存好了");
+    else if (sel.t === "line") ok = await putLines(lines.map((l, j) => (j === sel.i ? { ...l, a: r4([draft[0]])[0], b: r4([draft[1]])[0] } : l)), "存好了");
+    else ok = await upd({ ignore: ignore.map((z, j) => (j === sel.i ? r4(draft) : z)) }, "存好了");
+    if (ok) setDraft(null); // 沒存成功：拖好的形狀留著，再按一次就好
+  });
+  const remove = () => once(async () => {
     if (!sel) return;
-    if (sel.t === "zone") await putZones(zones.filter((_, j) => j !== sel.i), "已移除");
-    else if (sel.t === "line") await putLines(lines.filter((_, j) => j !== sel.i), "已移除");
-    else await upd({ ignore: ignore.filter((_, j) => j !== sel.i) }, "已移除");
-    setSel(null);
-  };
+    let ok: unknown;
+    if (sel.t === "zone") ok = await putZones(zones.filter((_, j) => j !== sel.i), "已移除");
+    else if (sel.t === "line") ok = await putLines(lines.filter((_, j) => j !== sel.i), "已移除");
+    else ok = await upd({ ignore: ignore.filter((_, j) => j !== sel.i) }, "已移除");
+    if (ok) setSel(null);
+  });
   const setZ = (i: number, patch: Partial<Zone>, ok = "已更新") => putZones(zones.map((z, j) => (j === i ? { ...z, ...patch } : z)), ok);
   const setL = (i: number, patch: Partial<Line>, ok = "已更新") => putLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)), ok);
 
@@ -311,9 +317,9 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
           {selIgn && <div className="flex items-center gap-2"><Ban className="size-5 text-amber-600" /><span className="font-semibold">不要看的地方 {sel.i + 1}</span></div>}
           {selIgn && <p className="text-sm text-muted-foreground">認人之前先把這一塊塗掉：路人、樹影、電視畫面就不會被當成有人。</p>}
           <div className="flex flex-wrap gap-2 border-t pt-3">
-            {draft && <Button size="sm" onClick={saveShape}>儲存形狀</Button>}
+            {draft && <Button size="sm" disabled={saving} onClick={saveShape}>{saving && <Loader2 className="animate-spin" />}儲存形狀</Button>}
             {draft && <Button size="sm" variant="outline" onClick={() => setDraft(null)}>復原形狀</Button>}
-            <Button size="sm" variant="ghost" className="text-muted-foreground hover:text-destructive" onClick={remove}><Trash2 />刪除</Button>
+            <Button size="sm" variant="ghost" className="text-muted-foreground hover:text-destructive" disabled={saving} onClick={remove}><Trash2 />刪除</Button>
             <Button size="sm" variant={draft ? "ghost" : "default"} className="ml-auto" onClick={() => setSel(null)}>好了</Button>
           </div>
         </Card>
@@ -392,7 +398,7 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
             )}
             <Button variant="ghost" size="sm" onClick={() => { setSeg(null); setWiz({ ...wiz, manual: true, pts: [] }); }}>自己點角</Button>
             {cancel}
-            <Button size="sm" className="ml-auto" disabled={wiz.pts.length < 3 || segBusy} onClick={drawDone}>{wiz.kind === "ignore" ? "完成" : "下一步"}</Button>
+            <Button size="sm" className="ml-auto" disabled={wiz.pts.length < 3 || segBusy || saving} onClick={drawDone}>{wiz.kind === "ignore" ? "完成" : "下一步"}</Button>
           </div>
           <p className="flex items-start gap-1.5 text-xs text-muted-foreground"><MousePointerClick className="mt-0.5 size-3.5 shrink-0" />樹莓派會找出點到的那一塊的邊（影像不存檔）。差一點沒關係，存好後點它就能拖圓點微調。</p>
         </div>
@@ -408,7 +414,7 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
             {wiz.kind !== "line" && <Button variant="ghost" size="sm" onClick={() => setWiz({ ...wiz, pts: [], manual: false })}><MousePointerClick />點一下自動框</Button>}
             <Button variant="outline" size="sm" disabled={!wiz.pts.length} onClick={() => setWiz({ ...wiz, pts: wiz.pts.slice(0, -1) })}>復原上一點</Button>
             {cancel}
-            <Button size="sm" className="ml-auto" disabled={!ready} onClick={drawDone}>{wiz.kind === "ignore" ? "完成" : "下一步"}</Button>
+            <Button size="sm" className="ml-auto" disabled={!ready || saving} onClick={drawDone}>{wiz.kind === "ignore" ? "完成" : "下一步"}</Button>
           </div>
           <p className="text-xs text-muted-foreground">{wiz.kind === "line" ? "人走過這條線就算；之後可以把方向反過來。" : "照著實際的形狀點角就好，斜的門也框得剛好；點回第一個點也會完成。"}</p>
         </div>
@@ -416,7 +422,7 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
     }
     if (wiz.step === 3)
       return (
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); nameDone(); }}>
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void once(nameDone); }}>
           {bar}
           <label htmlFor="det-name" className="block font-semibold">取個名字</label>
           <Input id="det-name" autoFocus maxLength={12} value={wiz.name} onChange={(e) => setWiz({ ...wiz, name: e.target.value })} className="bg-background" />
@@ -429,7 +435,7 @@ export function DetectEditor({ cam, scenes, setCams, upd }: Props) {
           <div className="flex gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => setWiz({ ...wiz, step: 2 })}><ChevronLeft />上一步</Button>
             {cancel}
-            <Button type="submit" size="sm" className="ml-auto">下一步</Button>
+            <Button type="submit" size="sm" className="ml-auto" disabled={saving}>{saving && <Loader2 className="animate-spin" />}下一步</Button>
           </div>
         </form>
       );

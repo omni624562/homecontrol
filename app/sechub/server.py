@@ -14,6 +14,7 @@ import logging
 import os
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
@@ -106,6 +107,8 @@ def create_app(core: Core, web: Path | None = None, start: bool = True) -> FastA
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
+        # 預設只有 8 個執行緒：幾個慢的查詢同時跑就要排隊
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(24, thread_name_prefix="work"))
         if start:
             tasks.append(asyncio.create_task(core.loop()))
         yield

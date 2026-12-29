@@ -353,7 +353,9 @@ class Assistant:
             SOURCE.set("app")
             done = await hub.run_scene(scene_id, remember="undo")
             await hub.changed()
-            return f"執行了「{scene['name']}」，動了 {len(done)} 個插座"
+            return f"執行了「{scene['name']}」，動了 {len(done)} 個插座" + (
+                f"；沒有回應、沒做成的：{'、'.join(hub.name(hub.plugs[p]) for p in done.failed)}" if done.failed else "") + (
+                f"；早就連不上、沒有動到的：{'、'.join(hub.name(hub.plugs[p]) for p in done.away)}" if done.away else "")
 
         @beta_async_tool
         async def turn_off_all() -> str:

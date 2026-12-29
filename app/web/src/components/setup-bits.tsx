@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { LoadFail } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
 import { CheckCircle2, ChevronRight, Circle } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -157,10 +159,9 @@ function sum(data: UsageData, pats: string[]): UsageRow {
 const md = (d: string) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "—");
 
 export function UsageList() {
-  const [data, setData] = useState<UsageData | null>(null);
+  const { d: data, err, retry } = useLoad<UsageData>("/api/usage");
   const [showNotify, setShowNotify] = useState(false);
-  useEffect(() => { api<UsageData>("GET", "/api/usage").then(setData).catch(() => {}); }, []);
-  if (!data) return null;
+  if (!data) return err ? <LoadFail retry={retry} /> : <div className="m-4 h-16 animate-pulse rounded-xl bg-muted" />;
   const days = Math.max(1, Math.round((Date.parse(data.today) - Date.parse(data.since)) / 86400000) + 1);
   const rows = FEATURES.map(([label, pats]) => ({ label, ...sum(data, pats) })).sort((a, b) => b.d30 - a.d30 || b.all - a.all);
   const notify = Object.entries(data.items).filter(([k]) => k.startsWith("notify:")).map(([k, r]) => ({ label: k.slice(7), ...r })).sort((a, b) => b.d30 - a.d30);

@@ -694,7 +694,10 @@ class PresenceMixin:
             SOURCE.set("auto")
             done = await self.run_scene(scene["id"])
             self._presence_log({"scene": scene["name"], "why": why, "n": len(done)})
-            self.notifier.send(why, f"已經執行「{scene['name']}」" + (f"，動了 {len(done)} 個插座" if done else "（插座本來就是這樣）"))
+            lost = [self.name(self.plugs[p]) for p in [*done.failed, *done.away] if p in self.plugs and not self.store.meta(p).keep_on]  # 常開的不提醒
+            self.notifier.send(why, f"已經執行「{scene['name']}」"
+                               + (f"，動了 {len(done)} 個插座" if done else "" if done.failed or done.away else "（插座本來就是這樣）")
+                               + (f"；{'、'.join(lost)} 沒有回應" if lost else ""))
             await self.changed()
 
         self._spawn(go())

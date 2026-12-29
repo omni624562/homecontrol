@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { api } from "@/lib/api";
+import { useMemo, useState } from "react";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
-import { WhatIs } from "@/components/sec-ui";
+import { Stale, LoadFail, WhatIs } from "@/components/sec-ui";
 
 // 安全頁「裝置足跡」分頁：連線關係圖（裝置 → 服務類別 → 國家）和每台裝置的隱私標籤。
 // 資料是樹莓派上 AdGuard 的查詢紀錄（後端 plughub/dnsflow.py），次數是「查了幾次網址」
@@ -21,12 +21,13 @@ const short = (s: string, k = 22) => (s.length > k ? `${s.slice(0, k - 9)}…${s
 const GRADE: Record<string, string> = { A: "bg-emerald-600", B: "bg-teal-600", C: "bg-sky-700", D: "bg-amber-600", E: "bg-red-700", "?": "bg-zinc-500" };
 
 export function SecFootprint() {
-  const [d, setD] = useState<Data | null>(null);
-  useEffect(() => { api<Data>("GET", "/api/dnsflow").then(setD).catch(() => {}); }, []);
+  const { d, err, retry } = useLoad<Data>("/api/dnsflow");
+  if (!d && err) return <LoadFail retry={retry} />;
   if (!d) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
   if (!d.ready) return <p className="rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground">{d.error ? `讀不到 AdGuard 的查詢紀錄：${d.error}` : "還沒有資料：樹莓派每小時整理一次 AdGuard 的查詢紀錄，等一下再來看。"}</p>;
   return (
     <div className="space-y-6">
+      <Stale err={err} retry={retry} />
       <Flow d={d} />
       <Labels devices={d.devices} days={d.days || 7} />
     </div>

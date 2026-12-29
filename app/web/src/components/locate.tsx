@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { Stale, LoadFail } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
 import { Loader2, MapPin, Square, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -27,23 +29,16 @@ export function whereText(w: Where | null | undefined): string {
 }
 
 export function LocateSection({ personId }: { personId: string }) {
-  const [d, setD] = useState<LocateData | null>(null);
+  const { d, err, retry } = useLoad<LocateData>(`/api/locate/${personId}`, 3000);
   const [busy, setBusy] = useState("");
   const [secs, setSecs] = useState<number | null>(null); // 這次要記多久（沒選就用預設）
-  const load = () => api<LocateData>("GET", `/api/locate/${personId}`).then(setD).catch(() => {});
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 3000);
-    return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personId]);
-  if (!d) return null;
+  if (!d) return err ? <LoadFail retry={retry} /> : null;
 
   const act = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key);
     try {
       await fn();
-      await load();
+      retry(); // 馬上重讀
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -60,6 +55,7 @@ export function LocateSection({ personId }: { personId: string }) {
       title="在哪個房間（實驗）"
       note={<>拿著他的手機站在房間裡，按「我在這裡」，手機照平常的樣子拿著或放著，等它記完（預設 {Math.round(d.train_s / 60)} 分鐘）。手機閒著時常省電、少回報訊號，筆數不夠就選久一點、或同一間多教幾次。至少教兩間才會開始猜（還沒教的話，先借用其他家人教的房間）；只有 2 台路由器，隔一道牆的房間常分不出來，可以多教幾次（不同位置、手機放口袋或桌上）。訊號只存在樹莓派上。</>}
     >
+      <Stale err={err} retry={retry} />
       <div className="rounded-xl border p-3">
         <div className="flex items-center gap-2 text-sm">
           <MapPin className="size-4 text-muted-foreground" />

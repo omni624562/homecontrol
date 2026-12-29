@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pause, Wifi } from "lucide-react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
@@ -6,6 +6,8 @@ import { Sheet } from "@/components/responsive-sheet";
 import { Segmented } from "@/components/schedule-bits";
 import { Group, Row } from "@/components/settings-bits";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
+import { LoadFail } from "@/components/sec-ui";
 import { fmt, pad2 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -26,7 +28,8 @@ const CAP = 3; // 擾動 3 dB 以上算最深
 // Wi-Fi 感測（實驗）：每台插座 × 一段時間的訊號擾動熱力圖
 export function SenseSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [range, setRange] = useState<Range>("1h");
-  const [d, setD] = useState<Sensing | null>(null);
+  const path = open ? `/api/sensing?range=${range}` : "";
+  const { d, set, err, retry } = useLoad<Sensing>(path, 10000);
   const [tip, setTip] = useState<string | null>(null);
   // 手機上放不下：捲到最右邊（最近）
   const scroller = useRef<HTMLDivElement>(null);
@@ -35,28 +38,18 @@ export function SenseSheet({ open, onClose }: { open: boolean; onClose: () => vo
     const el = scroller.current;
     if (el) el.scrollLeft = el.scrollWidth;
   }, [ready, range]);
-  const load = useCallback(() => {
-    api<Sensing>("GET", `/api/sensing?range=${range}`).then(setD).catch(() => {});
-  }, [range]);
-  useEffect(() => {
-    if (!open) return;
-    setD(null);
-    load();
-    const t = setInterval(load, 10000);
-    return () => clearInterval(t);
-  }, [open, load]);
 
   const toggle = async (on: boolean) => {
-    setD((x) => (x ? { ...x, enabled: on } : x));
+    if (d) set({ ...d, enabled: on });
     try {
       await api("PUT", "/api/sensing", { enabled: on });
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
-      load();
+      retry();
     }
   };
 
-  let body = <div className="py-16 text-center text-muted-foreground">讀取中…</div>;
+  let body = err ? <LoadFail retry={retry} /> : <div className="py-16 text-center text-muted-foreground">讀取中…</div>;
   if (d) {
     const step = d.bucket || 60;
     const at = (i: number) => {

@@ -1,6 +1,6 @@
 // 動靜自動開關：房間有人走動就開某個插座，沒動靜幾分鐘後自動關
-import { useEffect, useState } from "react";
-import { Plus, Trash2, Zap } from "lucide-react";
+import { useState } from "react";
+import { Loader2, Plus, Trash2, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Segmented } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
+import { LoadFail, Stale } from "@/components/sec-ui";
+import { useLoad } from "@/lib/use-load";
+import { useOnce, useSaved } from "@/lib/use-saved";
 import type { Plug } from "@/lib/types";
 
 export interface MotionRule { id?: string; room: string; plug: string; start: string; end: string; off_min: number; need_home: boolean; enabled: boolean }
@@ -21,20 +24,10 @@ const ago = (t: number) => {
 };
 
 export function MotionRules({ rooms, plugs }: { rooms: { id: string; name: string }[]; plugs: Plug[] }) {
-  const [data, setData] = useState<Resp | null>(null);
+  const { d: data, set: setData, err, fresh, retry } = useLoad<Resp>("/api/motion-rules", 15000);
+  const [busy, once] = useOnce();
   const [draft, setDraft] = useState<MotionRule | null>(null);
   const [mode, setMode] = useState<"all" | "night" | "custom">("night");
-
-  useEffect(() => {
-    let alive = true;
-    const load = () => api<Resp>("GET", "/api/motion-rules").then((d) => alive && setData(d)).catch(() => {});
-    load();
-    const t = setInterval(load, 15000);
-    return () => {
-      alive = false;
-      clearInterval(t);
-    };
-  }, []);
 
   const save = async (rules: MotionRule[]) => {
     try {
@@ -46,7 +39,9 @@ export function MotionRules({ rooms, plugs }: { rooms: { id: string; name: strin
     }
   };
 
-  if (!data) return null;
+  // 後端是整份一起存（所以還沒讀到現在的之前不給改）：連按幾條時要疊在上一次的結果上，不能各送各的把別條蓋回去
+  const [rules, setRules] = useSaved<MotionRule[]>(data?.rules || [], save);
+  if (!data) return err ? <LoadFail retry={retry} /> : <div className="h-24 animate-pulse rounded-xl bg-muted" />;
   const roomName = (id: string) => rooms.find((r) => r.id === id)?.name || "（已刪除的區域）";
   const plugName = (id: string) => plugs.find((p) => p.id === id)?.name || "（找不到插座）";
   const startNew = () => {
@@ -60,13 +55,14 @@ export function MotionRules({ rooms, plugs }: { rooms: { id: string; name: strin
 
   return (
     <div className="space-y-2">
+      <Stale err={err} retry={retry} />
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-sm font-medium">動靜自動開關</span>
         <span className="text-xs text-muted-foreground">有人走動就開，沒動靜就關</span>
       </div>
-      {data.rules.length > 0 && (
+      {rules.length > 0 && (
         <ul className="divide-y rounded-lg border text-sm">
-          {data.rules.map((r, i) => {
+          {rules.map((r, i) => {
             const st = r.id ? data.state[r.id] : undefined;
             return (
               <li key={r.id || i} className="flex items-start gap-2 px-3 py-2">
@@ -77,9 +73,9 @@ export function MotionRules({ rooms, plugs }: { rooms: { id: string; name: strin
                     {st?.own ? <span className="text-emerald-600 dark:text-emerald-400">・現在是它開的</span> : st?.fired ? `・上次 ${ago(st.fired)}` : ""}
                   </div>
                 </div>
-                <Switch checked={r.enabled} aria-label="啟用" onCheckedChange={(v) => save(data.rules.map((x, j) => (j === i ? { ...x, enabled: v } : x)))} />
-                <Button type="button" size="icon" variant="ghost" className="size-8 text-muted-foreground" aria-label="刪掉這條"
-                  onClick={() => save(data.rules.filter((_, j) => j !== i))}><Trash2 /></Button>
+                <Switch checked={r.enabled} disabled={!fresh} aria-label="啟用" onCheckedChange={(v) => setRules((rs) => rs.map((x, j) => ((r.id ? x.id === r.id : j === i) ? { ...x, enabled: v } : x)))} />
+                <Button type="button" size="icon" variant="ghost" className="size-8 text-muted-foreground" disabled={!fresh} aria-label="刪掉這條"
+                  onClick={() => setRules((rs) => rs.filter((x, j) => (r.id ? x.id !== r.id : j !== i)))}><Trash2 /></Button>
               </li>
             );
           })}
@@ -118,7 +114,7 @@ export function MotionRules({ rooms, plugs }: { rooms: { id: string; name: strin
             <Switch checked={draft.need_home} onCheckedChange={(v) => setDraft({ ...draft, need_home: v })} />有人在家才開（避免寵物、微波爐誤觸）
           </label>
           <div className="flex gap-2">
-            <Button type="button" className="h-9" disabled={!draft.room || !draft.plug} onClick={async () => { if (await save([...data.rules, draft])) setDraft(null); }}><Zap />加上</Button>
+            <Button type="button" className="h-9" disabled={!draft.room || !draft.plug || busy || !fresh} onClick={() => once(async () => { if (await save([...rules, draft])) setDraft(null); })}>{busy ? <Loader2 className="animate-spin" /> : <Zap />}加上</Button>
             <Button type="button" variant="ghost" className="h-9" onClick={() => setDraft(null)}>取消</Button>
           </div>
           <p className="text-xs text-muted-foreground">只在插座本來是關的時候才開；它開的才會自動關。你自己關掉後，要等那間安靜一陣子才會再自動開。</p>
@@ -132,13 +128,10 @@ export function MotionRules({ rooms, plugs }: { rooms: { id: string; name: strin
 
 /** 自動化 →「有人就開燈」：這套規則唯一可以改的地方。自己去問有哪些區域偵測得到人（Wi-Fi 感測或攝影機） */
 export function MotionRulesView({ plugs }: { plugs: Plug[] }) {
-  const [rooms, setRooms] = useState<{ id: string; name: string }[] | null>(null);
-  useEffect(() => {
-    Promise.all([
-      api<{ rooms?: { id: string; name: string }[] }>("GET", "/api/floorplan"),
-      api<{ rooms?: Record<string, unknown> }>("GET", "/api/sensing?lite=1"),
-    ]).then(([f, s]) => setRooms((f.rooms || []).filter((r) => r.id in (s.rooms || {})))).catch(() => setRooms([]));
-  }, []);
+  const f = useLoad<{ rooms?: { id: string; name: string }[] }>("/api/floorplan");
+  const s = useLoad<{ rooms?: Record<string, unknown> }>("/api/sensing?lite=1");
+  const rooms = f.d && s.d ? (f.d.rooms || []).filter((r) => r.id in (s.d!.rooms || {})) : null;
+  if (!rooms && (f.err || s.err)) return <LoadFail retry={() => { f.retry(); s.retry(); }} />;
   if (!rooms) return <div className="h-24 animate-pulse rounded-xl bg-muted" />;
   return (
     <div className="space-y-3">

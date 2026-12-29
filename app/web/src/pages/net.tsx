@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { PanelHead } from "@/components/panel-head";
 import { Outlet } from "@/components/icons";
 import { AlertCircle, BarChart3, Cable, ChevronRight, CircleHelp, Home, Info, Plus, ShieldCheck, Router, User, Wand2, Wifi, WifiOff } from "lucide-react";
@@ -12,6 +12,8 @@ import { secUrl } from "@/lib/sec-url";
 import { NetDevSheet, PersonSheet } from "@/components/net-sheets";
 import { ChoiceChip } from "@/components/schedule-bits";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
+import { LoadFail, Stale } from "@/components/sec-ui";
 import { useHub } from "@/lib/hub";
 import { useLook } from "@/lib/look";
 import { KIND, devKind, fmtBytes, isRawName, netAgo, netName, type NetClient, type NetData } from "@/lib/net";
@@ -70,20 +72,12 @@ function Dot({ on }: { on: boolean }) {
 }
 export function NetPage() {
   const { state } = useHub();
-  const [net, setNet] = useState<NetData | null>(null);
+  const { d: net, set: setNet, err: netErr, retry: load } = useLoad<NetData>(state?.router?.configured === false ? "" : "/api/net", 10000);
   const [filter, setFilter] = useState<Filter>("all");
   const [dev, setDev] = useState<string | null>(null);
   const [person, setPerson] = useState<string | null>(null);
   const tech = useLook() === "tech";
   const [showHeavy, setShowHeavy] = useState(false);
-  const load = useCallback(() => {
-    api<NetData>("GET", "/api/net").then(setNet).catch(() => {});
-  }, []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 10000);
-    return () => clearInterval(t);
-  }, [load]);
 
   const r = state?.router;
   const people = state?.people || [];
@@ -107,6 +101,7 @@ export function NetPage() {
     return (
       <>
         {header}
+        {netErr && <div className="mx-auto max-w-[112rem] px-4 pt-4 sm:px-6 lg:px-8"><LoadFail retry={load} /></div>}
         <div className="mx-auto grid max-w-[112rem] gap-4 px-4 py-4 sm:px-6 lg:grid-cols-2 lg:px-8" aria-busy="true" aria-label="載入中">
           {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-56 rounded-xl" />)}
         </div>
@@ -242,6 +237,7 @@ export function NetPage() {
     <>
       {head(chips)}
       <div className="mx-auto max-w-[112rem] space-y-4 px-4 py-4 sm:px-6 lg:px-8">
+        <Stale err={netErr} retry={load} />
         <p className="text-sm text-muted-foreground">外網品質、AdGuard、斷線紀錄在<a href={secUrl("net")} className="text-primary underline underline-offset-2">資安中心的「網路監測」</a>。</p>
         {!net.ok && (
           <div className="flex gap-2 rounded-xl border border-orange-300 bg-orange-50 px-4 py-3 text-sm leading-relaxed text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300">

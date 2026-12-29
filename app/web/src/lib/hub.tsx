@@ -78,6 +78,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
       await api("POST", `/api/plugs/${encodeURIComponent(p.id)}/power`, { on });
     } catch (err) {
       setPending((m) => {
+        if (m.get(p.id) !== on) return m; // 等的時候又按了一次：以後面那次為準
         const n = new Map(m);
         n.delete(p.id);
         return n;

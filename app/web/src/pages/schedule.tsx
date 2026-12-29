@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, CalendarClock, Check, ChevronLeft, ChevronRight, Clock, Home, Info, Lightbulb, Loader2, Moon, Plus, PlugZap, ShieldCheck, SkipForward, History, Sun, Timer, Trash2, Droplets, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -19,6 +19,7 @@ import { SunIcon, Tag, daysText, hmsSec, kasaDays, minText, showT, sunLabel, use
 import { api } from "@/lib/api";
 import { fmtLeft, fmtSec, pad2 } from "@/lib/format";
 import { useHub, useMedia, useTick } from "@/lib/hub";
+import { useLoad } from "@/lib/use-load";
 import { useLook } from "@/lib/look";
 import type { KasaRule, Plug, Schedule } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -142,25 +143,27 @@ export function SchedulePage() {
   const wide = useMedia("(min-width: 1536px)");
   const part = useAutoPart();
   // 總表要的現況：回家規則、攝影機、動靜、巡家（讀不到就顯示去哪裡設）
-  const [arrive, setArrive] = useState<{ enabled: boolean }[] | null>(null);
-  const [cams, setCams] = useState<{ name: string; zones?: unknown[]; sound?: { on?: boolean } | null; empty_off?: { on?: boolean } | null; still?: { on?: boolean } | null; fall?: boolean }[] | null>(null);
-  const [motion, setMotion] = useState<number | null>(null);
-  const [patrol, setPatrol] = useState<{ on: boolean; time: string; configured: boolean } | null>(null);
-  useEffect(() => {
-    api<{ rules: { enabled: boolean }[] }>("GET", "/api/arrive-rules").then((x) => setArrive(x.rules)).catch(() => setArrive([]));
-    api<{ cameras: NonNullable<typeof cams> }>("GET", "/api/cameras").then((x) => setCams(x.cameras)).catch(() => {});
-    api<{ rules: unknown[] }>("GET", "/api/motion-rules").then((x) => setMotion(x.rules.length)).catch(() => {});
-    api<NonNullable<typeof patrol>>("GET", "/api/patrol").then(setPatrol).catch(() => {});
-  }, [part]);
+  const arrive = useLoad<{ rules: { enabled: boolean }[] }>("/api/arrive-rules", 30000).d?.rules ?? null;
+  const cams = useLoad<{ cameras: { name: string; zones?: unknown[]; sound?: { on?: boolean } | null; empty_off?: { on?: boolean } | null; still?: { on?: boolean } | null; fall?: boolean }[] }>("/api/cameras", 30000).d?.cameras ?? null;
+  const motion = useLoad<{ rules: unknown[] }>("/api/motion-rules", 30000).d?.rules.length ?? null;
+  const patrol = useLoad<{ on: boolean; time: string; configured: boolean }>("/api/patrol", 30000).d;
   const [sched, setSched] = useState<SchedOpen>(null);
   const [kasa, setKasa] = useState<KasaOpen>(null);
   const [away, setAway] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [showIdeas, setShowIdeas] = useState(false);
   const tech = useLook() === "tech";
-  // 按下開關先顯示新的狀態，等伺服器更新
+  // 按下開關先顯示新的狀態。只看這一條自己存好了沒：別的東西變動（有人開燈）不能讓它跳回去
   const [flip, setFlip] = useState<Record<string, boolean>>({});
-  useEffect(() => setFlip({}), [state?.version]);
+  const flips = useRef<Record<string, number>>({});
+  const flipTo = async (key: string, v: boolean, fn: () => Promise<unknown>, ok?: string) => {
+    const my = (flips.current[key] || 0) + 1;
+    flips.current[key] = my;
+    const drop = () => { if (flips.current[key] === my) setFlip((f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== key))); };
+    setFlip((f) => ({ ...f, [key]: v }));
+    if (await call(fn, ok)) setTimeout(drop, 4000); // 伺服器推新的來之前先留著
+    else drop();
+  };
   const timers = (state?.plugs || []).filter((p) => p.timer && p.online && isOn(p));
   useTick(timers.length ? 1000 : 30000);
 
@@ -218,12 +221,10 @@ export function SchedulePage() {
   };
 
   const toggleSched = (x: Schedule, v: boolean) => {
-    setFlip((f) => ({ ...f, [`s${x.id}`]: v }));
-    call(() => api("PUT", `/api/schedules/${x.id}`, { enabled: v }), v ? "排程已啟用" : "排程已暫停").then((ok) => !ok && setFlip((f) => ({ ...f, [`s${x.id}`]: !v })));
+    void flipTo(`s${x.id}`, v, () => api("PUT", `/api/schedules/${x.id}`, { enabled: v }), v ? "排程已啟用" : "排程已暫停");
   };
   const toggleKasa = (key: string, p: Plug, r: KasaRule, v: boolean) => {
-    setFlip((f) => ({ ...f, [key]: v }));
-    call(() => api("PUT", "/api/kasa-rules", { plug: p.id, match: ruleMatch(r), set: { enable: v } })).then((ok) => !ok && setFlip((f) => ({ ...f, [key]: !v })));
+    void flipTo(key, v, () => api("PUT", "/api/kasa-rules", { plug: p.id, match: ruleMatch(r), set: { enable: v } }));
   };
 
   // 科技感：標題右邊一行摘要（和首頁一樣的小格子）
@@ -335,10 +336,7 @@ export function SchedulePage() {
                       <Switch
                         checked={en}
                         aria-label={`啟用 ${p.name} 的離家模式`}
-                        onCheckedChange={(v) => {
-                          setFlip((f) => ({ ...f, [k]: v }));
-                          call(() => api("PUT", "/api/kasa-away", { ...req, enable: v })).then((ok) => !ok && setFlip((f) => ({ ...f, [k]: !v })));
-                        }}
+                        onCheckedChange={(v) => void flipTo(k, v, () => api("PUT", "/api/kasa-away", { ...req, enable: v }))}
                       />
                     </div>
                   );

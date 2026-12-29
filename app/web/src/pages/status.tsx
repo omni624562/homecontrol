@@ -7,7 +7,8 @@ import type { Check, WatchData } from "@/components/net-watch";
 import { PlugHealth } from "@/components/plug-health";
 import { SCard } from "@/components/settings-rows";
 import { UsageList } from "@/components/setup-bits";
-import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
+import { Partial } from "@/components/sec-ui";
 import { useHub } from "@/lib/hub";
 import { secUrl } from "@/lib/sec-url";
 import { cn } from "@/lib/utils";
@@ -66,26 +67,17 @@ interface Rec { configured: boolean; ok?: boolean; disk?: { free_gb: number } }
 
 function useStatusCards() {
   const { state } = useHub();
-  const [g, setG] = useState<Guard | null>(null);
-  const [w, setW] = useState<WatchData | null>(null);
-  const [ph, setPh] = useState<PlugH[] | null>(null);
-  const [ev, setEv] = useState<NetEvent[] | null>(null);
-  const [vis, setVis] = useState<Vis | null>(null);
-  const [rec, setRec] = useState<Rec | null>(null);
-  useEffect(() => {
-    api<Guard>("GET", "/api/guard/stats?days=7").then(setG).catch(() => {});
-    api<WatchData>("GET", "/api/netwatch").then(setW).catch(() => {});
-    api<{ plugs: PlugH[] }>("GET", "/api/net/plug-health").then((d) => setPh(d.plugs || [])).catch(() => {});
-    api<{ events: NetEvent[] }>("GET", "/api/net/events?days=30").then((d) => setEv(d.events || [])).catch(() => {});
-    api<Vis>("GET", "/api/vision").then(setVis).catch(() => {});
-    api<Rec>("GET", "/api/recorder").then(setRec).catch(() => {});
-  }, []);
+  const gL = useLoad<Guard>("/api/guard/stats?days=7"), wL = useLoad<WatchData>("/api/netwatch"), pL = useLoad<{ plugs: PlugH[] }>("/api/net/plug-health");
+  const eL = useLoad<{ events: NetEvent[] }>("/api/net/events?days=30"), vL = useLoad<Vis>("/api/vision"), rL = useLoad<Rec>("/api/recorder");
+  const g = gL.d, w = wL.d, ph = pL.d?.plugs ?? null, ev = eL.d?.events ?? null, vis = vL.d, rec = rL.d;
+  const failed = [gL, wL, pL, eL].filter((x) => x.err); // 影像、錄影要有看攝影機的權限才讀得到，不算
+  const wait = (err: string) => (err ? "讀不到" : "…");
   const cs = (group: string) => (w?.checks || []).filter((c) => c.group === group);
   const chk = (group: string, label: string) => cs(group).find((c) => c.label === label);
 
   // 有人拿通行證在試、可能是自己人被擋：細節在資安中心，這裡只講有沒有事
   const gTone: Tone = !g ? "wait" : g.strong ? "bad" : g.alerts.length ? "warn" : "ok";
-  const secText = !g ? "…" : g.strong ? `有裝置驗證失敗 ${g.strong} 次，去看是誰` : g.alerts.length ? `${g.alerts.length} 件要你決定` : "攻擊、事件、網路監測、證據：獨立的網站，同一個登入";
+  const secText = !g ? wait(gL.err) : g.strong ? `有裝置驗證失敗 ${g.strong} 次，去看是誰` : g.alerts.length ? `${g.alerts.length} 件要你決定` : "攻擊、事件、網路監測、證據：獨立的網站，同一個登入";
 
   // 插座：在線、常斷線、30 天斷幾次
   const plugs = state?.plugs || [];
@@ -94,8 +86,8 @@ function useStatusCards() {
   const pTone: Tone = !ph ? "wait" : off.length ? "warn" : "ok";  // 常斷線只是提醒（首頁鈴鐺也可以先不提醒），不算要注意
   const plugRows: Row[] = [
     ["在線", off.length ? `${plugs.length - off.length}/${plugs.length}・${off.slice(0, 2).map((p) => p.name).join("、")} 離線` : `${plugs.length} 個都在線`, off.length ? "warn" : undefined],
-    ["常斷線", !ph ? "…" : flaky.length ? `${flaky.slice(0, 2).map((p) => p.name).join("、")}${flaky.length > 2 ? ` 等 ${flaky.length} 個` : ""}` : "沒有"],
-    ["30 天內", !ph ? "…" : `共斷線 ${ph.reduce((n, p) => n + p.drops, 0)} 次`],
+    ["常斷線", !ph ? wait(pL.err) : flaky.length ? `${flaky.slice(0, 2).map((p) => p.name).join("、")}${flaky.length > 2 ? ` 等 ${flaky.length} 個` : ""}` : "沒有"],
+    ["30 天內", !ph ? wait(pL.err) : `共斷線 ${ph.reduce((n, p) => n + p.drops, 0)} 次`],
   ];
 
   // 網路：外網、路由器檢查、最近一次大斷線
@@ -107,11 +99,11 @@ function useStatusCards() {
   const people = state?.people || [];
   const netRows: Row[] = [
     ...(people.length ? [["在家", `${people.filter((p) => p.home).length}／${people.length} 人`] as Row] : []),
-    ["外網", !w ? "…" : `${chk("wan", "外網")?.detail || "—"}${lat?.wan != null ? `・延遲 ${Math.round(lat.wan)} ms` : ""}`],
-    ["路由器檢查", !w ? "…" : notOk(wan).length ? `${notOk(wan).length} 項要看：${notOk(wan)[0].label}` : `${wan.length} 項都正常`, notOk(wan).length ? "warn" : undefined],
+    ["外網", !w ? wait(wL.err) : `${chk("wan", "外網")?.detail || "—"}${lat?.wan != null ? `・延遲 ${Math.round(lat.wan)} ms` : ""}`],
+    ["路由器檢查", !w ? wait(wL.err) : notOk(wan).length ? `${notOk(wan).length} 項要看：${notOk(wan)[0].label}` : `${wan.length} 項都正常`, notOk(wan).length ? "warn" : undefined],
     // 網路監測（DNS、延遲…）有要看的也列出來：右邊的標籤把它算進去了，這裡不講的話，上面那句會說「都正常」、標籤卻寫「要注意」
     ...(notOk(quality).length ? [["網路監測", `${notOk(quality).length} 項要看：${notOk(quality)[0].label}`, checkTone(quality) === "bad" ? "bad" : "warn"] as Row] : []),
-    ["最近斷線", !ev ? "…" : big ? `${md(big.start)} ${EVENT[big.kind] || "斷線"}${big.end ? ` ${mins(big.end - big.start)}` : "（還沒好）"}` : "30 天都沒斷"],
+    ["最近斷線", !ev ? wait(eL.err) : big ? `${md(big.start)} ${EVENT[big.kind] || "斷線"}${big.end ? ` ${mins(big.end - big.start)}` : "（還沒好）"}` : "30 天都沒斷"],
   ];
 
   // 主機：樹莓派、Jetson、備份（憑證到期也算這裡）
@@ -124,8 +116,8 @@ function useStatusCards() {
   const hTone: Tone = !w ? "wait" : worst(checkTone(pi), checkTone(js), b?.ok === false || !b?.configured ? "warn" : "ok", vis && rec && !jOk ? "warn" : "ok");
   const piBad = notOk(pi);
   const hostRows: Row[] = [
-    ["樹莓派", !w ? "…" : piBad.length ? `${piBad[0].label}：${piBad[0].detail}` : [temp(pi), disk(pi)].filter(Boolean).join("・") || "正常", piBad.length ? "warn" : undefined],
-    ["Jetson", !vis || !rec ? "…" : !jOk ? "錄影或影像辨識連不上" : notOk(js).length ? `${notOk(js)[0].label}：${notOk(js)[0].detail}` : [temp(js), rec.disk ? `錄影硬碟剩 ${Math.round(rec.disk.free_gb)} GB` : null].filter(Boolean).join("・") || "正常", (vis && rec && !jOk) || notOk(js).length ? "warn" : undefined],
+    ["樹莓派", !w ? wait(wL.err) : piBad.length ? `${piBad[0].label}：${piBad[0].detail}` : [temp(pi), disk(pi)].filter(Boolean).join("・") || "正常", piBad.length ? "warn" : undefined],
+    ["Jetson", !vis || !rec ? (vL.err || rL.err ? "這台裝置看不到" : "…") : !jOk ? "錄影或影像辨識連不上" : notOk(js).length ? `${notOk(js)[0].label}：${notOk(js)[0].detail}` : [temp(js), rec.disk ? `錄影硬碟剩 ${Math.round(rec.disk.free_gb)} GB` : null].filter(Boolean).join("・") || "正常", (vis && rec && !jOk) || notOk(js).length ? "warn" : undefined],
     ["備份", !b?.configured ? "沒有設定" : b.ok === false ? "上次失敗" : b.latest ? `每天・最新 ${b.latest.replace(/^plughub-|\.tar\.gz$/g, "").slice(0, 10).replace(/^\d{4}-0?(\d+)-0?(\d+)$/, "$1/$2")}` : "還沒有", b?.ok === false || !b?.configured ? "warn" : undefined],
   ];
 
@@ -133,7 +125,7 @@ function useStatusCards() {
   const ready = gTone !== "wait" && cards.every(([, t]) => t !== "wait");
   const issues: { text: string; t?: Tone }[] = [...(gTone === "bad" || gTone === "warn" ? [{ text: `資安中心：${secText}`, t: gTone }] : []),
     ...cards.flatMap(([a, , rows]) => rows.filter(([, , t]) => t === "warn" || t === "bad").map(([k, v, t]) => ({ text: `${AREAS[a].title}・${k}：${typeof v === "string" ? v : ""}`, t })))];
-  return { cards, sec: { text: secText, tone: gTone }, ready, issues };
+  return { cards, sec: { text: secText, tone: gTone }, ready, issues, failed: failed.length > 0, retry: () => failed.forEach((x) => x.retry()) };
 }
 
 const ROW = "flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:px-5";
@@ -152,10 +144,10 @@ function Plain({ href, icon: I, label, out, children }: { href: string; icon: Re
 
 // 管理的清單：一句結論，加每一列的重點（點進去看細節）
 export function StatusSummary() {
-  const { cards, sec, ready, issues } = useStatusCards();
+  const { cards, sec, ready, issues, failed, retry } = useStatusCards();
   return (
     <SCard id="s-status" icon={Activity} title="家裡狀況">
-      {ready && <Verdict issues={issues} />}
+      {failed ? <Partial retry={retry} /> : ready && <Verdict issues={issues} />}
       {cards.map(([area, tone, rows]) => {
         const { title, icon: I } = AREAS[area];
         const [word, cls] = PILL[tone];
