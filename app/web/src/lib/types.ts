@@ -420,7 +420,7 @@ export interface AskAction {
   on?: boolean;
   body?: unknown;
   rule_id?: string | null;
-  state?: "done" | "skip" | "err";
+  state?: "doing" | "done" | "skip" | "err";
   err?: string;
 }
 

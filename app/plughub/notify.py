@@ -59,6 +59,7 @@ class Notifier:
         self._path = secrets_path
         self.error: str | None = None  # 最近一次 LINE 推播失敗的原因
         self._info: tuple[float, dict] | None = None
+        self._asking = False
         self.on_send: Callable[[str], None] | None = None  # 使用統計：送了哪一種通知
         # 其他通道（網頁推播）：每則通知都會叫一次 (標題, 內容, 重要程度, 分類, 點了要開哪裡)
         self.listeners: list[Callable[[str, str, str, str | None, str | None], None]] = []
@@ -123,6 +124,20 @@ class Notifier:
             return {}
         if self._info and time.time() - self._info[0] < 600:
             return self._info[1]
+        if self._info and not self._asking:  # 有上次的就先給，在背景重問
+            self._asking = True
+
+            def again() -> None:
+                try:
+                    self._ask_line(token)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("問 LINE 用量失敗：%s", err)
+                finally:
+                    self._asking = False
+            threading.Thread(target=again, daemon=True).start()
+        return self._info[1] if self._info else self._ask_line(token)
+
+    def _ask_line(self, token: str) -> dict[str, Any]:
         out: dict[str, Any] = {}
         quota = _line(token, "message/quota")
         out["limit"] = quota.get("value") if quota.get("type") == "limited" else None

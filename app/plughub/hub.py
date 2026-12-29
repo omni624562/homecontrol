@@ -277,6 +277,9 @@ class Hub(PresenceMixin, OwedMixin):
         self._before: dict[str, bool] = {}  # 斷線（或停電）前插座是開還是關：回來時狀態變了就恢復
         self._restore_q: dict[str, bool] = {}  # 等著一起恢復的插座 → 要開還是關
         self._week_cache: tuple[float, int, dict[str, Any]] | None = None
+        self._week_at = 0.0
+        self._started = time.time()
+        self._sense_cache: dict[str, tuple[float, float, dict[str, Any]]] = {}
         self.habits: list[dict[str, Any]] = []
         self.habit_days = 0
         self._habits_at = 0.0
@@ -1186,8 +1189,11 @@ class Hub(PresenceMixin, OwedMixin):
             await self.native_sync()
         await self._lease()
         await self._calendar_tick()
-        if time.time() - self._usage_at >= 1800:
+        if time.time() - self._usage_at >= 540:  # 使用時間頁打開就要有：不等人來看才讀
             await self.refresh_usage()
+        if time.time() - self._week_at >= 6 * 3600 and time.time() - self._started > 120:
+            self._week_at = time.time()
+            self._spawn(self.sensing_week(fresh=True))
         if time.time() - self._habits_at >= 600:
             try:
                 self.refresh_habits()
@@ -1198,6 +1204,13 @@ class Hub(PresenceMixin, OwedMixin):
         """垃圾車、停水停電（要先知道在哪個縣市、鄉鎮：從氣象署那邊來）。"""
         if self.weather.town and await self.local.refresh(self.location()):
             await self.changed()
+
+    async def fresh_usage(self) -> None:
+        """要用使用時間之前：有上次的就先用（太舊的話在背景重讀），完全沒有才等。"""
+        if not self._usage:
+            await self.refresh_usage()
+        elif time.time() - self._usage_at > 600:
+            self._spawn(self.refresh_usage())
 
     async def refresh_usage(self) -> None:
         self._usage_at = time.time()
@@ -1549,18 +1562,27 @@ class Hub(PresenceMixin, OwedMixin):
 
     SENSE_RANGES = {"24h": (86400, 1800), "7d": (7 * 86400, 4 * 3600), "30d": (30 * 86400, 86400)}
 
-    def sensing_history(self, rng: str) -> dict[str, Any]:
-        """長期紀錄：24 小時（每 30 分一格）、7 天（每 4 小時）、30 天（每天）。"""
+    async def sense_history(self, rng: str) -> dict[str, Any]:
+        """長期紀錄。30 天的資料要讀快一秒：在別的執行緒讀，開關插座不用等它；10 分鐘內用上次的。"""
+        old = self._sense_cache.get(rng)
+        start, bucket, _n = self._sense_span(rng)
+        if old is None or old[0] != start or time.time() - old[1] > 600:
+            old = self._sense_cache[rng] = (start, time.time(), await asyncio.to_thread(self.store.energy.sense_buckets, int(start), bucket))
+        return self.sensing_history(rng, old[2], start)
+
+    def _sense_span(self, rng: str) -> tuple[float, int, int]:
         span, bucket = self.SENSE_RANGES[rng]
-        rep = self.sensing_report(60)
-        names = {d["key"]: d["name"] for d in rep["devices"]}
-        now = time.time()
         if rng == "30d":  # 每天一格：從當地的午夜開始算
             start = datetime.combine(date.today() - timedelta(days=29), datetime.min.time()).timestamp()
         else:
-            start = (now // bucket + 1) * bucket - span
-        n = int(span // bucket)
-        data = self.store.energy.sense_buckets(int(start), bucket)
+            start = (time.time() // bucket + 1) * bucket - span
+        return start, bucket, int(span // bucket)
+
+    def sensing_history(self, rng: str, data: dict[str, Any], start: float) -> dict[str, Any]:
+        """長期紀錄：24 小時（每 30 分一格）、7 天（每 4 小時）、30 天（每天）。"""
+        _s, bucket, n = self._sense_span(rng)
+        rep = self.sensing_report(60)
+        names = {d["key"]: d["name"] for d in rep["devices"]}
         devices = []
         for d in rep["devices"]:
             per = data.get(d["key"], {})
@@ -2585,12 +2607,12 @@ class Hub(PresenceMixin, OwedMixin):
     def motion_rules_state(self) -> dict[str, Any]:
         return {rid: {"own": v["own"], "last": v["last"] or None, "fired": v["fired"]} for rid, v in self._mrule.items()}
 
-    def sensing_replay(self, hours: int = 24, bucket: int = 300) -> dict[str, Any]:
+    async def sensing_replay(self, hours: int = 24, bucket: int = 300) -> dict[str, Any]:
         """動靜回放：最近幾小時，每 bucket 秒一格，每台裝置的最大擾動和每個房間的分數。"""
         now = time.time()
         start = int((now // bucket + 1) * bucket - hours * 3600)
         n = hours * 3600 // bucket
-        data = self.store.energy.sense_buckets(start, bucket)
+        data = await asyncio.to_thread(self.store.energy.sense_buckets, start, bucket)
         devices = {k: [per[i][1] if i in per else None for i in range(n)] for k, per in data.items()}
         lks = self._room_links()
         rooms: dict[str, list[float | None]] = {}
@@ -2600,23 +2622,25 @@ class Hub(PresenceMixin, OwedMixin):
                 rooms.setdefault(r, [None] * n)[i] = v["score"]
         return {"start": start, "bucket": bucket, "n": n, "devices": devices, "rooms": rooms}
 
-    async def sensing_week(self, days: int = 28) -> dict[str, Any]:
+    async def sensing_week(self, days: int = 28, fresh: bool = False) -> dict[str, Any]:
         """一週動靜：最近 days 天，每間房「星期幾 × 幾點」有動靜的比例。
 
-        讀資料庫很快；算分數要零點幾秒，放到背景執行緒（不卡住開關插座）。10 分鐘內重複問用上次的。
+        28 天要算 3 秒：每 6 小時在背景先算好，打開就用算好的（四週的統計，差幾小時看不出來）。
         """
         now = time.time()
-        if self._week_cache and self._week_cache[1] == days and now - self._week_cache[0] < 600:
+        if not fresh and self._week_cache and self._week_cache[1] == days and now - self._week_cache[0] < 7 * 3600:
             return self._week_cache[2]
         bucket = 300
         start = int((now // bucket + 1) * bucket - days * 86400)
         n = days * 86400 // bucket
-        data = self.store.energy.sense_buckets(start, bucket)
+        data = await asyncio.to_thread(self.store.energy.sense_buckets, start, bucket)
         lks = self._room_links()
 
         def calc() -> dict[str, Any]:
             rooms: dict[str, list[float | None]] = {}
             for i in range(n):
+                if i % 50 == 0:
+                    time.sleep(0.004)  # 讓別的請求插進來
                 m = {k: per[i][1] for k, per in data.items() if i in per}
                 if not m:
                     continue
