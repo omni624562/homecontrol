@@ -105,14 +105,33 @@ def read_new(path: Path, state: dict[str, Any], lan: list[dict[str, Any]] | None
         st = path.stat()
     except FileNotFoundError:
         return []
+    tail = b""
+    old = path.with_name(path.name + ".1")
+    if state.get("ino") not in (None, st.st_ino):  # 檔案剛換掉：先把舊的那份還沒讀的部分讀完，不然換檔前最後幾分鐘會不見
+        try:
+            if old.stat().st_ino == state["ino"]:
+                with open(old, "rb") as f:
+                    f.seek(state.get("pos", 0))
+                    tail = f.read(8 * 1024 * 1024)
+                    if len(tail) == 8 * 1024 * 1024:  # 還沒讀完：這次只讀舊的，下次再接著
+                        cut = tail.rfind(b"\n") + 1
+                        state["pos"] += cut or len(tail)
+                        return _parse(tail[:cut], lan)
+        except OSError:
+            pass
     if state.get("ino") != st.st_ino or st.st_size < state.get("pos", 0):
         state.update(ino=st.st_ino, pos=0)
-    out = []
     with open(path, "rb") as f:
         f.seek(state["pos"])
         data = f.read(8 * 1024 * 1024)
     end = data.rfind(b"\n") + 1  # 最後一行還沒寫完的下次再讀
-    for ln in data[:end].splitlines():
+    state["pos"] += end
+    return _parse(tail[:tail.rfind(b"\n") + 1], lan) + _parse(data[:end], lan)
+
+
+def _parse(data: bytes, lan: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out = []
+    for ln in data.splitlines():
         try:
             ev = json.loads(ln)
         except ValueError:
@@ -121,7 +140,6 @@ def read_new(path: Path, state: dict[str, Any], lan: list[dict[str, Any]] | None
             out.append(ev)
         elif lan is not None and isinstance(ev, dict) and _lan(ev.get("ip")):
             lan.append(ev)
-    state["pos"] += end
     return out
 
 

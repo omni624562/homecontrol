@@ -235,7 +235,7 @@ class LocalInfo:
             return True
         except Exception as err:  # noqa: BLE001
             self.errors[what] = str(err)[:160]
-            self._at[what] = time.time() - {"routes": ROUTES_EVERY, "outages": OUTAGE_EVERY}.get(what, 0) + 600  # 10 分鐘後再試
+            self._at[what] = time.time() - {"routes": ROUTES_EVERY, "outages": OUTAGE_EVERY}.get(what, 600) + 600  # 10 分鐘後再試；垃圾車每分鐘都在動，照平常的間隔（1 分鐘）再試
             _LOGGER.warning("生活資訊 %s 失敗：%s", what, err)
             return False
 

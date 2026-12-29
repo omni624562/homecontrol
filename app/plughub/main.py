@@ -3148,6 +3148,16 @@ async def vision_put(request: Request, body: dict = Body(...)) -> dict[str, Any]
     return {**hub.gpu.public(), "engines": {}}
 
 
+def _clean_clips() -> None:
+    """剪好的影片、錄影裡的畫面只暫存一小時。"""
+    for old in CLIP_DIR.glob("*.*"):
+        try:
+            if time.time() - old.stat().st_mtime > 3600:
+                old.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 @app.get("/api/cameras/{cam_id}/frame.jpg")
 async def cameras_frame(cam_id: str, request: Request, t: float, w: int = 640) -> Response:
     """錄影裡 t（秒，epoch）那一刻的一張畫面（搜尋結果、摘要的縮圖）。只有「可以看攝影機」的裝置拿得到。"""
@@ -3159,6 +3169,7 @@ async def cameras_frame(cam_id: str, request: Request, t: float, w: int = 640) -
     safe = re.sub(r"[^\w-]", "", cam_id)
     path = CLIP_DIR / f"{safe}-{int(t)}-{w}.jpg"
     if not path.exists():
+        _clean_clips()
         try:
             data = await asyncio.to_thread(hub.recorder.frame, cam_id, t, w)
         except Exception as err:  # noqa: BLE001
@@ -3259,9 +3270,7 @@ async def cameras_clip(cam_id: str, request: Request, t: float, before: float = 
     if t + after > time.time() - 5:
         raise HTTPException(425, "影片還在錄，等一下再看")
     CLIP_DIR.mkdir(mode=0o700, exist_ok=True)
-    for old in CLIP_DIR.glob("*.mp4"):  # 剪好的暫存一小時
-        if time.time() - old.stat().st_mtime > 3600:
-            old.unlink(missing_ok=True)
+    _clean_clips()
     safe = re.sub(r"[^\w-]", "", cam_id)
     path = CLIP_DIR / f"{safe}-{int(t)}-{int(before)}-{int(after)}.mp4"
     if not path.exists():

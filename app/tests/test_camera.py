@@ -49,6 +49,24 @@ def test_check_scores_and_errors(tmp_path, monkeypatch):
     assert cams.check(cam, 3) is None  # 30 秒內不再試
 
 
+def test_offline_camera_is_not_watching(app_module, monkeypatch):
+    """大門口的攝影機被拔掉：不能還當成「一直有在看大門口」，不然沒人在家的警報不會響（2026-12-30 紅隊）。"""
+    hub = app_module.hub
+    cam = {"id": "d", "name": "大門口", "host": "x", "role": "entry", "enabled": True, "zones": [{"id": "door", "kind": "door", "poly": [[0, 0], [1, 0], [1, 1]]}]}
+    live = {"jpeg": b"j", "scores": {"person": 0.9, "cat": 0, "dog": 0}, "objects": [], "tracks": [{"id": 1, "foot": (0.5, 0.5)}], "samples": []}
+    hub.cameras.stream = lambda cid: live
+    hub.cameras.check(cam, 1000.0)
+    hub._door_feed(cam, 1000.0)
+    assert hub._door_live == 1000.0
+    mod = __import__("sys").modules["plughub.camera"]
+    hub.cameras.stream = lambda cid: None
+    monkeypatch.setattr(mod, "snapshot", lambda c: (_ for _ in ()).throw(RuntimeError("連不上")))
+    hub.cameras.check(cam, 1010.0)
+    hub._door_feed(cam, 1010.0)
+    st = hub.cameras.state["d"]
+    assert hub._door_live == 1000.0 and st["engine"] is None and not st["tracks"] and hub._room_people("d", st) == 0
+
+
 def _hub(app_module, monkeypatch):
     hub = app_module.hub
     sent = []

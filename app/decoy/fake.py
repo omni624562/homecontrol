@@ -345,16 +345,19 @@ def _filter(name: str, args: list[str], text: str) -> str | None:
     elif name == "cat" and not plain:
         lines = [f"{i:6}\t{ln}" for i, ln in enumerate(lines, 1)] if "n" in flags else lines
     elif name == "awk" and plain:
-        m = re.search(r"\{\s*(printf|print)\s*(.*?)\s*;?\s*\}", plain[0])
-        if not m:
+        # 不用一條大的樣式去比：外面的人塞很多空白、又不給結尾，樣式會算上好幾分鐘，整個誘餌跟著卡住
+        a, b = plain[0].find("{"), plain[0].find("}")
+        inner = plain[0][a + 1:b].strip() if 0 <= a < b else ""
+        verb = next((v for v in ("printf", "print") if inner.startswith(v)), None)
+        if not verb:
             return text
-        items = re.findall(r"\$(\d{1,3})|\"([^\"]*)\"", m.group(2))
+        items = re.findall(r"\$(\d{1,3})|\"([^\"]*)\"", inner[len(verb):])
         rows = []
         for ln in lines:
             f = [ln, *ln.split()]
             rows.append("".join(f[int(n)] if n and int(n) < len(f) else t for n, t in items) if items else ln)
-        return "".join(rows) if m.group(1) == "printf" else "".join(r + "\n" for r in rows)
-    elif name == "sed" and plain:
+        return "".join(rows) if verb == "printf" else "".join(r + "\n" for r in rows)
+    elif name == "sed" and plain and len(plain[0]) <= 200:
         m = re.match(r"^s([/|,#])(.*?)\1(.*?)\1(g?)$", plain[0])
         if m and m.group(2) and not re.search(r"[.*\[\]^$\\+?(){}]", m.group(2)):
             lines = [ln.replace(m.group(2), m.group(3), -1 if m.group(4) else 1) for ln in lines]

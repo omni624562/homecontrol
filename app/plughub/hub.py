@@ -1804,18 +1804,11 @@ class Hub(PresenceMixin, OwedMixin):
                 act = z.get("act") or {}
                 label = f"{z['name']}" + {"more": "多了東西", "less": "東西不見了", "changed": "有東西變了"}[ev]
                 item = s.pop("item", None) if ev != "more" else None
-                if ev == "more":  # 問 Jetson 多的是什麼（包裹、袋子、鞋子…）；看不出來就照舊
-                    what = await asyncio.to_thread(self.gpu.classify, jpeg, vision.poly_bbox(z["poly"]))
-                    cv = getattr(self, "claude", None)
-                    if not what and cv is not None and cv.allowed("classify", cam["id"]):  # GPU 看不出來：問 Claude
-                        ans = await cv.look("classify", cam["id"], [self._zone_frame(jpeg, z)],
-                                            "黃框裡原本是空的，現在多了一樣東西。是什麼？只回答 2～6 個字的名稱（例如：紙箱、塑膠袋、鞋子、外送餐點）；看不出來就回答：不確定", 50)
-                        ans = (ans or "").strip().strip("。.「」\"' ")
-                        what = ans if ans and "不確定" not in ans and len(ans) <= 8 else None
-                    if what:
-                        s["item"] = {"label": what, "t": now}
-                        label = f"{z['name']}多了{'一個' if what in ITEM_ONE else ''}{what}"
-                elif item:
+                s["naming"] = now if ev == "more" else None
+                if ev == "more":  # 問是什麼可能要等幾十秒：在背景問，跌倒、有人來這些不能跟著停
+                    self._spawn(self._zone_more(cam, z, s, act, jpeg, now, label))
+                    continue
+                if item:
                     label = f"{z['name']}的{item['label']}被拿走了（放了 {_dur(now - item['t'])}）"
                     if item["label"] in ITEM_TAKEN and act.get("taken") is False:
                         act = {**act, "notify": "off"}
@@ -1830,6 +1823,25 @@ class Hub(PresenceMixin, OwedMixin):
         if someone or any((lst.get(ln["id"]) or {}).get("prev") for ln in cam.get("lines") or []):
             for ln in cam.get("lines") or []:
                 self._line_feed(cam, ln, lst.setdefault(ln["id"], {}), feet if someone else [], now, jpeg)
+
+    async def _zone_more(self, cam: dict[str, Any], z: dict[str, Any], s: dict[str, Any], act: dict[str, Any], jpeg: bytes, now: float, label: str) -> None:
+        """多了東西：問 Jetson 是什麼（包裹、袋子、鞋子…），它看不出來再問 Claude；都看不出來就照舊通知「多了東西」。"""
+        what = None
+        try:
+            what = await asyncio.to_thread(self.gpu.classify, jpeg, vision.poly_bbox(z["poly"]))
+            cv = getattr(self, "claude", None)
+            if not what and cv is not None and cv.allowed("classify", cam["id"]):
+                ans = await cv.look("classify", cam["id"], [self._zone_frame(jpeg, z)],
+                                    "黃框裡原本是空的，現在多了一樣東西。是什麼？只回答 2～6 個字的名稱（例如：紙箱、塑膠袋、鞋子、外送餐點）；看不出來就回答：不確定", 50)
+                ans = (ans or "").strip().strip("。.「」\"' ")
+                what = ans if ans and "不確定" not in ans and len(ans) <= 8 else None
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("問多了什麼東西失敗：%s", err)  # 名字問不到，通知還是要送
+        if what:
+            if s.get("naming") == now:  # 還在問的時候就被拿走了：不要再記成「放著」
+                s["item"] = {"label": what, "t": now}
+            label = f"{z['name']}多了{'一個' if what in ITEM_ONE else ''}{what}"
+        self._zone_fire(cam, z, label, act, now, jpeg)
 
     def _line_feed(self, cam: dict[str, Any], ln: dict[str, Any], s: dict[str, Any], feet: list[tuple[float, float]], now: float, jpeg: bytes | None = None) -> None:
         for way in zonelib.line_track(s, ln, feet, now):
@@ -3173,7 +3185,7 @@ class Hub(PresenceMixin, OwedMixin):
         while True:
             await asyncio.sleep(1.02 - time.time() % 1)
             self.watchdog.tick()
-            if not self.backup.busy and self.backup.due(datetime.now()):
+            if self.backup.ready() and not self.backup.busy and self.backup.due(datetime.now()):
                 self.backup.busy = True
                 self._spawn(asyncio.to_thread(self.backup.run))
             try:

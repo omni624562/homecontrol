@@ -369,7 +369,12 @@ def test_object_zone_names_item_and_taken(app_module, monkeypatch):
     z = {"id": "z", "name": "門口地板", "kind": "object", "poly": [[0, 0], [1, 0], [1, 1]], "refs": ["x"], "_refs": ["r"], "act": {"notify": "always", "taken": False}}
     cam = {"id": "g", "name": "大門口", "zones": [z], "lines": []}
     st = {}
-    asyncio.run(hub._zones_check(cam, st, b"j", 1000.0, [], False))
+
+    async def both():
+        await hub._zones_check(cam, st, b"j", 1000.0, [], False)
+        while hub._bg:
+            await asyncio.gather(*list(hub._bg))
+    asyncio.run(both())
     asyncio.run(hub._zones_check(cam, st, b"j", 1000.0 + 4 * 3600 + 28 * 60, [], False))
     assert fired[0] == ("門口地板多了一個包裹", "always")
     assert fired[1][0] == "門口地板的包裹被拿走了（放了 4 小時 28 分）" and fired[1][1] == "off"  # 被拿走不通知（只記紀錄）

@@ -18,6 +18,7 @@ import os
 import sqlite3
 import tarfile
 import tempfile
+import threading
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -160,6 +161,9 @@ def prune(dest: Path, keep: int = KEEP, weeks: int = WEEKS) -> list[Path]:
     return old
 
 
+SCAN_STUCK = 1800  # 讀 NAS 的資料夾半小時還沒回來：當成 NAS 沒回應
+
+
 class Backup:
     """每天固定時間備份一次；狀態給設定頁看。"""
 
@@ -172,6 +176,7 @@ class Backup:
         self._done_day: str | None = None
         self.busy = False
         self._listing: dict[str, Any] | None = None
+        self._scanning, self._scan_at, self._told = False, 0.0, False
 
     def _scan(self) -> dict[str, Any]:
         """看備份資料夾裡有幾份（NAS 上，不要每次畫面更新都去讀）。"""
@@ -188,13 +193,31 @@ class Backup:
         }
         return self._listing
 
+    def ready(self) -> bool:
+        """看過 NAS 了沒；還沒就在背景看。NAS 沒回應時，讀資料夾會一直卡著，不能在主程式裡等（整個 App 會跟著停）。"""
+        if self._listing is None and self._scanning and not self._told and time.time() - self._scan_at > SCAN_STUCK:
+            self._told = True  # 一直沒回應：備份不會做，要讓人知道
+            self.notify("備份沒有辦法做", "放備份的 NAS 一直沒有回應，今天的設定備份可能不會做。請看一下 NAS 有沒有開、網路線有沒有插好；它回來以後會自己恢復。")
+        if self._listing is None and not self._scanning:
+            self._scanning = True
+            self._scan_at = time.time()
+
+            def run() -> None:
+                try:
+                    self._scan()
+                finally:
+                    self._scanning = False
+            threading.Thread(target=run, daemon=True, name="backup-scan").start()
+        return self._listing is not None
+
     def report(self) -> dict[str, Any]:
-        return {**(self._listing or self._scan()), **self.last, "busy": self.busy}
+        seen = self._listing if self.ready() else {"configured": True, "dir": None, "count": 0, "latest": None, "loading": True}
+        return {**(seen or {}), **self.last, "busy": self.busy}
 
     def due(self, now: datetime) -> bool:
         day = now.date().isoformat()
         if self._done_day is None:  # 剛啟動：今天已經備份過就不再備
-            latest = self._scan()["latest"]
+            latest = (self._listing or self._scan())["latest"]
             self._done_day = latest[len(PREFIX):len(PREFIX) + 10] if latest else ""
         return self._done_day != day and (now.hour, now.minute) >= (self.HOUR, self.MINUTE)
 
