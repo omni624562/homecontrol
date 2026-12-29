@@ -195,3 +195,27 @@ def test_search_sees_a_day_analysed_again(index):
     f = next((out / "door").glob("*.npz"))
     os.utime(f, (time.time() + 5, time.time() + 5))
     assert [h["t"] for h in x.search("人", 7)["hits"]] == [5000.0, 1000.0]
+
+
+def test_search_shortcut_matches_the_full_scan(index, monkeypatch):
+    """先用縮小的挑、再算準：結果要跟整份都算的一模一樣（很多筆擠在同一段時間也是）。"""
+    x, out, np = index
+    rng = np.random.default_rng(1)
+    n = 6000
+    base = rng.normal(size=(40, 768))
+    e = base[rng.integers(0, 40, n)] + rng.normal(size=(n, 768)) * 0.3
+    e = (e / np.linalg.norm(e, axis=1, keepdims=True)).astype(np.float16)
+    t = np.sort(rng.uniform(0, 3000, n)) + 1000
+    cls = np.where(rng.random(n) < 0.8, "person", "dog").astype("U16")
+    (out / "door").mkdir()
+    np.savez_compressed(out / "door" / f"{date.today():%Y%m%d}.npz", t=t, cls=cls, score=np.ones(n, np.float32), box=np.zeros((n, 4), np.float32), emb=e)
+    z, side = x._day("door", date.today())
+    mod = sys.modules["index"]
+    for want in ([], ["person"], ["dog"]):
+        for k in range(5):
+            q = (base[k] + rng.normal(size=768)).astype(np.float32)
+            q /= np.linalg.norm(q)
+            idx = np.nonzero(np.isin(cls, want))[0] if want else np.arange(n)
+            full = e[idx].astype(np.float32) @ q
+            exp = [float(t[idx[j]]) for j in mod._spread(full, t[idx], mod.PER_DAY)]
+            assert [h[2] for h in x._best("door", z, side, want, q)] == exp
