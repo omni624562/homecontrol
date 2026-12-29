@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { More, Wait, WhatIs } from "@/components/sec-ui";
+import { LoadFail, More, Wait, WhatIs } from "@/components/sec-ui";
 import { SecFootprint } from "@/components/sec-footprint";
 import { SecWatchView } from "@/components/sec-watch";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { Card, Fold } from "@/sec/card";
 import { InsideView } from "@/sec/inside";
@@ -33,10 +34,9 @@ const say = (e: Ev) => {
 };
 
 function HabitsCard() {
-  const [d, setD] = useState<Habits | null>(null);
+  const { d, set: setD, err, retry } = useLoad<Habits>("/api/habits", 60000);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api<Habits>("GET", "/api/habits").then(setD).catch(() => {}); }, []);
-  if (!d) return <Wait className="h-32" />;
+  if (!d) return err ? <LoadFail retry={retry} /> : <Wait className="h-32" />;
   const post = async (path: string, body: object, ok: string) => {
     setBusy(true);
     try {
@@ -125,10 +125,9 @@ function Versions({ hosts, onSaved }: { hosts: Host[]; onSaved: (d: Kev) => void
 }
 
 function KevCard() {
-  const [d, setD] = useState<Kev | null>(null);
+  const { d, set: setD, err, retry } = useLoad<Kev>("/api/kev", 60000);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api<Kev>("GET", "/api/kev").then(setD).catch(() => {}); }, []);
-  if (!d) return <Wait className="h-32" />;
+  if (!d) return err ? <LoadFail retry={retry} /> : <Wait className="h-32" />;
   const done = async (v: Vuln, on: boolean) => {
     setBusy(true);
     try {

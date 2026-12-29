@@ -5,9 +5,9 @@ import type { GeometryCollection, Topology } from "topojson-specification";
 import land110 from "world-atlas/land-110m.json";
 import { ZoomPan, type V } from "@/components/zoom-pan";
 import { gmap } from "@/lib/gmap";
-import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
-import { WhatIs } from "@/components/sec-ui";
+import { LoadFail, WhatIs } from "@/components/sec-ui";
 
 const StreetMap = lazy(() => import("@/components/street-map"));
 
@@ -89,7 +89,7 @@ export default function GuardMap({ days, onEvidence, wide, intel }: { days: numb
     ro.observe(el);
     return () => ro.disconnect();
   });
-  const [d, setD] = useState<MapData | null>(null);
+  const { d, err, retry } = useLoad<MapData>(`/api/${intel ? "intel" : "guard"}/map?days=${days}`);
   const [selKey, setSelKey] = useState<string | null>(null);
   const [off, setOff] = useState<string[]>([]); // 關掉的圖層
   const [dayIdx, setDayIdx] = useState(0); // 時間回放：0 = 整段，1.. = 某一天
@@ -108,7 +108,6 @@ export default function GuardMap({ days, onEvidence, wide, intel }: { days: numb
   const landPath = (level !== undefined && land[level]) || (level === 15 && land[4]) || LAND;
   const dots = useMemo(dotLand, []);
   const dotted = k <= DOT_MAX && dots !== "";
-  useEffect(() => { api<MapData>("GET", `/api/${intel ? "intel" : "guard"}/map?days=${days}`).then(setD).catch(() => {}); }, [days, intel]);
   useEffect(() => { setDayIdx(0); }, [days]);
   // 時間回放的日期（舊到新）：這段時間的每一天
   const dayList = useMemo(() => Array.from({ length: Math.min(days, 31) }, (_, i) => ymd(new Date(Date.now() - (Math.min(days, 31) - 1 - i) * 86400000))), [days]);
@@ -124,7 +123,7 @@ export default function GuardMap({ days, onEvidence, wide, intel }: { days: numb
   const setSel = (p: Pt | null) => setSelKey(p ? keyOf(p) : null);
   const total = (tag: string) => (d?.points || []).filter((p) => tagOf(p) === tag).reduce((a, p) => a + (day ? p.days?.[day] || 0 : p.n), 0);
   const home = proj(HOME);
-  if (!d) return <div className="h-48 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return err ? <LoadFail retry={retry} /> : <div className="h-48 animate-pulse rounded-xl bg-muted" />;
   if (!d.ready) return <p className="rounded-xl border px-4 py-3 text-sm text-muted-foreground">{d.busy ? "正在下載 IP 位置資料庫（約 60 MB），好了地圖就會出現。" : d.error ? `IP 位置資料庫還沒下載好：${d.error}` : "IP 位置資料庫幾分鐘內會下載，好了地圖就會出現。"}</p>;
 
   const top = shown.slice(0, wide && !sel ? 8 : 5);

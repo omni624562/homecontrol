@@ -43,6 +43,16 @@ export function Wait({ className = "h-32" }: { className?: string }) {
   return late ? <LoadFail retry={() => location.reload()} /> : <div className={cn("animate-pulse rounded-xl bg-muted", className)} />;
 }
 
+/** 有上次的資料，但現在讀不到新的：講一聲，不要讓人把舊的當成現在的。 */
+export function Stale({ err, retry }: { err: string; retry: () => void }) {
+  if (!err) return null;
+  return (
+    <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 sm:px-5 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100" role="status">
+      現在讀不到新的資料，下面是上次的。<button type="button" className="tap ml-1 font-medium underline underline-offset-4" onClick={retry}>再試一次</button>
+    </p>
+  );
+}
+
 /** 第一次就讀不到資料：講一句、給一顆「再試一次」（不然整頁只有一塊灰色，分不出是還在讀還是壞了）。 */
 export function LoadFail({ retry }: { retry: () => void }) {
   return (

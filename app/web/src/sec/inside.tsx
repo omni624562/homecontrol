@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Wait, WhatIs } from "@/components/sec-ui";
+import { LoadFail, Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { Dev } from "@/sec/entity";
 import { hhmm } from "@/sec/time";
@@ -12,19 +13,13 @@ interface Dev { who: string; name: string; ip: string; n: number; logins: number
 interface Data { alive: boolean; since: number | null; learning: boolean; learn_until: number | null; devices: Dev[] }
 
 export function InsideView() {
-  const [d, setD] = useState<Data | null>(null);
+  const { d, set, err, retry } = useLoad<Data>("/api/inside", 15000);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const load = () => api<Data>("GET", "/api/inside").then(setD).catch(() => {});
-    load();
-    const t = setInterval(load, 15000);
-    return () => clearInterval(t);
-  }, []);
-  if (!d) return <Wait className="h-40" />;
+  if (!d) return err ? <LoadFail retry={retry} /> : <Wait className="h-40" />;
   const quiet = async (x: Dev, on: boolean) => {
     setBusy(true);
     try {
-      setD(await api<Data>("POST", "/api/inside/quiet", { who: x.who, on }));
+      set(await api<Data>("POST", "/api/inside/quiet", { who: x.who, on }));
       toast.success(on ? `好，${x.name} 只碰一下不再通知；想登入還是會` : "好，恢復通知");
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import logging
@@ -40,7 +41,9 @@ _LOGGER = logging.getLogger(__name__)
 FW_EVERY = 6 * 3600
 KEEP = 300.0  # 統計和地圖算一次留多久（誘餌每 5 分鐘才讀一次新的，敲門 30 分鐘；留更短也不會更新）
 STORY_KEEP = 90.0  # 事件：背景每分鐘重讀一次，留 90 秒，中間不會有空檔
-WARM_DAYS = (1, 7)  # 總覽看 24 小時，攻擊情報一打開看 7 天
+WARM_DAYS = (1, 7, 30)  # 總覽看 24 小時，攻擊情報一打開看 7 天，切換有 30 天：三種都先算好
+LONG_KEEP = 1800.0  # 14 天以上的統計要算 3 秒，而且幾分鐘內看不出變化：留半小時
+APPLY_WAIT = 0.8  # 按了封鎖／解除最多等路由器這麼久；來不及就先回「正在套用」，背景做完
 INTEL_WEEKDAY, INTEL_HOUR = 0, 9  # 每週一早上 9 點多寫週報
 DOOR_PATHS = 300  # 一個來源在真的入口要過的網址，最多記這麼多種
 JET_QUIET = {("UDP", 123)}  # Jetson 對時被擋是正常的（DNS 已經導到樹莓派），不通知
@@ -79,6 +82,15 @@ def import_old(data_dir: Path, shared: Path, wait: float = 120) -> bool:
     return True
 
 
+def _gave(extra: Any) -> list[str]:
+    """入口的一筆「拿假密碼回來用」→ 那幾把當初是給了哪些 IP。"""
+    try:
+        rows = json.loads(extra)["canary"] if isinstance(extra, str) else (extra or {}).get("canary") or []
+        return [str(ipaddress.ip_address(c["from"])) for c in rows[:20] if c.get("from")]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 class Core:
     def __init__(self, data_dir: Path, bridge: Bridge, geo_dir: Path, decoy_file: Path, router_key: str = "/keys/router", lure_dir: Path = Path("/lure")) -> None:
         self.dir = data_dir
@@ -109,6 +121,14 @@ class Core:
         self._maps: dict[int, tuple[float, dict[str, Any]]] = {}
         self._sums: dict[int, tuple[float, dict[str, Any]]] = {}  # 攻擊分析（attack_summary）：幾天的 → (什麼時候, 結果)
         self._src: tuple[float, dict[str, Any]] = (0.0, {})
+        self._gen = 0  # 封鎖清單、結案…每變一次加一：背景算到一半時變了，那一份就不要留
+        self._poke = asyncio.Event()  # 有變：背景馬上重新整理
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._todo: dict[str, int] = dict.fromkeys(self.fw.s.get("todo") or [], 0)  # 還沒套用到路由器的位址／網段 → 第幾次改的（重開還在）
+        self._seq = 0
+        self._fwl = asyncio.Lock()  # 改路由器的清單一次只做一件（整份更新、單筆封鎖）
+        self._worker: asyncio.Task[None] | None = None
+        self.apply_error: str | None = None
         self._sw: dict[str, Any] = {}  # 家庭中控上次給的安全巡查紀錄：它暫時連不上的時候先用這一份
         self._cnt = asyncio.Lock()  # 讀路由器「擋下幾次」一次只做一個
         self.nvd_gap = 7.0
@@ -146,13 +166,49 @@ class Core:
             raise RuntimeError((err.decode(errors="replace").strip().splitlines() or ["連不上路由器"])[-1])
         return out.decode(errors="replace")
 
-    async def _quick(self, cmd: str) -> None:
-        """馬上改路由器上的清單；失敗也沒關係：已經記下來，下次更新清單會帶上。"""
-        if self.router:
-            try:
-                await self.run_cmd(cmd)
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.info("路由器的封鎖清單等下次更新：%s", err)
+    async def _apply(self, net: str, wait: float | None = None) -> bool:
+        """把這一筆現在該有的樣子（封或不封）套用到路由器。最多等 wait 秒；還沒好就回 False，背景繼續做，連不上每分鐘再試。"""
+        if not self.router:
+            return False
+        self._seq += 1
+        self._todo[net] = self._seq
+        self._keep_todo()
+        self._start_apply()
+        await asyncio.wait({self._worker}, timeout=APPLY_WAIT if wait is None else wait)  # type: ignore[arg-type]
+        return net not in self._todo
+
+    def _keep_todo(self) -> None:
+        if (self.fw.s.get("todo") or []) != list(self._todo):
+            self.fw.s["todo"] = list(self._todo)
+            self.fw.save()
+
+    def _start_apply(self) -> None:
+        if self._worker is None or self._worker.done():
+            self._worker = asyncio.create_task(self._apply_all())
+
+    async def _apply_all(self) -> None:
+        """照「現在」的清單決定，不是照按的順序：封了又馬上解除，最後一定跟畫面一樣。"""
+        async with self._fwl:
+            while self._todo:
+                net, seq = next(iter(self._todo.items()))
+                attack = [ip for ip in self.ctx.get("attack") or [] if ip not in self.ours()]
+                try:
+                    _tw, block = await asyncio.to_thread(self.fw.lists, self.family(), attack)
+                    on = net in set(block)
+                    out = await self.run_cmd(routerfwmod.quick_net_cmd(net, on) + (f"; ipset -q test hc_block {net} && echo HC=1 || echo HC=0" if on else ""), timeout=15)
+                    if "HC=0" in out:
+                        raise RuntimeError("路由器沒有收下這一筆")
+                except Exception as err:  # noqa: BLE001
+                    self.apply_error = str(err)[:200]
+                    _LOGGER.warning("路由器還沒套用 %s，等一下再試：%s", net, err)
+                    return
+                self.apply_error = None
+                if self._todo.get(net) == seq:  # 做到一半又改了：再做一次
+                    del self._todo[net]
+                    self._keep_todo()
+
+    def pending(self, net: str | None) -> bool:
+        return bool(net) and net in self._todo
 
     # ---- 路由器防火牆 ----
     def fw_status(self) -> dict[str, Any]:
@@ -160,18 +216,22 @@ class Core:
         st = self.fw.status()
         hits = [{**h, "name": self._hit_name(h), "why": self.fw.which(h["dst"]) if h["what"] == "out" else None, "manual": self.fw.manual_of(h["dst"]) if h["what"] == "out" else None}
                 for h in st.get("hits") or []]
-        return {**st, "hits": hits, "n_tw": self.fw.s.get("n_tw"), "n_block": self.fw.s.get("n_block"), "n_attack": self.fw.s.get("n_attack")}
+        return {**st, "hits": hits, "pending": list(self._todo), "apply_error": self.apply_error if self._todo else None, "n_tw": self.fw.s.get("n_tw"), "n_block": self.fw.s.get("n_block"), "n_attack": self.fw.s.get("n_attack")}
 
     async def fw_push(self) -> None:
         if not self.router or self.fw.busy:
             return
         self.fw.busy = True
+        held = False
         try:
             now = time.time()
             await asyncio.to_thread(self.bridge.refresh, now, True)
             if not self.bridge.ctx_at:
                 raise RuntimeError("還不知道家人用過哪些 IP，先不更新（怕把家人擋在外面）")
             await asyncio.to_thread(self.fw.fetch, now)
+            await self._fwl.acquire()
+            held = True
+            todo = dict(self._todo)  # 這些都在這一份裡了
             attack = [ip for ip in self.ctx.get("attack") or [] if ip not in self.ours()]
             tw, block = await asyncio.to_thread(self.fw.lists, self.family(), attack)
             # 推清單會重建規則、擋下的累計數歸零：重建前先讀一次（不然上次讀到現在的會漏掉），重建後再讀一次當新的起點。
@@ -183,11 +243,17 @@ class Core:
                 at = time.time()
                 routerfwmod.count_read(self.fw.s, before, at)
                 routerfwmod.count_start(self.fw.s, after, at)
+            for net, seq in todo.items():
+                if self._todo.get(net) == seq:
+                    del self._todo[net]
+            self._keep_todo()
             self.fw.s.update(pushed_at=round(now), error=None, n_tw=len(tw), n_block=len(block), n_attack=len(attack))
         except Exception as err:  # noqa: BLE001
             self.fw.s["error"] = str(err)[:200]
             _LOGGER.warning("更新路由器防禦清單失敗：%s", err)
         finally:
+            if held:
+                self._fwl.release()
             self.fw.busy = False
             self.fw.save()
             self._stale()
@@ -200,34 +266,38 @@ class Core:
             if routerfwmod.count_read(self.fw.s, await self.run_cmd(routerfwmod.COUNT_CMD), now):
                 self.fw.save()
 
-    async def block(self, net: str, why: str) -> None:
+    async def block(self, net: str, why: str) -> bool:
+        """回傳路由器是不是已經套用了（False：記下來了，還在送）。"""
         net = routerfwmod.check_net(net, self.family(), self.ours())
         self.fw.manual_add(net, why or "自己加的", time.time())
-        self.note("封鎖", net=net, why=why)
+        await self.anote("封鎖", net=net, why=why)
         self._stale()
-        await self._quick(routerfwmod.quick_net_cmd(net, True))
+        return await self._apply(net)
 
     async def unblock_net(self, net: str) -> bool:
         if not self.fw.manual_del(net):
             return False
-        self.note("解除封鎖", net=net)
+        await self.anote("解除封鎖", net=net)
         self._stale()
-        await self._quick(routerfwmod.quick_net_cmd(net, False))
+        await self._apply(net)
         return True
 
     async def allow(self, ip: str, on: bool = True) -> None:
+        whole = str(ipaddress.ip_network(f"{ip}/24", strict=False))
+        if self.router and whole in (self.fw.s.get("nets24") or []) and not self.pending(whole):  # 整段是因為裡面有 3 個攻擊者才封的：少一個，整段可能要一起解開
+            self._seq += 1
+            self._todo[whole] = self._seq
         if not on:  # 收回「不要封」：它還在哪一份清單上，就馬上照那一份封回去
             if self.fw.allow_del(ip):
-                self.note("收回不要封", net=ip)
+                await self.anote("收回不要封", net=ip)
                 self._stale()
-                fn = self.blocked_fn()
-                if fn(ip):
-                    await self._quick(routerfwmod.quick_cmd(ip, True))
+                if (await asyncio.to_thread(self.blocked_fn))(ip):
+                    await self._apply(ip)
             return
         self.fw.ai_del(ip, time.time())
-        self.note("不要封", net=ip)
+        await self.anote("不要封", net=ip)
         self._stale()
-        await self._quick(routerfwmod.quick_cmd(ip, False))
+        await self._apply(ip)
 
     async def ai_block(self, ip: str, why: str) -> dict[str, Any] | None:
         """家庭中控的 Claude 判定是真的攻擊：封 30 天。家人用過的、家裡自己的、公共 DNS 不封。"""
@@ -235,9 +305,9 @@ class Core:
         await asyncio.to_thread(self.bridge.refresh, now, True)
         if not self.router or not routerfwmod.can_block(ip, self.family(), self.ours()) or not self.fw.ai_add(ip, why, now):
             return None
-        self.note("Claude 判定後自動封鎖", net=ip, why=why)
+        await self.anote("Claude 判定後自動封鎖", net=ip, why=why)
         self._stale()
-        await self._quick(routerfwmod.quick_cmd(ip, True))
+        await self._apply(ip, 15)
         _LOGGER.info("Claude 判定是真的攻擊，路由器封鎖 %s（%s）", ip, why)
         return {"ip": ip, "t": round(now), "days": routerfwmod.AI_DAYS}
 
@@ -361,7 +431,7 @@ class Core:
     async def run_drill(self, now: float) -> dict[str, Any]:
         r = await self.drill.run(self, now)
         bad = [x["label"] for x in r["rows"] if x["ok"] is False]
-        self.note("演習", ok=not bad, bad=bad)
+        await self.anote("演習", ok=not bad, bad=bad)
         if bad:
             await asyncio.to_thread(self.bridge.notify, "演習有沒過的", f"{'、'.join(bad)}。到資安中心「練習」看是哪裡。", "high", "drill")
         return r
@@ -369,16 +439,19 @@ class Core:
     def close_story(self, m: dict[str, Any], on: bool, now: float) -> None:
         """整件結案（或重新打開）。結案時，別的頁面上同一件事也一起記成處理好了。"""
         self.story.close(m, on, now)
-        self._stale()
         if m["side"] == "in" and on:
             names = {m["who"], *(k for k, v in self.machines.alias().items() if v == m["who"])}  # 同一台在家庭中控的名字
             self.machines.ack_range(m["who"], m["t"], m["last"])
             self.habits.ack_range(names, m["t"], m["last"])
+        self._stale()  # 全部記好了才重新整理，不然會整理到只記了一半的
 
     # ---- 事件（串起來看）----
     def _stale(self) -> None:
-        """封鎖清單、結案有變：下次看的時候馬上重新整理（不等快取過期，不然剛按完「封鎖」畫面還說沒封）。"""
+        """封鎖清單、結案有變：下次看的時候馬上重新整理（不等快取過期，不然剛按完「封鎖」畫面還說沒封）。背景也馬上重算一次。"""
+        self._gen += 1
         self._src, self._story, self._sums = (0.0, {}), (0.0, []), {}
+        if self._loop and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._poke.set)
 
     def pi_ips(self) -> set[str]:
         return {ip for ip, n in (self.ctx.get("ips") or {}).items() if n == "樹莓派自己"}
@@ -457,11 +530,17 @@ class Core:
         for ip, a in acts.items():
             if ip in knock:
                 a["knocks"] = knock[ip]["ports"]
-                days[ip] |= {int((time.mktime(time.strptime(d, "%Y-%m-%d")) + 8 * 3600) // 86400) for d in knock[ip]["days"]}
+                days[ip] = days.get(ip, set()) | {int((time.mktime(time.strptime(d, "%Y-%m-%d")) + 8 * 3600) // 86400) for d in knock[ip]["days"]}
+        if keys := sorted({k for a in acts.values() for k in a["used"]}):  # 假密碼可能是更早以前給的：從留著的全部紀錄找是給了誰
+            with self.intel._lock:
+                gave = self.intel.db.execute(f"SELECT DISTINCT ip, body FROM decoy WHERE kind = 'bait' AND body IN ({','.join('?' * len(keys[:500]))})", keys[:500]).fetchall()
+            for ip, k in gave:
+                if ip not in skip:
+                    acts.setdefault(ip, tactics.empty())["given"].add(k)
         self._fresh_geo()
         research = {ip for ip in acts if attacker.source_tag(self.asn.lookup(ip)) == "research"}  # 照 IP 登記的單位（Censys、Shodan、Shadowserver…），不是照它自己怎麼說
         got = {"acts": acts, "an": {ip: tactics.analyze(a) for ip, a in acts.items()}, "actor": attacker.label(evs), "days": days, "research": research, "tools": tools, "last": last, "knock": knock}
-        self._ans[n_days] = (now, got, self.keep)  # 誘餌 5 分鐘才讀一次新的，不用更常重算
+        self._ans[n_days] = (now, got, self.keep_of(n_days))  # 誘餌 5 分鐘才讀一次新的，不用更常重算
         return got
 
     def tell_new24(self) -> None:
@@ -516,8 +595,9 @@ class Core:
         hit = None if fresh else self._sums.get(n_days)
         if hit and 0 <= now - hit[0] < min(self.keep, STORY_KEEP):
             return hit[1]
-        got = self._attack_summary(now, n_days)
-        self._sums[n_days] = (now, got)
+        gen, got = self._gen, self._attack_summary(now, n_days)
+        if gen == self._gen:
+            self._sums[n_days] = (now, got)
         return got
 
     def _attack_summary(self, now: float, n_days: int) -> dict[str, Any]:
@@ -586,7 +666,7 @@ class Core:
         manual = self.fw.manual_of(ip)
         return {"kind": "ip", "ip": ip, "manual": manual,  # 你自己封鎖的那一筆（整段的話是那一段）：面板上可以直接解除
                 "country": COUNTRY.get(geo.get("country"), geo.get("country")), "city": geo.get("city"), "org": org.get("org"),
-                "tags": [routerfwmod.FEEDS[k][1] if k in routerfwmod.FEEDS else "Claude 判定" for k in self._tags()(ip)], "blocked": src["blocked"](ip),
+                "tags": [routerfwmod.FEEDS[k][1] if k in routerfwmod.FEEDS else "Claude 判定" for k in self._tags()(ip)], "blocked": src["blocked"](ip), "pending": self.pending(ip) or self.pending(manual),
                 "can_block": can and seen, "block_note": "它只敲過路由器的門，沒有真的連上來。敲門的來源位址可以假造，所以這裡不提供封鎖。" if can and not seen else None,
                 "actor": base["actor"].get(ip), "days": len(src["days"].get(ip) or ()),
                 "last": src["last"].get(ip), "research": ip in base["research"], "tool": ip in base["tools"],
@@ -645,7 +725,7 @@ class Core:
         """事件要用的全部材料。留 90 秒、背景每分鐘重讀（點 IP、點裝置的面板共用這一份，不用每點一次重讀一次）；fresh：現在就重讀。"""
         if not fresh and self._src[1] and 0 <= now - self._src[0] < min(self.keep, STORY_KEEP):
             return self._src[1]
-        since = now - storymod.DAYS * 86400
+        gen, since = self._gen, now - storymod.DAYS * 86400
         base = self.analysis(now)
         knock = base["knock"]
         door: dict[str, dict[str, Any]] = {}
@@ -662,6 +742,8 @@ class Core:
             d["first"], d["last"] = min(d["first"], r["t"]), max(d["last"], r["t"])
             d["kinds"][r["kind"]] += 1
             d["days"].add(int((r["t"] + 8 * 3600) // 86400))
+            if r["kind"] == "canary":
+                d.setdefault("from", set()).update(ip for ip in _gave(r.get("extra")) if ip not in skip and ip != r["ip"])
             if r.get("path") and len(d["paths"]) < DOOR_PATHS and r["path"] not in d["paths"]:  # 每一種網址都要看：只看前幾種的話，先丟幾個普通的網址就能把後面的攻擊藏起來
                 d["paths"].append(r["path"])
         inside: list[tuple[str, dict[str, Any]]] = []
@@ -671,7 +753,7 @@ class Core:
             sign = "lure_login" if d["logins"] else "lure_scan" if len(d["ports"]) >= MANY_PORTS else "lure_touch"
             inside.append((d["name"], st(d["first"], "家裡的誘餌", what, "high" if d["logins"] or len(d["ports"]) >= MANY_PORTS else "mid", done=d["quiet"] and not d["logins"], end=d["last"], sign=sign)))
         names_ip, me = self.ctx.get("ips") or {}, self.pi_ips() | ({MY_IP} if MY_IP else set())
-        for ip, d in (self.intel.s.get("lan") or {}).items():  # 家裡的裝置去碰樹莓派上給外面攻擊者的誘餌：正常的裝置不會連那幾個埠
+        for ip, d in list((self.intel.s.get("lan") or {}).items()):  # 家裡的裝置去碰樹莓派上給外面攻擊者的誘餌：正常的裝置不會連那幾個埠
             if ip in me or d["last"] < since:
                 continue
             did = "、".join(x for x in (f"猜了 {d['logins']} 次密碼" if d["logins"] else "", f"進到誘餌裡面 {d['shells']} 次" if d["shells"] else "", f"打了 {d['cmds']} 個指令" if d["cmds"] else "",
@@ -706,18 +788,29 @@ class Core:
             acts[ip] = {**(acts.get(ip) or {**tactics.empty(), "knocks": (knock.get(ip) or {}).get("ports", 0)}), "door": d["kinds"], "door_paths": d["paths"]}
             an[ip] = tactics.analyze(acts[ip])
             last[ip], days[ip] = max(last.get(ip, 0), d["last"]), (days.get(ip) or set()) | d["days"]
-        self._src = (now, {"alias": self.machines.alias(), "findings": [*(sw.get("findings") or []), *(sw.get("background") or [])],
+        for ip, d in door.items():  # 誘餌的假密碼被拿到真的入口用：把當初拿到它的那個來源連起來（換了 IP 也看得出是同一夥）
+            for g in d.get("from") or ():
+                for who in (ip, g):
+                    a = acts.get(who) or tactics.empty()
+                    acts[who] = {**a, "given": a["given"] | {f"from:{g}"}}
+                an.setdefault(g, tactics.analyze(acts[g]))
+        got = (now, {"alias": self.machines.alias(), "findings": [*(sw.get("findings") or []), *(sw.get("background") or [])],
                            "decoy": {ip: d for ip, d in self._decoy_by_ip(since).items() if ip not in skip}, "door": door,
                            "knock": knock, "blocks": blocks, "inside": inside, "links": self.story.s["links"],
                            "acts": acts, "an": an, "actor": base["actor"], "days": days, "last": last, "research": base["research"], "tools": base["tools"], "blocked": self.blocked_fn(),
                            "own": self.own_gear(), "weak": self.weak_spots(now),
                            "names": sorted({d["name"] for d in self.ctx.get("devs") or [] if d.get("name")}, key=len, reverse=True)})
-        return self._src[1]
+        if gen == self._gen:  # 整理到一半有人結案、封鎖：這一份已經舊了，不要留著
+            self._src = got
+        return got[1]
 
     def stories(self, now: float | None = None, fresh: bool = False) -> list[dict[str, Any]]:
         now = now or time.time()
         if fresh or not 0 <= now - self._story[0] <= STORY_KEEP:
-            self._story = (now, storymod.build(self.story_sources(now, fresh), self.story.s["closed"], now))
+            gen, got = self._gen, storymod.build(self.story_sources(now, fresh), self.story.s["closed"], now)
+            if gen != self._gen:
+                return got
+            self._story = (now, got)
         return self._story[1]
 
     def explain_decoy(self, now: float) -> int:
@@ -806,6 +899,10 @@ class Core:
     def note(self, what: str, **kw: Any) -> None:
         """資安中心自己做的事（封鎖、解除、設定）也收進保險箱。"""
         self.vault.add([{"src": "資安中心", "t": round(time.time()), "what": what, **kw}])
+
+    async def anote(self, what: str, **kw: Any) -> None:
+        """寫資料庫可能要等（正在驗封條、複製）：放到別的執行緒，不擋其他人。"""
+        await asyncio.to_thread(self.note, what, **kw)
 
     def vault_collect(self) -> int:
         """新的紀錄收進保險箱：家庭中控的入口紀錄和安全巡查、誘餌裡有動作的。"""
@@ -899,12 +996,15 @@ class Core:
         if time.time() - self._geo_at > 86400:
             self.geo, self.asn, self._geo_at = Geo(self.geo_dir), Asn(self.geo_dir), time.time()
 
+    def keep_of(self, days: float) -> float:
+        return max(self.keep, LONG_KEEP) if self.keep and days > storymod.DAYS else self.keep
+
     def stats(self, days: float, now: float | None = None, fresh: bool = False) -> dict[str, Any]:
         """一段時間的統計。「到現在為止」的（now 沒給）留 keep 秒：算一次要一到三秒，每開一次畫面就重算太慢。
         拿到的人不要改它（週報用的是另外給 now 算的那一份）。"""
         live, now = now is None, now or time.time()
         hit = self._stats.get(days) if live and not fresh else None
-        if hit and 0 <= now - hit[0] < self.keep:
+        if hit and 0 <= now - hit[0] < self.keep_of(days):
             return hit[1]
         self._fresh_geo()
         got = self.intel.stats(now - days * 86400, now, self.geo.lookup, self.asn.lookup, self._tags(), self.skip())
@@ -915,7 +1015,7 @@ class Core:
     def map(self, days: int, fresh: bool = False) -> dict[str, Any]:
         now = time.time()
         hit = None if fresh else self._maps.get(days)
-        if hit and 0 <= now - hit[0] < self.keep:
+        if hit and 0 <= now - hit[0] < self.keep_of(days):
             return hit[1]
         self._fresh_geo()
         ready = self.geo.ready
@@ -927,26 +1027,29 @@ class Core:
 
     def warm(self, now: float) -> None:
         """每分鐘：把畫面一打開就會問的東西先算好，快過期的重算。這樣打開的人拿到的都是現成的，不用等。
-        事件每分鐘重讀；統計每 keep 秒；地圖只重算有人看過的那幾種天數。"""
-        soon = max(0.0, self.keep - 90)  # 下一次來之前會過期的，現在就重算
-        for d in {storymod.DAYS, *WARM_DAYS}:  # 先算這個：下面的事件、攻擊分析都用它
-            if now - (self._ans.get(d) or (0.0,))[0] >= soon:
-                self.analysis(now, d, fresh=True)
-        try:
-            self.stories(now, fresh=True)
-        except (BridgeError, ValueError) as err:
-            _LOGGER.info("預先整理事件：%s", err)
-        for d in WARM_DAYS:
-            if now - self._stats.get(d, (0.0,))[0] >= soon:
-                self.stats(d, fresh=True)
-        for d in {storymod.DAYS, *WARM_DAYS, *self._sums}:  # 總覽的精簡卡看 14 天；攻擊情報看過哪幾種天數就顧哪幾種
+        事件每分鐘重讀；統計每 keep 秒（長的 LONG_KEEP）。一項算不出來不影響其他的。"""
+        def soon(at: float, d: float) -> bool:  # 下一次來之前會過期的，現在就重算
+            return now - at >= max(0.0, self.keep_of(d) - 90)
+
+        def do(what: str, fn: Callable[[], Any]) -> None:
             try:
-                self.attack_summary(now, d, fresh=True)
-            except (BridgeError, ValueError) as err:
-                _LOGGER.info("預先整理攻擊分析：%s", err)
-        for d in list(self._maps):
-            if now - self._maps[d][0] >= soon:
-                self.map(d, fresh=True)
+                fn()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.info("預先整理%s：%s", what, err)
+        order = sorted({storymod.DAYS, *WARM_DAYS})
+        if soon((self._ans.get(storymod.DAYS) or (0.0,))[0], storymod.DAYS):  # 先算這個：下面的事件、攻擊分析都用它
+            do("分析", lambda: self.analysis(now, fresh=True))
+        do("事件", lambda: self.stories(now, fresh=True))
+        for d in order:
+            if soon((self._ans.get(d) or (0.0,))[0], d):
+                do("分析", lambda d=d: self.analysis(now, d, fresh=True))
+            do("攻擊分析", lambda d=d: self.attack_summary(now, d, fresh=True))
+        for d in WARM_DAYS:
+            if soon(self._stats.get(d, (0.0,))[0], d):
+                do("統計", lambda d=d: self.stats(d, fresh=True))
+        for d in sorted({*WARM_DAYS, *self._maps}):
+            if soon(self._maps.get(d, (0.0,))[0], d):
+                do("地圖", lambda d=d: self.map(d, fresh=True))
 
     def _secrets(self) -> dict[str, Any]:
         try:
@@ -1021,7 +1124,7 @@ class Core:
         who = {w["type"]: w["ips"] for w in st["who"]}
         last = s["analyses"][0] if s["analyses"] else None
         parts = [
-            {"key": "decoy", "label": "誘餌", "ok": s["decoy_live"], "text": f"24 小時內 {st['decoy_ips']:,} 個 IP 碰過" if s["decoy_live"] else "24 小時沒有紀錄：可能停了"},
+            {"key": "decoy", "label": "誘餌", "ok": s["decoy_live"], "text": f"24 小時內 {st['decoy_ips']:,} 個 IP 碰過" if s["decoy_live"] else "超過 2 小時沒有新紀錄：可能停了"},
             {"key": "knock", "label": "敲門紀錄", "ok": bool(s["knock_at"]) and now - s["knock_at"] < 2 * 3600, "text": f"24 小時內 {st['knock_ips']:,} 個 IP 敲過路由器", "at": s["knock_at"]},
             {"key": "fw", "label": "路由器封鎖清單", "ok": not fw["error"] and bool(fw["pushed_at"]) and now - fw["pushed_at"] < 2 * FW_EVERY,
              "text": fw["error"] or f"{fw['n_block'] or 0:,} 筆", "at": fw["pushed_at"]},
@@ -1052,7 +1155,7 @@ class Core:
         todo = [i for i in self.kev.status(now)["gear"] if i["model"] and not i["done"]]
         if todo:
             alerts.insert(0, {"tab": "inside", "need": "do", "text": f"你家的 {todo[0]['model']} 有正在被攻擊的漏洞"})
-        if va["alarm"] and now - va["alarm"]["t"] < 7 * 86400:
+        if va["alarm"] and not va["alarm"].get("seen") and now - va["alarm"]["t"] < 7 * 86400:
             alerts.insert(0, {"tab": "vault", "need": "do", "text": f"NAS 上的證據被動過：{va['alarm']['name']}"})
         try:
             todo = [m for m in self.stories(now) if m["open"]]
@@ -1110,7 +1213,8 @@ class Core:
         if self.router:
             await step("整段封鎖", 60, lambda: asyncio.to_thread(self.tell_new24))
         await step("誘餌", 300, lambda: asyncio.to_thread(self.intel.ingest_decoy))
-        await step("預先整理", 60, lambda: asyncio.to_thread(self.warm, now))
+        if self._todo and self.router:  # 剛剛路由器連不上的，再試一次
+            self._start_apply()
         if self.router:
             await step("擋下的連線", 60, lambda: self.fw_watch_once(now))
             await step("擋下幾次", 600, lambda: self.fw_count(now))
@@ -1140,11 +1244,26 @@ class Core:
 
     async def loop(self) -> None:
         at: dict[str, float] = {}
-        inside = asyncio.create_task(self.inside_loop())
+        side = [asyncio.create_task(self.inside_loop()), asyncio.create_task(self.warm_loop())]
         try:
             await self._ticks(at)
         finally:
-            inside.cancel()
+            for t in side:
+                t.cancel()
+
+    async def warm_loop(self) -> None:
+        """自己一條：上面的排程裡有要等很久的（路由器、NAS、Claude），不能讓畫面的資料跟著等。"""
+        self._loop = asyncio.get_running_loop()
+        await asyncio.sleep(6)
+        while True:
+            self._poke.clear()
+            try:
+                await asyncio.to_thread(self.warm, time.time())
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("預先整理失敗：%s", err)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._poke.wait(), 60)
+            await asyncio.sleep(0.3)  # 連按好幾下：併成一次
 
     async def _ticks(self, at: dict[str, float]) -> None:
         await asyncio.sleep(5)

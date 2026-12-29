@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
-import { Download, FileSearch } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Download, FileSearch, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { SCard } from "@/components/settings-rows";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { Ip } from "@/sec/entity";
-import { More, Wait, WhatIs } from "@/components/sec-ui";
+import { LoadFail, More, Wait, WhatIs } from "@/components/sec-ui";
 import { EVIDENCE_KIND as KIND, whenFull as when } from "@/lib/sec-kinds";
 
 // 安全頁：證據（後端 plughub/evidence.py）。外面每一筆連線永久存在 evidence.db，可以依 IP、日期查，下載 CSV 報案用
@@ -22,6 +23,8 @@ export function EvidenceView() {
   const [to, setTo] = useState("");
   const [d, setD] = useState<Data | null>(null);
   const [asked, setAsked] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(false);
   const qs = useCallback(() => {
     const p = new URLSearchParams();
     if (ip.trim()) p.set("ip", ip.trim());
@@ -29,7 +32,19 @@ export function EvidenceView() {
     if (to) p.set("to", to);
     return p.toString();
   }, [ip, from, to]);
-  const load = useCallback(() => api<Data>("GET", `/api/evidence?${qs()}`).then(setD).catch(() => {}), [qs]);
+  const seq = useRef(0);
+  const load = useCallback(async () => {
+    const my = ++seq.current;
+    setBusy(true);
+    try {
+      const r = await api<Data>("GET", `/api/evidence?${qs()}`);
+      if (my === seq.current) { setD(r); setErr(false); }
+    } catch (e) {
+      if (my === seq.current) { setErr(true); toast.error("沒有查到", { description: (e as Error).message }); }
+    } finally {
+      if (my === seq.current) setBusy(false);
+    }
+  }, [qs]);
   useEffect(() => {
     void load();
     // 第一次載入、或已經在這一頁時別的地方要求查某個 IP；其他時候按「查」才重查
@@ -47,7 +62,7 @@ export function EvidenceView() {
     window.addEventListener("evidence-ip", on);
     return () => window.removeEventListener("evidence-ip", on);
   }, []);
-  if (!d) return <Wait className="h-24" />;
+  if (!d) return err ? <LoadFail retry={() => { void load(); }} /> : <Wait className="h-24" />;
 
   return (
     <SCard icon={FileSearch} title="證據（每一筆都留著）">
@@ -65,7 +80,7 @@ export function EvidenceView() {
           <label className="grid gap-1 text-xs text-muted-foreground">到
             <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
-          <Button type="submit" variant="outline">查</Button>
+          <Button type="submit" variant="outline" disabled={busy}>{busy && <Loader2 className="animate-spin" />}查</Button>
           <Button asChild variant="outline">
             <a href={`/api/evidence.csv?${qs()}`} download="evidence.csv"><Download />CSV</a>
           </Button>

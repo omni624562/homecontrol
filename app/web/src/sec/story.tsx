@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { More, WhatIs } from "@/components/sec-ui";
+import { LoadFail, More, Stale, WhatIs } from "@/components/sec-ui";
 import { GuardAi } from "@/components/guard-rows";
 import { banCount, decideCount, GuardAsk, GuardBans, useGuard } from "@/components/guard-stats";
 import { SecEvents } from "@/components/sec-events";
 import { SecWatchSettings } from "@/components/sec-watch";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { Card, Fold } from "@/sec/card";
 import { Dev, Ip, NEED, RiskChip, Stages, TechList, Why, type Need, type Risk, type Tech } from "@/sec/entity";
@@ -108,29 +109,22 @@ function useFocus() {
 }
 
 export function StoryView() {
-  const [d, setD] = useState<{ stories: Incident[]; days: number } | null>(null);
-  const [err, setErr] = useState(false);
+  const { d, set, err, retry } = useLoad<{ stories: Incident[]; days: number }>("/api/stories", 60000);
   const [busy, setBusy] = useState(false);
   const focus = useFocus();
   const guard = useGuard(30);
-  const load = useCallback(() => api<{ stories: Incident[]; days: number }>("GET", "/api/stories").then((r) => { setD(r); setErr(false); }).catch(() => setErr(true)), []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 60000);
-    return () => clearInterval(t);
-  }, [load]);
   const ready = !!d;
   useEffect(() => {
     if (ready && focus) setTimeout(() => document.getElementById(`s-${focus}`)?.scrollIntoView({ block: "start" }), 80);
   }, [ready, focus]);
-  if (!d) return err ? <p className="text-muted-foreground">讀不到資料，等一下會再試。</p> : <div className="h-48 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return err ? <LoadFail retry={retry} /> : <div className="h-48 animate-pulse rounded-xl bg-muted" />;
 
   const run = async (f: () => Promise<unknown>, ok: string) => {
     setBusy(true);
     try {
       await f();
-      await load();
       toast.success(ok);
+      set(await api<{ stories: Incident[]; days: number }>("GET", "/api/stories"));
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
     } finally {
@@ -164,6 +158,7 @@ export function StoryView() {
 
   return (
     <div className="space-y-5">
+      <Stale err={err} retry={retry} />
       {asks + todo.length > 0 && (
         <Card title={NEED.do} note={`${asks + todo.length} 件`}>
           <ul className="divide-y"><GuardAsk g={guard} />{todo.map(full)}</ul>
@@ -174,7 +169,8 @@ export function StoryView() {
           <ul className="divide-y">{look.map(full)}<GuardBans g={guard} /></ul>
         </Card>
       )}
-      {asks + todo.length + look.length + bans === 0 && (
+      {asks + todo.length + look.length + bans === 0 && !guard.s && <p className="rounded-xl border bg-card px-4 py-4 text-sm text-muted-foreground sm:px-5">{guard.err ? <>誰敲過家裡的 App 還沒讀到，所以不能說沒事。<button type="button" className="tap ml-1 text-primary hover:underline" onClick={() => { void guard.load(); }}>再試一次</button></> : "正在看有沒有事…"}</p>}
+      {asks + todo.length + look.length + bans === 0 && guard.s && (
         <p className="flex items-center gap-2 rounded-xl border border-emerald-600/40 bg-emerald-50 px-4 py-4 font-semibold sm:px-5 dark:bg-emerald-500/10"><ShieldCheck className="size-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />沒有{NEED.do}的事件</p>
       )}
       <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0">

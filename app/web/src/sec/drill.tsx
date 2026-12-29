@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronRight, Loader2, Minus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Wait, WhatIs } from "@/components/sec-ui";
+import { LoadFail, Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { Card } from "@/sec/card";
 import { LESSONS, type Facts, type Lesson } from "@/sec/lessons";
@@ -42,11 +43,13 @@ function Study({ l, facts, done, onDone }: { l: Lesson; facts: Facts; done: bool
 }
 
 export function DrillView() {
-  const [d, setD] = useState<Data | null>(null);
+  const { d, set: setD, err, retry } = useLoad<Data>("/api/drill");
   const [busy, setBusy] = useState(false);
-  const [cur, setCur] = useState<string | null>(null);  // 答對之後留在同一課，不要馬上跳走
-  useEffect(() => { api<Data>("GET", "/api/drill").then((r) => { setD(r); setCur((LESSONS.find((l) => !r.lessons[l.id]) || LESSONS[0]).id); }).catch(() => {}); }, []);
-  if (!d) return <Wait className="h-48" />;
+  const [pick, setCur] = useState<string | null>(null);
+  const first = useRef<string | null>(null);  // 答對之後留在同一課，不要馬上跳走
+  if (!d) return err ? <LoadFail retry={retry} /> : <Wait className="h-48" />;
+  first.current ??= (LESSONS.find((l) => !d.lessons[l.id]) || LESSONS[0]).id;
+  const cur = pick ?? first.current;
   const post = async (path: string, body: object, ok?: string) => {
     setBusy(true);
     try {

@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { More, Wait, WhatIs } from "@/components/sec-ui";
+import { LoadFail, More, Stale, Wait, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { AttackFail, AttackSteps, useAnalysis } from "@/sec/attack";
 import { Fold } from "@/sec/card";
@@ -144,17 +145,20 @@ function WhoBox({ who }: { who: Who[] }) {
 }
 
 export function IntelView() {
-  const [d, setD] = useState<Intel | null>(null);
   const [days, setDays] = useState(7);
+  const { d: got, set, err, retry: again } = useLoad<Intel>(`/api/intel?days=${days}`, 300000);
+  const keep = useRef<Intel | null>(null);  // 換天數、還在讀的時候：先留著原本那一份，淡一點，寫明是幾天的
+  if (got) keep.current = got;
+  const d = got ?? keep.current;
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState("");
-  useEffect(() => { api<Intel>("GET", `/api/intel?days=${days}`).then(setD).catch(() => {}); }, [days]);
-  const { d: a, err: aerr, retry } = useAnalysis(days);
-  if (!d) return <Wait className="h-32" />;
+  const { d: a0, err: aerr, retry } = useAnalysis(days);
+  const a = a0?.days === days ? a0 : null;
+  if (!d) return err ? <LoadFail retry={again} /> : <Wait className="h-32" />;
   const run = async (fn: () => Promise<Intel>, ok: string) => {
     setBusy(true);
     try {
-      setD(await fn());
+      set(await fn());
       toast.success(ok);
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
@@ -164,18 +168,20 @@ export function IntelView() {
   };
   const s = d.stats;
   const rep = d.reports[0];
-  const span = days === 1 ? "24 小時" : `${days} 天`;
+  const span = d.stats && (d.days ?? days) === 1 ? "24 小時" : `${d.days ?? days} 天`;
   const step = (n: number) => a?.funnel.find((f) => f.stage === n)?.ips ?? null;
+  const sure = !!a;  // 有沒有要處理的還沒讀到：先不要說「不用處理」
   const real = step(6), kept = step(4), todo = a?.todo ?? 0;
   const notable = d.analyses[0]?.items.filter((i) => i.severity !== "info").length ?? 0;
   const svc = Object.entries(s.services).map(([k, n]) => `${SVC[k] || k} ${n.toLocaleString()} 次`).join("・") || "還沒有人碰";
   return (
-    <div className="space-y-5">
+    <div className={cn("space-y-5", !got && !err && "opacity-60 transition-opacity delay-150")} aria-busy={!got}>
+      <Stale err={err} retry={again} />
       {/* 結論：先講有沒有事；整頁唯一的時間切換也在這裡 */}
-      <section className={cn("flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border px-4 py-4 sm:px-5", todo ? "border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10" : "border-emerald-200 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10")}>
+      <section className={cn("flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border px-4 py-4 sm:px-5", !sure ? "bg-card" : todo ? "border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10" : "border-emerald-200 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10")}>
         <div className="min-w-0 flex-1 basis-64">
-          <NeedChip need={todo ? "do" : "none"} />
-          <h2 className="mt-1.5 text-xl font-bold leading-snug sm:text-2xl">{todo ? `有 ${todo} 件外面來的事在等你回答。` : `這 ${span}沒有看到有人進到你家。`}</h2>
+          {sure && <NeedChip need={todo ? "do" : "none"} />}
+          <h2 className="mt-1.5 text-xl font-bold leading-snug sm:text-2xl">{!sure ? (aerr ? "現在讀不到有沒有要處理的。" : "正在看有沒有事…") : todo ? `有 ${todo} 件外面來的事在等你回答。` : `這 ${span}沒有看到有人進到你家。`}</h2>
           <p className="mt-0.5 text-sm sm:text-base">{todo ? <a href="#story" className="text-primary hover:underline">到「事件」看是什麼</a> : `來過的 ${s.ips.toLocaleString()} 個位址，都停在門外或誘餌裡。`}</p>
         </div>
         <div className="flex shrink-0 gap-2" role="group" aria-label="整頁看多久">
@@ -232,7 +238,7 @@ export function IntelView() {
         ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">每週一早上 Claude 會整理一份，放在這裡（不推播）。</p>}
         <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">
           <span className="min-w-0 flex-1">{d.reports.length > 1 ? `以前的 ${d.reports.length - 1} 份在下面` : "每週一 9 點多寫"}</span>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Intel>("POST", "/api/intel/report"), "週報寫好了")}>現在寫一份</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Intel>("POST", `/api/intel/report?days=${days}`), "週報寫好了")}>現在寫一份</Button>
         </div>
         {d.reports.length > 1 && (
           <details className="border-t px-4 py-3 text-sm sm:px-5">
@@ -270,7 +276,7 @@ export function IntelView() {
         ) : <p className="px-4 py-3 text-sm text-muted-foreground sm:px-5">誘餌有新東西時，Claude 每 3 小時看一次（沒有新東西就不問，不花錢）。衝著家裡有的設備才會推播。</p>}
         <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3 text-sm text-muted-foreground sm:px-5">
           <span className="min-w-0 flex-1">上次看：{when(d.ai_at)}</span>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Intel>("POST", "/api/intel/analyze"), "看完了")}>現在看</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api<Intel>("POST", `/api/intel/analyze?days=${days}`), "看完了")}>現在看</Button>
         </div>
       </Box>
 

@@ -96,9 +96,15 @@ class Vault:
 
     def verify(self) -> dict[str, Any]:
         """從頭算一次封條，看樹莓派上的紀錄有沒有被改過。"""
-        with self.lock:
-            prev, n, bad = self._kv("base", ZERO), self._kv("base_id", 0), None
-            for i, row, seal in self.db.execute("SELECT id, row, seal FROM rec ORDER BY id"):
+        prev, n, bad, more = ZERO, -1, None, True
+        while more and bad is None:  # 一次 2000 筆：全部一口氣算的話，這幾秒誰要寫紀錄（按封鎖）都得等
+            with self.lock:
+                base = self._kv("base_id", 0)
+                if base > n:  # 剛開始，或算到一半舊的被清掉了
+                    prev, n = self._kv("base", ZERO), base
+                rows = self.db.execute("SELECT id, row, seal FROM rec WHERE id > ? ORDER BY id LIMIT 2000", (n,)).fetchall()
+            more = bool(rows)
+            for i, row, seal in rows:
                 if i != n + 1 or not hmac.compare_digest(self._seal(prev, i, row), seal):
                     bad = i
                     break

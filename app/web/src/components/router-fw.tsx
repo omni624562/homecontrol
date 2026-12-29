@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { LoadFail, WhatIs } from "@/components/sec-ui";
+import { LoadFail, Stale, WhatIs } from "@/components/sec-ui";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { Dev, Ip } from "@/sec/entity";
 
 // 資安中心 →「自動防禦」：路由器上自動擋的東西（App 每 6 小時更新清單；Claude 判定是真的攻擊會馬上加）
@@ -14,7 +15,7 @@ interface Fw {
   n_tw?: number | null; n_block?: number | null; n_attack?: number | null;
   ai_block: { ip: string; t: number; why: string }[]; ai_allow: string[]; manual?: { net: string; t: number; why: string }[];
   feeds?: Record<string, { n: number; at: number | null; label: string }>; nets24?: string[];
-  hits?: Hit[];
+  hits?: Hit[]; pending?: string[]; apply_error?: string | null;
 }
 const when = (t?: number | null) => {
   if (!t) return "還沒有";
@@ -26,11 +27,14 @@ const HEAD = "px-4 py-3 font-semibold sm:px-5";
 const NOTE = "ml-2 text-sm font-normal text-muted-foreground";
 
 export function RouterFw() {
-  const [d, setD] = useState<Fw | null>(null);
-  const [err, setErr] = useState(false);
+  const { d, set, err, retry } = useLoad<Fw>("/api/routerfw", 60000);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => { setErr(false); api<Fw>("GET", "/api/routerfw").then(setD).catch(() => setErr(true)); }, []);
-  useEffect(() => { load(); }, [load]);
+  const waiting = d?.pending?.length ?? 0;
+  useEffect(() => {  // 還在送到路由器的：好了就更新
+    if (!waiting) return;
+    const t = setInterval(retry, 3000);
+    return () => clearInterval(t);
+  }, [waiting, retry]);
   // 同一台、連同一個地方的，合成一列（同一件事被擋 4 次，不要畫成 4 列、4 顆按鈕）
   const groups = useMemo(() => {
     const m = new Map<string, { h: Hit; n: number; t: number }>();
@@ -41,13 +45,14 @@ export function RouterFw() {
     }
     return [...m.values()].sort((a, b) => b.t - a.t);
   }, [d]);
-  if (!d) return err ? <LoadFail retry={load} /> : <div className="h-32 animate-pulse rounded-xl bg-muted" />;
+  if (!d) return err ? <LoadFail retry={retry} /> : <div className="h-32 animate-pulse rounded-xl bg-muted" />;
   // 做完之後可以馬上改回來的，通知上給一顆「復原」
   const run = async (fn: () => Promise<Fw>, ok: string, undo?: () => void) => {
     setBusy(true);
     try {
-      setD(await fn());
-      toast.success(ok, undo ? { action: { label: "復原", onClick: undo } } : undefined);
+      const r = await fn();
+      set(r);
+      toast.success(r.pending?.length ? "記下來了，正在送到路由器" : ok, undo ? { action: { label: "復原", onClick: undo } } : undefined);
     } catch (e) {
       toast.error("沒有成功", { description: (e as Error).message });
     } finally {
@@ -65,8 +70,10 @@ export function RouterFw() {
   ];
   return (
     <div className="grid items-start gap-5 lg:grid-cols-2 [&>*]:min-w-0">
+      {err && <div className="lg:col-span-2"><Stale err={err} retry={retry} /></div>}
       <div className="space-y-5">
         <div className="overflow-hidden rounded-xl border bg-card">
+          {waiting > 0 && <p className="bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:bg-sky-500/15 dark:text-sky-100 sm:px-5" role="status">{d.apply_error ? `路由器現在連不上（${d.apply_error}），每分鐘會再試：` : "正在送到路由器："}{d.pending!.slice(0, 5).join("、")}</p>}
           {d.error && <p className="bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-500/15 dark:text-amber-100 sm:px-5">上次更新路由器沒成功：{d.error}</p>}
           <ul className="divide-y">
             {rows.map(([label, hint, n]) => (

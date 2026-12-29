@@ -2,9 +2,10 @@ import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { GuardRows } from "@/components/guard-rows";
-import { More, WhatIs } from "@/components/sec-ui";
+import { LoadFail, More, WhatIs } from "@/components/sec-ui";
 import { SecScore, type Score } from "@/components/sec-score";
 import { api } from "@/lib/api";
+import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 import { Ip } from "@/sec/entity";
 
@@ -36,8 +37,9 @@ interface Daily { at?: number | null; unusual?: boolean | null; text?: string | 
 /** 敲家裡 App 的人（後端 plughub/guard.py）。背景會去查來源的單位，15 秒後再拿一次才分得出來。 */
 export function useGuard(days: number) {
   const [s, setS] = useState<GuardStats | null>(null);
+  const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => api<GuardStats>("GET", `/api/guard/stats?days=${days}`).then(setS).catch(() => {}), [days]);
+  const load = useCallback(() => api<GuardStats>("GET", `/api/guard/stats?days=${days}`).then((v) => { setS(v); setErr(""); }).catch((e) => setErr((e as Error).message || "讀不到")), [days]);
   useEffect(() => {
     load();
     const t = setTimeout(load, 15000);
@@ -78,7 +80,7 @@ export function useGuard(days: number) {
       setBusy(false);
     }
   };
-  return { s, busy, mine, lookup, unban };
+  return { s, err, load, busy, mine, lookup, unban };
 }
 export type Guard = ReturnType<typeof useGuard>;
 /** 有幾件在等家人回答（可能是家人的來源、有人拿通行證在試）：總覽和事件頁最上面那句話要算進去。 */
@@ -124,8 +126,8 @@ export function GuardBans({ g }: { g: Guard }) {
 /** 安全分數、一句話結論、今天的總結（Claude 每天看一次）。 */
 export function GuardScore({ g }: { g: Guard }) {
   const { s } = g;
-  const [sec, setSec] = useState<{ score: Score; daily?: Daily } | null>(null);
-  useEffect(() => { api<{ score: Score; daily?: Daily }>("GET", "/api/secwatch").then((d) => setSec({ score: d.score, daily: d.daily })).catch(() => {}); }, []);
+  const { d: sec, err, retry } = useLoad<{ score: Score; daily?: Daily }>("/api/secwatch");
+  if ((!s && g.err) || (!sec && err)) return <LoadFail retry={() => { void g.load(); retry(); }} />;
   if (!s || !sec) return Wait;
   return (
     <div className="space-y-3">
