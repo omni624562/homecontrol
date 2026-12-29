@@ -74,9 +74,12 @@ export function AskSetup() {
   );
 }
 
+// 模型偶爾還是會寫 **粗體**：顯示成粗體，不要把星號露出來
+const rich = (t: string) => t.split(/\*\*([^*\n]+)\*\*/).map((x, i) => (i % 2 ? <b key={i}>{x}</b> : x));
+
 const SUGG = ["客廳的燈都關掉", "還有哪些東西開著？", "這個月哪個最耗電？", "昨天誰最晚回家？", "平日天黑開客廳立燈、11 點關", "訊號地圖哪裡訊號最弱？", "昨晚哪裡有動靜？"];
 
-type SR = { lang: string; interimResults: boolean; onresult: (e: { results: ArrayLike<{ isFinal: boolean } & ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: (e: { error: string }) => void; start: () => void; stop: () => void };
+type SR = { lang: string; interimResults: boolean; continuous: boolean; onresult: (e: { results: ArrayLike<{ isFinal: boolean } & ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: (e: { error: string }) => void; start: () => void; stop: () => void };
 
 function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boolean; onClose: () => void; msgs: Msg[]; setMsgs: React.Dispatch<React.SetStateAction<Msg[]>>; seed: string | null; clearSeed: () => void }) {
   const { state } = useHub();
@@ -86,7 +89,7 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
   const [listening, setListening] = useState(false);
   const rec = useRef<SR | null>(null);
   const end = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const W = window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR };
   const SRC = window.isSecureContext ? W.SpeechRecognition || W.webkitSpeechRecognition : undefined;
   const model = st?.models.find((m) => m.id === st.model)?.name || "Claude";
@@ -95,9 +98,22 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [msgs, busy]);
 
+  // 關掉麥克風，之後才到的辨識結果也不要（不然會蓋掉使用者改過、或已經送出的字）
+  const hush = () => {
+    const r = rec.current;
+    rec.current = null;
+    r?.stop();
+    setListening(false);
+  };
+  useEffect(() => {
+    if (!open) hush(); // 面板關了就不再聽
+  }, [open]);
+  useEffect(() => hush, []);
+
   const send = async (text?: string) => {
     const t = (text ?? draft).trim();
     if (!t || busy) return;
+    hush();
     const next = [...msgs, { role: "user" as const, content: t }];
     setMsgs(next);
     setDraft("");
@@ -136,22 +152,26 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
     }
   };
 
+  // 用說的只填字，不會自己送出：講話中間停一下，瀏覽器就會當成一句說完，自動送出會把話切斷
   const mic = () => {
     if (!SRC) return;
-    if (listening) return rec.current?.stop();
+    if (listening) return rec.current?.stop(); // 最後幾個字還會進來
+    const before = draft.trim(); // 接在已經有的字後面：停下來再按一次可以繼續講
     const r = new SRC();
     r.lang = "zh-TW";
     r.interimResults = true;
+    r.continuous = !/Android/i.test(navigator.userAgent); // 停頓也繼續聽；Android 的 Chrome 開這個會把同一句重複好幾次，所以停頓後要再按一次
     r.onresult = (e) => {
-      const text = Array.from(e.results).map((x) => x[0].transcript).join("");
-      setDraft(text);
-      if (e.results[e.results.length - 1].isFinal) {
-        r.stop();
-        send(text);
-      }
+      if (rec.current !== r) return;
+      setDraft(before + Array.from(e.results).map((x) => x[0].transcript).join(""));
     };
-    r.onend = () => setListening(false);
-    r.onerror = (e) => toast.error(e.error === "not-allowed" ? "瀏覽器不允許用麥克風（要用 https 或在瀏覽器設定裡允許）" : `語音辨識沒有成功：${e.error}`);
+    r.onend = () => {
+      if (rec.current !== r) return;
+      rec.current = null;
+      setListening(false);
+      input.current?.focus();
+    };
+    r.onerror = (e) => rec.current === r && e.error !== "aborted" && toast.error(e.error === "not-allowed" ? "瀏覽器不允許用麥克風（要用 https 或在瀏覽器設定裡允許）" : e.error === "no-speech" ? "沒有聽到聲音，再按一次麥克風" : `語音辨識沒有成功：${e.error}`);
     rec.current = r;
     setListening(true);
     r.start();
@@ -194,7 +214,7 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
                     m.error && "bg-destructive/10 text-destructive",
                   )}
                 >
-                  {m.content}
+                  {m.role === "assistant" ? rich(m.content) : m.content}
                 </div>
                 {m.actions?.filter((x) => x.kind === "look").map((x, k) => (
                   <span key={`look${k}`} className="flex items-center gap-1.5 text-xs text-muted-foreground"><Eye className="size-3.5" />{x.label}</span>
@@ -232,21 +252,27 @@ function AskSheet({ open, onClose, msgs, setMsgs, seed, clearSeed }: { open: boo
           </div>
 
           <div className="sticky -bottom-6 -mx-6 -mb-6 space-y-2 border-t bg-background/95 px-6 py-3 backdrop-blur max-md:-mx-4 max-md:px-4">
-            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
+            <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
               {SRC && (
                 <Button type="button" size="icon" variant={listening ? "destructive" : "outline"} className={cn("size-11 shrink-0", listening && "animate-pulse")} onClick={mic} aria-label={listening ? "停止" : "用說的"}>
                   <Mic />
                 </Button>
               )}
-              <Input
+              <textarea
                 ref={input}
+                rows={1}
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={listening ? "請說…" : "想做什麼、想知道什麼？"}
+                onChange={(e) => { hush(); setDraft(e.target.value); }}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return; // 選字中的 Enter 不是送出
+                  e.preventDefault();
+                  send();
+                }}
+                placeholder={listening ? "請說…說完按送出" : "想做什麼、想知道什麼？"}
                 autoComplete="off"
                 aria-label="問題"
                 disabled={busy}
-                className="h-11"
+                className="field-sizing-content max-h-36 min-h-11 w-full min-w-0 flex-1 resize-none rounded-md border border-input bg-transparent px-3 py-2.5 text-base leading-snug shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
               />
               <Button type="submit" className="h-11" disabled={busy || !draft.trim()} aria-label="送出">
                 {busy ? <Loader2 className="animate-spin" /> : <Send />}<span className="max-sm:hidden">送出</span>
