@@ -5,6 +5,7 @@
   （原本以為一開始就有 7 天的歷史，其實只有最近查過的；一天才連一次的更新伺服器就被當成新的地方）
 - 直接連哪裡、用哪個埠、傳出多少：路由器的連線表，每 5 分鐘看一次。沒有歷史，也先學 7 天
 - 不用學就能判斷的：機器往外連挖礦、IRC、Telnet、寄信這類的埠，馬上緊急通知
+對時（NTP）不算新的地方：公用的對時服務每次給的主機都不一樣，背後是哪家公司沒有意義。傳出去的量不像對時的才算
 同一家公司的新網址不提醒（廠商自己換網址很常見）；好幾台一起連到同一個新地方合成一則（多半是韌體更新）。
 """
 from __future__ import annotations
@@ -22,6 +23,8 @@ KEEP_S = 90 * 86400
 GAP = 6 * 3600
 UP_MIN = 200 * 1024 * 1024
 UP_TIMES = 8
+NTP_MAX = 64 * 1024  # 對時一次只傳 76 位元組；同一條連線傳出超過這麼多就不是在對時（可能拿 123 埠偷傳東西）
+TIME_CO = "時間校正"  # dnsflow 給 ntp.org 這些網址的名稱
 KINDS = {"plug": "插座", "camera": "攝影機", "nas": "NAS", "router": "路由器節點", "switch": "網路交換器", "jetson": "Jetson", "speaker": "Google 音箱"}
 BAD_PORTS = {23: "Telnet（殭屍網路最常用）", 2323: "Telnet（殭屍網路最常用）", 25: "寄信（發垃圾信）", 445: "網路芳鄰（往外擴散）", 1433: "資料庫", 3333: "挖礦", 4444: "挖礦或後門", 5555: "挖礦或後門",
              6667: "IRC（被遠端控制）", 6697: "IRC（被遠端控制）", 7777: "挖礦", 9050: "Tor", 14433: "挖礦", 14444: "挖礦", 45700: "挖礦"}
@@ -63,7 +66,7 @@ class Habits:
         self._last: dict[tuple[Any, ...], int] = {}
         try:
             self.s.update(json.loads(self.path.read_text("utf-8")))
-            self.s["events"] = [e for e in self.s["events"] if e.get("site") != ""]
+            self.s["events"] = [e for e in self.s["events"] if e.get("site") != "" and not (e["what"] == "org" and e.get("port") == 123 and "sent" not in e)]  # 以前把對時當成新的地方
         except (OSError, ValueError):
             pass
 
@@ -118,7 +121,7 @@ class Habits:
                 if site in d["sites"]:
                     continue
                 d["sites"][site] = round(now)
-                if not learning and company(site) not in known:
+                if not learning and company(site) not in known and company(site) != TIME_CO:
                     new.setdefault(site, []).append((mac, v))
         out = []
         for site, who in new.items():
@@ -148,6 +151,11 @@ class Habits:
             if port in BAD_PORTS and f"!{port}" not in d["orgs"]:
                 d["orgs"][f"!{port}"] = round(now)
                 out.append(self._event(now, "port", [mac], port=port, why=BAD_PORTS[port], ip=dst, country=country(dst), org=org(dst)))
+                continue
+            if proto == "udp" and port == 123:
+                if sent > NTP_MAX and "!ntp" not in d["orgs"]:
+                    d["orgs"]["!ntp"] = round(now)
+                    out.append(self._event(now, "org", [mac], org=org(dst) or dst, port=port, ip=dst, country=country(dst), sent=sent))
                 continue
             name = org(dst) or dst
             k = f"{name}|{proto} {port}" if port not in (80, 443, 123, 53) else name

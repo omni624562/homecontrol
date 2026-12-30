@@ -440,3 +440,13 @@ def test_story_list_keeps_inside_rows_when_outside_is_long(live, monkeypatch):
     monkeypatch.setattr(live, "stories", many)
     got = client(live).get("/api/stories").json()["stories"]
     assert sum(m["side"] == "in" for m in got) == 5 and sum(m["side"] == "out" for m in got) == 60  # 外面的再多，家裡的也不會被擠掉
+
+
+def test_only_a_new_place_is_look_not_do():
+    """只是連到新的地方（低風險）：看一下，不叫人斷網；有別的可疑動作才是要處理。"""
+    new = ("澆水", st._step(NOW - 60, "機器的習慣", "第一次連到 x.example", "mid", sign="new_place"))
+    m = next(m for m in st.build(world(inside=[new]), [], NOW) if m["who"] == "澆水")
+    assert m["open"] and m["need"] == "look" and "斷網" not in m["result"]
+    port = ("澆水", st._step(NOW - 50, "機器的習慣", "往外連 3333 埠", "high", sign="port"))
+    m = next(m for m in st.build(world(inside=[new, port]), [], NOW) if m["who"] == "澆水")
+    assert m["need"] == "do" and "斷網" in m["result"]
