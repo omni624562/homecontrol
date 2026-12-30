@@ -300,6 +300,8 @@ def _words(m: dict[str, Any], src: dict[str, Any]) -> tuple[str, str, str]:
         if decoy and not door:
             return main["text"], end + "只碰到誘餌，沒有碰到你家。不用處理。", "none"
         return main["text"], end + ("誘餌和入口都試過，都沒有進來。不用處理。" if decoy else "沒有進來。不用處理。"), "none"
+    if m["open"] and m["risk"]["level"] == "low" and all(s["done"] or s.get("sign") == "new_place" for s in st):
+        return main["text"], "只是連到以前沒連過的地方，沒有別的可疑動作。看一下就好：你剛更新它或改過設定的話是正常的。", "look"
     if m["open"]:
         return main["text"], "要處理：確認是不是你或家人做的；不是的話，先把它斷網。" if m["who"] != "樹莓派" else "要處理：確認是不是你或 Claude 做的。", "do"
     return main["text"], "你處理過了，不用處理。" if m["closed"] else "已經確認過，不用處理。" if any(s["done"] for s in st) else "記錄用，不用處理。", "none"

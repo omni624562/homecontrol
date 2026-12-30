@@ -314,3 +314,24 @@ def test_linux_listed_only_where_open(tmp_path):
 def test_fetch_fix_only_takes_cve_ids(monkeypatch):
     monkeypatch.setattr(kev.urllib.request, "urlopen", lambda *a, **k: pytest.fail("不該連出去"))
     assert kev.fetch_fix("../../x") == {"b": []}
+
+
+def test_time_sync_is_not_a_new_place(hb, tmp_path):
+    """公用的對時服務每次給不同主機（2026-12-30 插座對時被說成「第一次連到 NUNLINE」）；量不對的才提醒。"""
+    ntp = lambda ip, sent: [("udp", "10.0.2.119", ip, 1, 123, sent)]  # noqa: E731
+    assert not hb.flows(ntp("1.1.1.9", 76), DEVS, ORG, lambda a: None, T)
+    late = T + LEARN_S + 60
+    assert not hb.flows(ntp("5.5.5.5", 76), DEVS, ORG, lambda a: "台灣", late)
+    ev = hb.flows(ntp("5.5.5.5", 900_000), DEVS, ORG, lambda a: "台灣", late + 300)
+    assert len(ev) == 1 and ev[0]["port"] == 123 and not hb.flows(ntp("5.5.5.5", 990_000), DEVS, ORG, lambda a: "台灣", late + 600)
+    ev = hb.flows([("tcp", "10.0.2.119", "5.5.5.5", 1, 123, 76)], DEVS, ORG, lambda a: None, late + 900)
+    assert len(ev) == 1  # 對時只用 UDP
+    hb.s["events"].append({"id": "x", "t": T, "what": "org", "macs": [P1], "names": ["廚燈"], "org": "NUNLINE", "port": 123, "ip": "5.5.5.5", "country": None})
+    hb.save()
+    assert not [e for e in Habits(tmp_path).s["events"] if e.get("org") == "NUNLINE"]  # 以前誤報的拿掉
+
+
+def test_first_time_sync_lookup_is_quiet(hb):
+    hb.feed(T - WEEK, d=BASE)
+    ev, _ = hb.feed(T + 3600, d={**BASE, "10.0.2.128": {**BASE["10.0.2.128"], "ntp.org": (2, 0)}})
+    assert not ev
