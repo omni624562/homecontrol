@@ -545,7 +545,7 @@ def test_wifi7_ghost_removed_and_link_remembered(hub, monkeypatch):
     hub.store.data["net_seeded"] = True
     hub.store.data["net_devices"] = {main: {"first": 1, "seed": True}, link: {"first": now}}
     r.clients = {link: {"mac": link, "seen": now}}
-    r._read_list({"N": {"6G_1": {link: {"mld_mac": main}}}})
+    r._read_mld({"N": {"6G_1": {link: {"mld_mac": main}}}})
     assert hub._router_new_devices(now) is False
     assert list(hub.store.data["net_devices"]) == [main] and hub.notes == []
     assert hub._runtime()["router"]["mld"] == {link: main}
