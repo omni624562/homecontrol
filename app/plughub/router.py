@@ -53,7 +53,7 @@ while true; do
       echo "R $i $m $(wl -i $i rssi $m 2>/dev/null)"
     done
   done
-  if [ $((n % 3)) -eq 0 ]; then echo "@L $(tr -d '\n' < /tmp/clientlist.json)"; fi
+  if [ $((n % 3)) -eq 0 ]; then echo "@M $(tr -d '\n' < /tmp/allwclientlist.json 2>/dev/null)"; echo "@L $(tr -d '\n' < /tmp/clientlist.json)"; fi
   if [ $((n % 15)) -eq 0 ]; then
     for i in $IFS_; do
       for m in $(wl -i $i assoclist 2>/dev/null | awk '{print $2}'); do
@@ -215,6 +215,8 @@ class Router:
                     mac, total = rest.split(" ")
                     if total.isdigit():
                         self.traffic[self.canon(mac)] = int(total)
+                elif tag == "@M":  # 只有這個檔案寫著 mld_mac（clientlist.json 沒有）
+                    self._read_mld(json.loads(rest or "{}"))
                 elif tag == "@L":
                     self._read_list(json.loads(rest or "{}"))
                 elif tag == "@N":
@@ -264,7 +266,6 @@ class Router:
     def _read_list(self, data: dict[str, Any]) -> None:
         now = time.time()
         main = self.main_mac()
-        self._read_mld(data)
         # 節點用網路線接回主路由器時，連節點 Wi-Fi 的裝置也會出現在主路由器的「有線」清單裡（從網路線那頭過來）。
         # 同一份清單裡只要在哪個 Wi-Fi 頻段看到，就以 Wi-Fi 為準；主路由器 Wi-Fi 的即時資料也算。
         wireless = {self.canon(mac) for bands in data.values() for bkey, members in (bands or {}).items()

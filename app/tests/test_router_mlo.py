@@ -1,6 +1,11 @@
+import asyncio
+import json
 import time
 
-from plughub.router import Router, mlo_links
+import pytest
+
+from plughub import router as router_mod
+from plughub.router import SCRIPT, Router, mlo_links
 
 MAIN, LINK = "EA:1C:F4:0C:26:B4", "EA:1C:F4:0C:26:B5"
 NAMES = {MAIN: {"name": "Pixel-11-Pro", "mlo_2G_mac": LINK, "mlo_5G_mac": LINK, "mlo_5G1_mac": "",
@@ -79,17 +84,47 @@ def test_live_mld_beats_stale_claim():
         if order == "names first":
             r._read_names(STALE)
             assert PLINK in r.clients
-            r._read_list(LIST)
+            r._read_mld(LIST)
         else:
-            r._read_list(LIST)
+            r._read_mld(LIST)
             r._read_names(STALE)
         assert r.alias == {PLINK: PHONE}
         assert PLINK not in r.clients and r.online(PHONE) and r.clients[PHONE]["ip"] == "10.0.2.140"
-        r._read_list({"60:CF:84:41:27:D0": {}})  # 手機走了也還記得
+        r._read_mld({"60:CF:84:41:27:D0": {}})  # 手機走了也還記得
         assert r.canon(PLINK) == PHONE
 
 
 def test_mld_ignores_bad_values():
     r = make()
-    r._read_list({"N": {"6G": {PLINK: {"mld_mac": ""}, PHONE: {"mld_mac": PHONE}, MAIN: {"mld_mac": "00:00:00:00:00:00"}}}})
+    r._read_mld({"N": {"6G": {PLINK: {"mld_mac": ""}, PHONE: {"mld_mac": PHONE}, MAIN: {"mld_mac": "00:00:00:00:00:00"}}}})
     assert r.mld == {} and r.alias == {}
+
+
+def test_session_reads_mld_from_router_output(monkeypatch):
+    """整條線走一遍：clientlist.json 沒有 mld_mac，要從 allwclientlist.json（@M）讀。"""
+    assert "@M $(tr -d '\\n' < /tmp/allwclientlist.json" in SCRIPT
+    lines = ["I wl2.1 2 castle", "@T 1", f"R wl2.1 {PLINK} -50", "@M " + json.dumps(LIST),
+             "@L " + json.dumps({"60:CF:84:41:27:D0": {"6G_1": {PLINK: {"ip": "", "rssi": "-50"}}}}),
+             "@N " + json.dumps(STALE), "@D <RT-BE92U>10.0.2.1>60:CF:84:41:27:D0>1", "@E"]
+
+    class Proc:
+        returncode = 0
+
+    async def go():
+        out, err = asyncio.StreamReader(), asyncio.StreamReader()
+        out.feed_data("".join(x + "\n" for x in lines).encode())
+        out.feed_eof()
+        err.feed_eof()
+        Proc.stdout, Proc.stderr = out, err
+
+        async def spawn(*a, **k):
+            return Proc
+
+        monkeypatch.setattr(router_mod.asyncio, "create_subprocess_exec", spawn)
+        r = Router(lambda: {"host": "10.0.2.1", "user": "x"}, "/dev/null", lambda _: None)
+        with pytest.raises(RuntimeError, match="連線結束"):
+            await r._session()
+        return r
+
+    r = asyncio.run(go())
+    assert list(r.clients) == [PHONE] and r.online(PHONE) and r.clients[PHONE]["rssi"] == -50
