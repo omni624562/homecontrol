@@ -103,7 +103,7 @@ def test_mld_ignores_bad_values():
 def test_session_reads_mld_from_router_output(monkeypatch):
     """整條線走一遍：clientlist.json 沒有 mld_mac，要從 allwclientlist.json（@M）讀。"""
     assert "@M $(tr -d '\\n' < /tmp/allwclientlist.json" in SCRIPT
-    lines = ["I wl2.1 2 castle", "@T 1", f"R wl2.1 {PLINK} -50", "@M " + json.dumps(LIST),
+    lines = ["I wl2.1 4 castle", "@T 1", f"R wl2.1 {PLINK} -50", "@M " + json.dumps(LIST),
              "@L " + json.dumps({"60:CF:84:41:27:D0": {"6G_1": {PLINK: {"ip": "", "rssi": "-50"}}}}),
              "@N " + json.dumps(STALE), "@D <RT-BE92U>10.0.2.1>60:CF:84:41:27:D0>1", "@E"]
 
@@ -128,3 +128,4 @@ def test_session_reads_mld_from_router_output(monkeypatch):
 
     r = asyncio.run(go())
     assert list(r.clients) == [PHONE] and r.online(PHONE) and r.clients[PHONE]["rssi"] == -50
+    assert r.clients[PHONE]["band"] == "6G" and r.clients[PHONE]["ssid"] == "castle"  # wl2 是 6 GHz，以前寫成 5G

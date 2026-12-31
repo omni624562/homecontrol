@@ -37,11 +37,12 @@ if [ -r $P ]; then
 fi
 echo $$ > $P
 for b in 0 1 2 3; do
+  nb=$(nvram get wl${b}_nband); nb=${nb:-0}
   for i in $(nvram get wl${b}_vifs) wl$b; do
     wl -i $i ssid >/dev/null 2>&1 || continue
     s=$(nvram get ${i}_ssid)
     IFS_="$IFS_ $i"
-    echo "I $i $b $s"
+    echo "I $i $nb $s"
   done
 done
 n=0
@@ -75,13 +76,17 @@ done
 """
 
 
+NBAND = {"2": "2.4G", "1": "5G", "4": "6G"}  # 路由器的 wlX_nband；不能用 wl 編號猜（RT-BE92U 的 wl2 是 6 GHz）
+
+
 def band_name(key: str) -> str:
+    """clientlist.json 的頻段名稱：2G、5G_1、6G…"""
     k = key.upper()
-    if k.startswith("2G") or k == "0":
+    if k.startswith("2G"):
         return "2.4G"
-    if k.startswith("5G") or k in ("1", "2"):
+    if k.startswith("5G"):
         return "5G"
-    if k.startswith("6G") or k == "3":
+    if k.startswith("6G"):
         return "6G"
     return ""
 
@@ -205,7 +210,7 @@ class Router:
             try:
                 if tag == "I":
                     i, b, *s = rest.split(" ")
-                    self.ifaces[i] = {"band": band_name(b), "ssid": " ".join(s)}
+                    self.ifaces[i] = {"band": NBAND.get(b, ""), "ssid": " ".join(s)}
                 elif tag == "@T":
                     live = {}
                 elif tag == "R":
