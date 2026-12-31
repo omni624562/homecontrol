@@ -533,3 +533,19 @@ def test_phone_gap_is_logged_only(hub):
     assert len(log) == 1 and log[0]["name"] == "ERIC" and log[0]["secs"] == 170
     assert log[0]["home"] is True and log[0]["door"] is False and log[0]["router"] is False
     assert hub._presence["p1"]["home"] is True
+
+
+def test_wifi7_ghost_removed_and_link_remembered(hub, monkeypatch):
+    """Wi-Fi 7 手機的第二個 MAC 曾被當成另一台：對上之後收掉、不當新裝置通知，重開也記得。"""
+    main, link = "1A:C1:D4:BF:1E:38", "1A:C1:D4:BF:1E:39"
+    r, now = hub.router, time.time()
+    monkeypatch.setattr(r, "names", {main: {"name": "Pixel-9"}})
+    monkeypatch.setattr(r, "mld", {})
+    monkeypatch.setattr(r, "alias", {})
+    hub.store.data["net_seeded"] = True
+    hub.store.data["net_devices"] = {main: {"first": 1, "seed": True}, link: {"first": now}}
+    r.clients = {link: {"mac": link, "seen": now}}
+    r._read_list({"N": {"6G_1": {link: {"mld_mac": main}}}})
+    assert hub._router_new_devices(now) is False
+    assert list(hub.store.data["net_devices"]) == [main] and hub.notes == []
+    assert hub._runtime()["router"]["mld"] == {link: main}

@@ -63,3 +63,33 @@ def test_mlo_all_and_conflicts_ignored():
         **NAMES,
     })
     assert r.alias == {LINK: MAIN}
+
+
+PHONE, PLINK = "1A:C1:D4:BF:1E:38", "1A:C1:D4:BF:1E:39"
+STALE = {"B0:3C:DC:D9:C2:4A": {"name": "LAPTOP", "mlo_5G_mac": PLINK}, PHONE: {"name": "Pixel-9", "mlo_5G_mac": PLINK}}
+LIST = {"60:CF:84:41:27:D0": {"6G_1": {PLINK: {"ifname": "wl2.1", "mld_mac": PHONE, "mlo_active": 0}}}}
+
+
+def test_live_mld_beats_stale_claim():
+    """2027-01-01：筆電的舊紀錄也說 …:39 是它的，Pixel-9 顯示離線、另外多一台沒名字的。即時清單說了算。"""
+    for order in ("names first", "list first"):
+        r = make()
+        r.clients = {PHONE: {"mac": PHONE, "seen": time.time() - 9000, "ip": "10.0.2.140"}}
+        r._apply_live({PLINK: ("wl2.1", -56)})
+        if order == "names first":
+            r._read_names(STALE)
+            assert PLINK in r.clients
+            r._read_list(LIST)
+        else:
+            r._read_list(LIST)
+            r._read_names(STALE)
+        assert r.alias == {PLINK: PHONE}
+        assert PLINK not in r.clients and r.online(PHONE) and r.clients[PHONE]["ip"] == "10.0.2.140"
+        r._read_list({"60:CF:84:41:27:D0": {}})  # 手機走了也還記得
+        assert r.canon(PLINK) == PHONE
+
+
+def test_mld_ignores_bad_values():
+    r = make()
+    r._read_list({"N": {"6G": {PLINK: {"mld_mac": ""}, PHONE: {"mld_mac": PHONE}, MAIN: {"mld_mac": "00:00:00:00:00:00"}}}})
+    assert r.mld == {} and r.alias == {}
