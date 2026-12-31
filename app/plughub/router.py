@@ -128,6 +128,9 @@ class Router:
         # 即時資料只看得到 link MAC，這裡記 link → 主 MAC，全部算到主 MAC 上。
         self.alias: dict[str, str] = {}
         self._conflicts: dict[str, list[str]] = {}
+        self._claimed: dict[str, str] = {}  # 名稱檔裡沒有衝突的對照
+        # 即時清單直接寫的 link → 主 MAC（mld_mac）：連線當下的事實，比名稱檔裡可能過期的紀錄可靠。會存起來，重開還記得
+        self.mld: dict[str, str] = {}
         self.ifaces: dict[str, dict[str, str]] = {}  # wl0.1 → {band, ssid}
         self.traffic: dict[str, int] = {}  # MAC → 累計位元組（下載＋上傳），每分鐘讀一次；hub 讀完會清掉
         self._proc: asyncio.subprocess.Process | None = None
@@ -261,6 +264,7 @@ class Router:
     def _read_list(self, data: dict[str, Any]) -> None:
         now = time.time()
         main = self.main_mac()
+        self._read_mld(data)
         # 節點用網路線接回主路由器時，連節點 Wi-Fi 的裝置也會出現在主路由器的「有線」清單裡（從網路線那頭過來）。
         # 同一份清單裡只要在哪個 Wi-Fi 頻段看到，就以 Wi-Fi 為準；主路由器 Wi-Fi 的即時資料也算。
         wireless = {self.canon(mac) for bands in data.values() for bkey, members in (bands or {}).items()
@@ -320,10 +324,25 @@ class Router:
             else:
                 conflicts[link] = sorted(mains)
         for link, mains in conflicts.items():
-            if self._conflicts.get(link) != mains:
+            if self._conflicts.get(link) != mains and link not in self.mld:
                 _LOGGER.info("Wi-Fi 7 對照有衝突，不合併：%s 被 %s 認領", link, "、".join(mains))
         self._conflicts = conflicts
-        self.alias = alias
+        self._claimed = alias
+        self._set_alias()
+
+    def _read_mld(self, data: dict[str, Any]) -> None:
+        found = {norm(mac): norm(str(info["mld_mac"])) for bands in data.values() for members in (bands or {}).values()
+                 for mac, info in (members or {}).items()
+                 if isinstance(info, dict) and str(info.get("mld_mac") or "").count(":") == 5}
+        found = {link: m for link, m in found.items() if link != m and m != "00:00:00:00:00:00"}
+        if any(self.mld.get(link) != m for link, m in found.items()):
+            self.mld.update(found)
+            self._set_alias()
+
+    def _set_alias(self) -> None:
+        """更新 link → 主 MAC 的對照，已經分開記的合併到主 MAC。即時清單說的優先。"""
+        alias = {**self._claimed, **self.mld}
+        self.alias = {link: main for link, main in alias.items() if main not in alias}  # 主 MAC 不能又是別人的 link
         for link, main in self.alias.items():
             old = self.clients.pop(link, None)
             if old:

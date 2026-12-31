@@ -367,7 +367,7 @@ class Hub(PresenceMixin, OwedMixin):
             "habits": self.habits,
             "habit_days": self.habit_days,
             "matter": self.matter,
-            "router": {"nodes": self.router.nodes, "clients": self.router.clients, "updated": self.router.updated},
+            "router": {"nodes": self.router.nodes, "clients": self.router.clients, "mld": self.router.mld, "updated": self.router.updated},
             "local": self.local.dump(),
             "home_loc": list(self._home_loc) if self._home_loc else None,
             # 攝影機看到的事：重開（更新程式）之後還要記得，不然「誰出門了」「家裡有沒有人在動」又要從頭等
@@ -420,6 +420,8 @@ class Hub(PresenceMixin, OwedMixin):
             r = d.get("router") or {}
             self.router.nodes = r.get("nodes") or []
             self.router.clients = r.get("clients") or {}
+            self.router.mld = r.get("mld") or {}
+            self.router._set_alias()
             self.router.updated = r.get("updated") or 0.0
             self.local.load(d.get("local") or {})
             seen = d.get("seen") or {}
@@ -2828,6 +2830,11 @@ class Hub(PresenceMixin, OwedMixin):
             host = n.get("name")
             if m in known and host and not netprobe.raw_name(host) and known[m].get("host") != host:
                 known[m]["host"] = host[:40]
+                self._dirty = True
+        for link, main in r.alias.items():  # 還沒對上時被當成另一台的 Wi-Fi 7 link MAC：收掉（家人設定過的留著）
+            k = known.get(link)
+            if k and main in known and not (k.get("label") or k.get("map") or k.get("trusted")):
+                del known[link]
                 self._dirty = True
         new = [m for m in online if m not in known]
         for m in new:
