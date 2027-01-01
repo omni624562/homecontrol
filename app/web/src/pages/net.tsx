@@ -282,7 +282,7 @@ export function NetPage() {
                         <span className="w-16 text-right text-sm tabular-nums text-muted-foreground">{fmtBytes(c.today_bytes || 0)}</span>
                       </button>
                     ))}
-                    <p className="px-3 text-xs text-muted-foreground">下載加上傳；只算連在主路由器 Wi-Fi 上的裝置</p>
+                    <p className="px-3 text-xs text-muted-foreground">下載加上傳；只算連 Wi-Fi 的裝置，接網路線的不算</p>
                   </div>
                 )}
               </div>
