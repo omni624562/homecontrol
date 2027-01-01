@@ -311,7 +311,7 @@ class Hub(PresenceMixin, OwedMixin):
         self._router_since = 0.0  # 這次連上路由器的時間（剛連上時資料不完整，先不判斷「出門」）
         self._router_fed: dict[str, float] = {}  # MAC → 上次餵給 Wi-Fi 感測的讀數時間
         self._home_since: float | None = None  # 有人回家的時間（用來判斷這次出門結束了沒）
-        # 網路用量：MAC → 上次讀到的累計位元組（主路由器的 Wi-Fi 裝置）；每天的用量存在 store["net_usage"]
+        # 網路用量：MAC（節點是「MAC@節點」）→ 上次讀到的累計位元組；每天的用量存在 store["net_usage"]
         self._traffic_last: dict[str, int] = {}
         # 放假日、天氣（排程的「國定假日不執行」「下雨不執行」）
         self.weather = Weather(store.dir / "secrets.json")
@@ -503,6 +503,7 @@ class Hub(PresenceMixin, OwedMixin):
             asyncio.create_task(self._loop(self._camera_tick, camera.EVERY)),
             asyncio.create_task(self._loop(self._local_tick, 15)),
             asyncio.create_task(self.router.run()),
+            asyncio.create_task(self.router.run_nodes()),
             asyncio.create_task(self._loop(self._probe_tick, 120)),
             asyncio.create_task(self._loop(self._recorder_tick, 60)),
             asyncio.create_task(self._loop(self._wan_tick, netlog.WAN_EVERY)),
@@ -2800,9 +2801,10 @@ class Hub(PresenceMixin, OwedMixin):
         day = date.today().isoformat()
         usage = self.store.data.setdefault("net_usage", {})
         today = usage.setdefault(day, {})
-        for mac, total in stats.items():
-            last = self._traffic_last.get(mac)
-            self._traffic_last[mac] = total
+        for key, total in stats.items():
+            mac = key.partition("@")[0]  # 節點量的另外記上次的數字，用量算在同一台裝置
+            last = self._traffic_last.get(key)
+            self._traffic_last[key] = total
             if last is None:
                 continue
             delta = total - last if total >= last else total
@@ -3722,7 +3724,7 @@ class Hub(PresenceMixin, OwedMixin):
             "matter": self.matter_status(),
             "notify": self.notifier.status(),
             "router": {"configured": self.router.configured, "ok": self.router.ok, "error": self.router.error,
-                       "nodes": self.router.nodes,
+                       "nodes": [{**n, "live": self.router.fed(n["mac"])} for n in self.router.nodes],
                        "ssids": sorted({i["ssid"] for i in self.router.ifaces.values() if i.get("ssid")})},
             "people": self.people_report(),
             "away_wait": self.away_wait(),

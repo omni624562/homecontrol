@@ -1,8 +1,9 @@
 """讀 ASUS 路由器（AiMesh）的連線裝置清單：誰連在哪一台、哪個頻段、訊號多強。
 
 用 SSH 金鑰登入路由器，開一條一直連著的連線，路由器那邊跑一個小迴圈：
-- 每 4 秒：主路由器上每個 Wi-Fi 裝置的即時訊號強度（wl assoclist / rssi）
-- 每 12 秒：/tmp/clientlist.json（主路由器＋節點的所有裝置，節點的資料大約 10～20 秒更新一次）
+- 每 4 秒：每個 Wi-Fi 裝置的即時訊號強度（wl assoclist / rssi）；每分鐘：累計用量
+  主路由器和 AiMesh 節點各開一條，讀法一樣。節點那條斷了就退回下面這份清單
+- 每 12 秒（下面這些只有主路由器有）：/tmp/clientlist.json（主路由器＋節點的所有裝置，節點的資料大約 10～20 秒更新一次）
 - 每 2 分鐘：裝置名稱、廠商（/jffs/nmp_cl_json.js）、AiMesh 節點清單、在路由器上自訂的名稱、DDNS 名稱和連接埠轉送規則（給「在外面用」看）
 
 只讀，不會改路由器任何設定。資料只留在樹莓派上。
@@ -21,12 +22,14 @@ _LOGGER = logging.getLogger(__name__)
 
 KEY = os.environ.get("PLUGHUB_ROUTER_KEY", "/keys/router")
 LIVE_EVERY = 4  # 秒
+LIVE_OK = 15  # 秒內有讀數就算即時
 
 # 在路由器上跑的迴圈（BusyBox sh）
 # 這支腳本在路由器上一直跑。連線斷了它不一定會跟著停（dropbear 不保證），以前每次重啟家庭中控就多留一支，
 # 積了幾百支把路由器拖垮過。所以：開頭先收掉上一支（認第二行的 IFS_= 才殺，不會誤殺別的），每一輪再看連線的那一端還在不在。
 SCRIPT = r"""
 IFS_=""
+FULL=1
 P=/tmp/.homehub.pid
 if [ -r $P ]; then
   read o < $P
@@ -54,7 +57,7 @@ while true; do
       echo "R $i $m $(wl -i $i rssi $m 2>/dev/null)"
     done
   done
-  if [ $((n % 3)) -eq 0 ]; then echo "@M $(tr -d '\n' < /tmp/allwclientlist.json 2>/dev/null)"; echo "@L $(tr -d '\n' < /tmp/clientlist.json)"; fi
+  if [ $FULL = 1 ] && [ $((n % 3)) -eq 0 ]; then echo "@M $(tr -d '\n' < /tmp/allwclientlist.json 2>/dev/null)"; echo "@L $(tr -d '\n' < /tmp/clientlist.json)"; fi
   if [ $((n % 15)) -eq 0 ]; then
     for i in $IFS_; do
       for m in $(wl -i $i assoclist 2>/dev/null | awk '{print $2}'); do
@@ -62,7 +65,7 @@ while true; do
       done
     done
   fi
-  if [ $((n % 30)) -eq 0 ]; then
+  if [ $FULL = 1 ] && [ $((n % 30)) -eq 0 ]; then
     echo "@N $(tr -d '\n' < /jffs/nmp_cl_json.js)"
     echo "@D $(nvram get cfg_device_list)"
     echo "@C $(nvram get custom_clientlist)"
@@ -76,6 +79,7 @@ done
 """
 
 
+NODE_SCRIPT = SCRIPT.replace("\nFULL=1\n", "\nFULL=0\n", 1)  # 節點：只讀訊號和用量，名稱和清單以主路由器的為準
 NBAND = {"2": "2.4G", "1": "5G", "4": "6G"}  # 路由器的 wlX_nband；不能用 wl 編號猜（RT-BE92U 的 wl2 是 6 GHz）
 
 
@@ -137,8 +141,11 @@ class Router:
         # 即時清單直接寫的 link → 主 MAC（mld_mac）：連線當下的事實，比名稱檔裡可能過期的紀錄可靠。會存起來，重開還記得
         self.mld: dict[str, str] = {}
         self.ifaces: dict[str, dict[str, str]] = {}  # wl0.1 → {band, ssid}
-        self.traffic: dict[str, int] = {}  # MAC → 累計位元組（下載＋上傳），每分鐘讀一次；hub 讀完會清掉
-        self._proc: asyncio.subprocess.Process | None = None
+        # MAC（節點量的是「MAC@節點」，兩台的計數器是分開的）→ 累計位元組（下載＋上傳），每分鐘讀一次；hub 讀完會清掉
+        self.traffic: dict[str, int] = {}
+        self._procs: dict[str | None, asyncio.subprocess.Process] = {}  # None 是主路由器，其他用節點的 IP
+        self._fed: dict[str | None, float] = {}  # 每一台最後一次送來即時資料的時間
+        self._prev: dict[str | None, set[str]] = {}  # 每一台上一輪看到的裝置
 
     @property
     def configured(self) -> bool:
@@ -171,8 +178,44 @@ class Router:
             delay = 5 if time.monotonic() - started > 120 else min(300, delay * 2)
             await asyncio.sleep(delay)
 
-    async def _kill(self) -> None:
-        p, self._proc = self._proc, None
+    async def run_nodes(self) -> None:
+        """每個節點各開一條一樣的連線。讀不到不影響主路由器。"""
+        tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
+        try:
+            while True:
+                want = {(n["ip"], n["mac"]) for n in self.nodes if not n.get("main") and n.get("ip")} if self.configured else set()
+                for key in [k for k in tasks if k not in want or tasks[k].done()]:
+                    tasks.pop(key).cancel()
+                for key in want - set(tasks):
+                    tasks[key] = asyncio.create_task(self._run_node(*key))
+                await asyncio.sleep(10)
+        finally:
+            for t in tasks.values():
+                t.cancel()
+
+    async def _run_node(self, ip: str, mac: str) -> None:
+        delay = 5
+        try:
+            while True:
+                started = time.monotonic()
+                try:
+                    await self._session(ip, mac)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("節點 %s 連線中斷：%s", ip, str(err)[:200])
+                self._fed.pop(mac, None)
+                await self._kill(ip)
+                delay = 5 if time.monotonic() - started > 120 else min(300, delay * 2)
+                await asyncio.sleep(delay)
+        finally:
+            self._fed.pop(mac, None)
+            await self._kill(ip)
+
+    def fed(self, mac: str | None) -> bool:
+        """這一台（主路由器或節點）現在有直接送即時資料。"""
+        return time.time() - self._fed.get(mac, 0) < LIVE_OK
+
+    async def _kill(self, ip: str | None = None) -> None:
+        p = self._procs.pop(ip, None)
         if p and p.returncode is None:
             p.kill()
             try:
@@ -180,27 +223,30 @@ class Router:
             except Exception:  # noqa: BLE001
                 pass
 
-    async def _session(self) -> None:
+    async def _session(self, ip: str | None = None, node: str | None = None) -> None:
+        """一條連線。ip、node 是節點的位址和 MAC；不給就是主路由器。"""
         c = self._cfg()
-        self._proc = await asyncio.create_subprocess_exec(
+        proc = self._procs[ip] = await asyncio.create_subprocess_exec(
             "ssh", "-T", "-i", KEY, "-p", str(int(c.get("port") or 22)),
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10",
             "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
             "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self._known_hosts}",
-            f"{c['user']}@{c['host']}", SCRIPT,
+            f"{c['user']}@{ip or c['host']}", NODE_SCRIPT if node else SCRIPT,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             limit=8 * 1024 * 1024,
         )
-        out = self._proc.stdout
+        out = proc.stdout
         assert out is not None
         live: dict[str, tuple[str, int]] = {}
+        ifaces: dict[str, dict[str, str]] = {} if node else self.ifaces  # 兩台的介面名稱一樣（wl0.1），要分開記
+        self._prev.pop(node, None)
         while True:
             try:
                 raw = await asyncio.wait_for(out.readline(), 60)
             except asyncio.TimeoutError as err:
                 raise RuntimeError("路由器超過 60 秒沒有回應") from err
             if not raw:
-                err = (await self._proc.stderr.read()).decode(errors="replace").strip() if self._proc.stderr else ""
+                err = (await proc.stderr.read()).decode(errors="replace").strip() if proc.stderr else ""
                 if "Permission denied" in err:
                     raise RuntimeError("路由器不接受金鑰（帳號名稱或授權金鑰不對）")
                 raise RuntimeError(err.splitlines()[-1] if err else "連線結束")
@@ -210,7 +256,7 @@ class Router:
             try:
                 if tag == "I":
                     i, b, *s = rest.split(" ")
-                    self.ifaces[i] = {"band": NBAND.get(b, ""), "ssid": " ".join(s)}
+                    ifaces[i] = {"band": NBAND.get(b, ""), "ssid": " ".join(s)}
                 elif tag == "@T":
                     live = {}
                 elif tag == "R":
@@ -219,7 +265,7 @@ class Router:
                 elif tag == "T":
                     mac, total = rest.split(" ")
                     if total.isdigit():
-                        self.traffic[self.canon(mac)] = int(total)
+                        self.traffic[self.canon(mac) + (f"@{node}" if node else "")] = int(total)
                 elif tag == "@M":  # 只有這個檔案寫著 mld_mac（clientlist.json 沒有）
                     self._read_mld(json.loads(rest or "{}"))
                 elif tag == "@L":
@@ -237,7 +283,13 @@ class Router:
                     on, _, rules = rest.partition(" ")
                     self.wan["forwards"] = read_forwards(rules) if on == "1" else []
                 elif tag == "@E":
-                    self._apply_live(live)
+                    self._apply_live(live, node, ifaces)
+                    if node:
+                        if not self.fed(node):
+                            _LOGGER.info("已連上節點 %s", ip)
+                        self._fed[node] = time.time()
+                        continue  # 主路由器那條每 4 秒會通知畫面
+                    self._fed[self.main_mac()] = time.time()
                     if not self.ok:
                         self.ok, self.error = True, None
                         _LOGGER.info("已連上路由器")
@@ -255,13 +307,19 @@ class Router:
         except Exception:  # noqa: BLE001
             _LOGGER.exception("處理路由器資料（%s）的時候出錯", what)
 
-    def _apply_live(self, live: dict[str, tuple[str, int]]) -> None:
+    def _apply_live(self, live: dict[str, tuple[str, int]], node: str | None = None, ifaces: dict[str, dict[str, str]] | None = None) -> None:
         now = time.time()
-        main = self.main_mac()
+        main = node or self.main_mac()
+        prev = self._prev.get(node)
+        self._prev[node] = {self.canon(m) for m in live}
         for mac, (i, rssi) in live.items():
             mac = self.canon(mac)  # 剛連上時對照表比即時資料晚到
             c = self.clients.setdefault(mac, {"mac": mac})
-            info = self.ifaces.get(i, {})
+            # 裝置換基地台時，舊的那台會多留它一陣子：兩台都說有的時候，剛連上的那台才對，不然每 4 秒跳來跳去
+            if c.get("node") not in (None, main) and now - c.get("live", 0) < LIVE_OK and (prev is None or mac in prev):
+                c["seen"] = now
+                continue
+            info = (self.ifaces if ifaces is None else ifaces).get(i, {})
             c.update(node=main or c.get("node"), band=info.get("band", ""), ssid=info.get("ssid") or None,
                      wired=False, seen=now, wifi_at=now)
             if rssi < 0:
@@ -290,8 +348,8 @@ class Router:
                         continue
                     if not wired:
                         c["wifi_at"] = now
-                    # 主路由器的 Wi-Fi 裝置有即時資料（每 4 秒），不要被比較舊的清單蓋掉
-                    if node == main and not wired and now - c.get("live", 0) < 15:
+                    # 有即時資料（每 4 秒）的，不要被比較舊的清單蓋掉。清單說在另一台、那一台又沒有直接送資料時，才信清單
+                    if not wired and now - c.get("live", 0) < LIVE_OK and (node in (c.get("node"), main) or self.fed(node)):
                         c["seen"] = now
                         continue
                     if node != c.get("node") or wired != c.get("wired"):

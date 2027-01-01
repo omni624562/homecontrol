@@ -1229,11 +1229,18 @@ class SecWatch:
         r = self.hub.router
         if not r.configured:
             return
-        st = self.s.setdefault("rlog", {"last": 0})
+        await self._logins_of(self.s.setdefault("rlog", {"last": 0}), None, "路由器")
+        for n in r.nodes:
+            if not n.get("main") and n.get("ip") and n.get("mac"):
+                await self._logins_of(self.s.setdefault("rlog_nodes", {}).setdefault(n["mac"], {"last": 0}), n["ip"], f"節點 {n.get('model') or n['ip']} ")
+        self.save()
+
+    async def _logins_of(self, st: dict[str, Any], host: str | None, box: str) -> None:
+        """其中一台（host 不給就是主路由器）的登入紀錄。box 是寫在提醒裡的名字。"""
         try:
-            rows = parse_router_logins(await r.run_cmd(RLOG_CMD, timeout=30), time.time())
+            rows = parse_router_logins(await self.hub.router.run_cmd(RLOG_CMD, host=host, timeout=30), time.time())
         except Exception as err:  # noqa: BLE001
-            _LOGGER.info("讀路由器登入紀錄失敗：%s", err)
+            _LOGGER.info("讀%s登入紀錄失敗：%s", box, err)
             return
         first = not st.get("last")
         new = [x for x in rows if x["t"] > (st.get("last") or 0)]
@@ -1241,8 +1248,7 @@ class SecWatch:
         if not first:
             pi = set(self.hub_ips())
             for x in new:
-                self._router_login_record(x, pi)
-        self.save()
+                self._router_login_record(x, pi, box, f"{host}-" if host else "")
 
     def hub_ips(self) -> list[str]:
         """樹莓派自己的 IP（它用 SSH 讀路由器是正常的）。"""
@@ -1252,7 +1258,7 @@ class SecWatch:
         except Exception:  # noqa: BLE001
             return []
 
-    def _router_login_record(self, x: dict[str, Any], pi: set[str]) -> None:
+    def _router_login_record(self, x: dict[str, Any], pi: set[str], box: str = "路由器", tag: str = "") -> None:
         ip, t = x["ip"], x["t"]
         if x["what"] == "ssh_ok" and ip in pi:
             return
@@ -1261,17 +1267,17 @@ class SecWatch:
         dev = self._dev_name(ip) if ip.startswith(LAN) else ("VPN 連進來的裝置" if ip.startswith("10.16.") else ip)
         who = dev if dev == ip else f"{dev}（{ip}）"
         if x["what"] == "web_ok":
-            self.add("router", f"rlog-web-{t}-{ip}", "有人登入路由器的管理頁",
+            self.add("router", f"rlog-web-{tag}{t}-{ip}", f"有人登入{box}的管理頁",
                      f"{when} 從 {who} 登入。是你就不用理；不是你的話，馬上改路由器的密碼，再找 Claude 一起查",
                      where=self.where(ip) if ip.startswith(LAN) else None, priority="default", sev="mid")
         elif x["what"] == "ssh_ok":
-            self.add("router", f"rlog-ssh-{t}-{ip}", "有人用 SSH 登入路由器",
-                     f"{when} 從 {who} 用 SSH 登入路由器（不是樹莓派自己）。是你就不用理；不是你的話，要當成路由器被闖進來：馬上找 Claude 一起查",
+            self.add("router", f"rlog-ssh-{tag}{t}-{ip}", f"有人用 SSH 登入{box.strip()}",
+                     f"{when} 從 {who} 用 SSH 登入{box.strip()}（不是樹莓派自己）。是你就不用理；不是你的話，要當成路由器被闖進來：馬上找 Claude 一起查",
                      where=self.where(ip) if ip.startswith(LAN) else None, sev="high")
         else:
             how = "管理頁" if x["what"] == "web_fail" else "SSH"
-            self.add("router", f"rlog-fail-{how}-{ip}-{day}", f"有人在試路由器{how}的密碼",
-                     f"{when} 起 {who} 登入路由器{how}失敗。不是你打錯的話，表示家裡有裝置（或連進 VPN 的人）在猜密碼：查是哪一台",
+            self.add("router", f"rlog-fail-{tag}{how}-{ip}-{day}", f"有人在試{box}{how}的密碼",
+                     f"{when} 起 {who} 登入{box}{how}失敗。不是你打錯的話，表示家裡有裝置（或連進 VPN 的人）在猜密碼：查是哪一台",
                      where=self.where(ip) if ip.startswith(LAN) else None, sev="high")
 
     def _aip_record(self, g: dict[str, Any]) -> None:
