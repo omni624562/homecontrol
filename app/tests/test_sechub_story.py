@@ -75,9 +75,22 @@ def test_marks_and_background():
     host = {"t": NOW - 100, "kind": "host", "title": "App 的容器裡有檔案被改了", "detail": "A /x"}
     m, = st.build(src(findings=[host]), [], NOW)
     assert (m["open"], m["level"], m["who"]) == (True, "high", "樹莓派")
-    for f in ({**host, "mark": {"v": "drill"}}, {**host, "mark": {"v": "real"}}):
-        assert not st.build(src(findings=[f]), [], NOW)[0]["open"]
+    for v in ("drill", "mine", "false"):
+        assert not st.build(src(findings=[{**host, "mark": {"v": v}}]), [], NOW)[0]["open"]
     assert st.build(src(findings=[{**host, "bg": True}]), [], NOW) == []
+
+
+def test_marked_real_stays_todo_until_closed(tmp_path):
+    """2027-01-02：按了「不是我，真的有事」，畫面卻寫「不用處理」。真的有事才要處理，處理好了才收起來。"""
+    f = {"t": NOW - 100, "kind": "host", "sev": "high", "title": "樹莓派多開了埠", "detail": "udp 1", "mark": {"v": "real", "by": "user"}}
+    m, = st.build(src(findings=[f]), [], NOW)
+    assert (m["open"], m["level"], m["need"]) == (True, "high", "do") and "要處理" in m["result"] and "你標成真的" in m["title"]
+    low, = st.build(src(findings=[{**f, "sev": "low"}]), [], NOW)
+    assert low["open"] and low["need"] == "do"
+    s = st.Story(tmp_path)
+    s.close(m, True, NOW)
+    m2, = st.build(src(findings=[f]), s.s["closed"], NOW)
+    assert not m2["open"] and m2["need"] == "none"
 
 
 def test_close_survives_aging_and_reopens_on_news(tmp_path):
