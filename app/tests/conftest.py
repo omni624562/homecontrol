@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "vision"))  # 單獨跑某個測試檔時也找得到 ghost
 
 
 @pytest.fixture
