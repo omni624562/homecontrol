@@ -123,3 +123,29 @@ def test_new_engine_finds_device_ip(tmp_path):
 def test_reads_whichever_database_exists():
     c = sw.aip_cmd(5)
     assert c.startswith(f"if [ -f {sw.ARK_DB} ]") and sw.AIP_DB in c and c.count("timestamp > 5") == 2
+
+
+OWN = "ark|1798737032|4|1a:c1:d4:bf:1e:38|10.0.2.140|44|-\n"
+
+
+def test_device_own_connection_is_not_an_outside_attack(tmp_path):
+    """2027-01-01：Pixel-9 自己連廣告網址被標記，卻寫成「外面的 10.0.2.140 對 Pixel-9 發動攻擊」。"""
+    w = _sw(tmp_path)
+    w.s["aip"]["last"] = 1
+    w.hub.router.out = OWN
+    asyncio.run(w._aiprot())
+    f, = w.s["findings"]
+    assert sw.OWN_TITLE in f["title"] and "不是外面打進來" in f["detail"] and "外面的" not in f["detail"] and f["sev"] == "low" and not f.get("src")
+    g, = sw.aip_groups(sw.parse_aip(OWN * sw.OWN_MANY))
+    assert g["n"] == sw.OWN_MANY
+
+
+def test_old_wrong_wording_is_corrected():
+    old = {"t": 1, "kind": "router", "title": "路由器擋下外面對Pixel-9的攻擊", "src": "10.0.2.140", "ai": {"v": "unsure"},
+           "detail": "外面的 10.0.2.140 在 01/01 01:10 對Pixel-9（10.0.2.140）發動 1 次攻擊，路由器的雙向 IPS 全部擋下了（特徵編號 44）。這台裝置不應該從外面連得到，請檢查路由器的連接埠轉送"}
+    real = {"t": 2, "kind": "router", "title": "路由器擋下外面對Jetson的攻擊", "src": "79.124.49.134",
+            "detail": "外面的 79.124.49.134 在 01/01 01:10 對Jetson（10.0.2.99）發動 1 次攻擊，路由器的雙向 IPS 全部擋下了（特徵編號 7）。"}
+    fs = [dict(old), dict(real)]
+    assert sw.tidy(fs) and not sw.tidy(fs)
+    assert fs[0]["title"] == f"Pixel-9 {sw.OWN_TITLE}" and "01/01 01:10" in fs[0]["detail"] and fs[0]["sev"] == "low" and "src" not in fs[0]
+    assert fs[1] == real

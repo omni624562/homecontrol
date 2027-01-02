@@ -168,6 +168,12 @@ def tidy(findings: list[dict[str, Any]]) -> bool:
         elif not f.get("bg") and (f["title"].startswith("誤報：") or (f["kind"] == "ports" and f["title"].endswith("開著要注意的埠"))):
             f["bg"] = True
             changed = True
+        own = _OLD_OWN.match(f.get("detail") or "") if f["kind"] == "router" else None
+        if own:  # 2027-01-02 以前把「裝置自己連出去被標記」寫成「外面攻擊它」
+            f.update(title=f"{own[3]} {OWN_TITLE}", detail=own_text(own[3], own[2], int(own[4]), own[5]), sev="low")
+            for k in ("src", "ai"):
+                f.pop(k, None)
+            changed = True
         if f["title"].startswith("誤報：") and not f.get("mark"):
             f["mark"] = {"v": "false", "by": "auto", "t": f["t"]}
             changed = True
@@ -263,6 +269,19 @@ def parse_router_logins(text: str, now: float) -> list[dict[str, Any]]:
     return out
 
 
+def typos(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """同一台打錯 1～3 次、10 分鐘內就從同一種方式登入成功：多半是自己打錯，併進那一筆登入（typo＝打錯幾次），不另外說有人在試密碼。"""
+    out = []
+    for x in rows:
+        if x["what"].endswith("_ok"):
+            bad = [y for y in out if y["what"] == x["what"][:-2] + "fail" and y["ip"] == x["ip"]]
+            if 0 < len(bad) <= 3 and all(0 <= x["t"] - y["t"] <= 600 for y in bad):
+                out = [y for y in out if y not in bad]
+                x = {**x, "typo": len(bad)}
+        out.append(x)
+    return out
+
+
 def aip_cmd(since: int) -> str:
     """哪個資料庫在就讀哪個；新的那種每行前面加 ark|。"""
     tail = f"from monitor where timestamp > {since} order by timestamp limit 20000"
@@ -280,7 +299,21 @@ def _parse_ark(f: list[str]) -> dict[str, Any] | None:
         return {**base, "type": "2", "src": f[4], "dst": f[6]}
     ends = [x for x in (f[4], f[6]) if x]
     out = next((x for x in ends if _OUT_IP.fullmatch(x)), None)
+    if not out and f[4].startswith(LAN):  # 來源是家裡的裝置：它自己連出去時被標記，不是外面打進來
+        return {**base, "type": "own", "src": f[4], "dst": f[6].strip("-")}
     return {**base, "type": "3", "src": out or (ends[0] if ends else "看不出來源"), "dst": next((x for x in ends if x != out and x.startswith(LAN)), "")}
+
+
+OWN_MANY = 10  # 一天這麼多次才要看一下
+OWN_TITLE = "連出去時被路由器標記"
+
+
+def own_text(dev: str, when: str, n: int, ids: str, to: str = "") -> str:
+    return (f"{dev} 自己連出去的連線，{when} 被路由器的入侵偵測標記 {n} 次（特徵編號 {ids}）" + (f"，連的是 {to}" if to else "，路由器沒有寫連到哪裡")
+            + "。不是外面打進來，跟連接埠轉送無關。偶爾幾次多半是 App 裡的廣告或追蹤；每天都很多次的話，再查它裝了什麼")
+
+
+_OLD_OWN = re.compile(r"外面的 (10\.0\.2\.\d+) 在 (.+?) 對(.+?)（\1）發動 (\d+) 次攻擊，.*?特徵編號 ([^）]+)）")
 
 
 def parse_aip(text: str) -> list[dict[str, Any]]:
@@ -305,6 +338,8 @@ def aip_groups(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         day = time.strftime("%Y-%m-%d", time.localtime(r["t"]))
         if r["type"] == "3":
             key = ("ips", r["src"], r["dst"], day)
+        elif r["type"] == "own":
+            key = ("own", r["mac"], day)
         elif AIP_MINER.search(r["dst"]):
             key = ("miner", r["mac"], day)
         else:
@@ -1247,7 +1282,7 @@ class SecWatch:
         st["last"] = max([st.get("last") or 0, int(time.time()) if first else 0] + [x["t"] for x in rows])
         if not first:
             pi = set(self.hub_ips())
-            for x in new:
+            for x in typos(new):
                 self._router_login_record(x, pi, box, f"{host}-" if host else "")
 
     def hub_ips(self) -> list[str]:
@@ -1266,13 +1301,14 @@ class SecWatch:
         day = time.strftime("%Y-%m-%d", time.localtime(t))
         dev = self._dev_name(ip) if ip.startswith(LAN) else ("VPN 連進來的裝置" if ip.startswith("10.16.") else ip)
         who = dev if dev == ip else f"{dev}（{ip}）"
+        wrong = f"（先打錯 {x['typo']} 次密碼）" if x.get("typo") else ""
         if x["what"] == "web_ok":
             self.add("router", f"rlog-web-{tag}{t}-{ip}", f"有人登入{box}的管理頁",
-                     f"{when} 從 {who} 登入。是你就不用理；不是你的話，馬上改路由器的密碼，再找 Claude 一起查",
+                     f"{when} 從 {who} 登入{wrong}。是你就不用理；不是你的話，馬上改路由器的密碼，再找 Claude 一起查",
                      where=self.where(ip) if ip.startswith(LAN) else None, priority="default", sev="mid")
         elif x["what"] == "ssh_ok":
             self.add("router", f"rlog-ssh-{tag}{t}-{ip}", f"有人用 SSH 登入{box.strip()}",
-                     f"{when} 從 {who} 用 SSH 登入{box.strip()}（不是樹莓派自己）。是你就不用理；不是你的話，要當成路由器被闖進來：馬上找 Claude 一起查",
+                     f"{when} 從 {who} 用 SSH 登入{box.strip()}{wrong}（不是樹莓派自己）。是你就不用理；不是你的話，要當成路由器被闖進來：馬上找 Claude 一起查",
                      where=self.where(ip) if ip.startswith(LAN) else None, sev="high")
         else:
             how = "管理頁" if x["what"] == "web_fail" else "SSH"
@@ -1298,6 +1334,11 @@ class SecWatch:
                      head + "這台裝置不應該從外面連得到，請檢查路由器的連接埠轉送", where=self.where(g["dst"]), src=g["src"])
             return
         dev = self._dev_name(g["mac"])
+        if g["what"] == "own":
+            to = "、".join(d for d in sorted(g["dsts"]) if d)[:80]
+            self.add("router", f"aip-own-{g['mac']}-{g['day']}", f"{dev} {OWN_TITLE}", own_text(dev, when, g["n"], "、".join(sorted(g["ids"]))[:40], to),
+                     where=self.where(g["mac"]), priority="default", sev="low" if g["n"] < OWN_MANY else "mid")
+            return
         if g["what"] == "miner":
             self.add("router", f"aip-miner-{g['mac']}-{g['day']}", f"{dev} 上可能有挖礦程式",
                      f"{dev} 連挖礦程式內建的位址 {top} {g['n']} 次（{when}），路由器都擋下了。這表示那台裝置上很可能有挖礦程式在跑："

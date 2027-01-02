@@ -44,3 +44,12 @@ def test_records(tmp_path):
     assert kinds.count("web") == 1 and kinds.count("ssh") == 1 and kinds.count("fail") == 4  # 樹莓派自己的 SSH 不算
     assert ("ssh", "有人用 SSH 登入路由器", "high") in got
     assert any(t == "有人登入路由器的管理頁" and s == "mid" for _, t, s in got)
+
+
+def test_typo_then_login_is_one_record():
+    f = lambda t, what, ip="10.0.2.138": {"t": t, "what": what, "ip": ip}  # noqa: E731
+    got = sw.typos([f(1, "web_fail"), f(12, "web_ok")])
+    assert [(x["what"], x.get("typo")) for x in got] == [("web_ok", 1)]
+    assert len(sw.typos([f(i, "web_fail") for i in range(4)] + [f(12, "web_ok")])) == 5  # 試了 4 次以上：照樣提醒
+    assert len(sw.typos([f(1, "web_fail"), f(900, "web_ok")])) == 2 and len(sw.typos([f(1, "web_fail", "10.0.2.9"), f(5, "web_ok")])) == 2
+    assert len(sw.typos([f(1, "ssh_fail"), f(5, "web_ok")])) == 2
