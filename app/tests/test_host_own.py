@@ -106,3 +106,12 @@ def test_ide_port_needs_matching_lock(tmp_path):
     assert not hs.ide_port("10873", 700, [home], parent=up)
     (home / ".claude" / "ide" / "10874.lock").symlink_to(home / ".claude" / "ide" / "10871.lock")
     assert not hs.ide_port("10874", 700, [home], parent=up)  # 連結不算
+
+
+def test_own_nas_version_check_is_not_news():
+    """2027-01-02 03:57：資安中心問 NAS 版本時開了幾秒 udp 9999，被說成有人闖進來。別的埠照樣報。"""
+    from plughub import secwatch as sw
+
+    known = set(sw.DECOY_PORTS)
+    assert sw.host_diff({"ports": []}, {"ports": ["udp 9999"]}, known) == []
+    assert [x[0] for x in sw.host_diff({"ports": []}, {"ports": ["udp 9999", "udp 9998"]}, known)] == ["樹莓派多開了埠"]

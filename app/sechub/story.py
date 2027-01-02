@@ -158,6 +158,8 @@ def build(src: dict[str, Any], closed: list[list[Any]], now: float) -> list[dict
         else:
             who = next((n for n in src["names"] if f["title"].startswith(n)), None) or ("樹莓派" if f["kind"] == "host" or f["title"].startswith("樹莓派") else OTHER.get(f["kind"], "家裡"))
             s["text"] = s["text"].replace(who, name(who))
+            if s.get("real") and name(who) != "外面的人":  # 你說不是你做的、真的有事：那才要處理，按「處理好了」才收起來
+                s.update(done=False, level=max(s["level"], "mid", key=LEVEL.__getitem__))
             ins.setdefault(name(who), []).append(s)
     for who, s in src["inside"]:
         ins.setdefault(name(who), []).append(s)
@@ -273,6 +275,9 @@ def _analyse(m: dict[str, Any], src: dict[str, Any], now: float) -> None:
                "engaged": bool(linked or real_ips or an["real_try"]), "cmds": an["cmds"], "unknown": an["unknown"]}
 
 
+PLACES = ("門口", "家裡", "絆線")  # 不是一台裝置，不能斷網
+
+
 def _words(m: dict[str, Any], src: dict[str, Any]) -> tuple[str, str, str]:
     """標題、結論那一句、要不要你動手（NEED 的代號）。結論最後一定是三級說法其中一句；沒有打開（open）的一律是「不用處理」。"""
     st = m["steps"]
@@ -302,6 +307,9 @@ def _words(m: dict[str, Any], src: dict[str, Any]) -> tuple[str, str, str]:
         return main["text"], end + ("誘餌和入口都試過，都沒有進來。不用處理。" if decoy else "沒有進來。不用處理。"), "none"
     if m["open"] and m["risk"]["level"] == "low" and all(s["done"] or s.get("sign") == "new_place" for s in st):
         return main["text"], "只是連到以前沒連過的地方，沒有別的可疑動作。看一下就好：你剛更新它或改過設定的話是正常的。", "look"
+    if m["open"] and main.get("real"):
+        how = "先拔掉樹莓派的網路線" if m["who"] == "樹莓派" else "先看是怎麼回事" if m["who"] in PLACES else "先把它斷網"
+        return main["text"], f"你說這不是你做的。要處理：{how}，再找 Claude 一起查。查完按「處理好了」。", "do"
     if m["open"]:
         return main["text"], "要處理：確認是不是你或家人做的；不是的話，先把它斷網。" if m["who"] != "樹莓派" else "要處理：確認是不是你或 Claude 做的。", "do"
     return main["text"], "你處理過了，不用處理。" if m["closed"] else "已經確認過，不用處理。" if any(s["done"] for s in st) else "記錄用，不用處理。", "none"

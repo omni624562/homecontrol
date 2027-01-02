@@ -16,7 +16,7 @@ import { hhmm } from "@/sec/time";
 
 // 資安中心 →「事件」：把誘餌、入口、路由器、安全巡查、機器習慣的紀錄串成一件一件的事（後端 sechub/story.py）
 
-interface Step { t: number; end?: number; by: string; text: string; level: "high" | "mid" | "low"; done: boolean; act?: boolean; detail?: string; ref?: { t: number; title: string }; ip?: string }
+interface Step { t: number; end?: number; by: string; text: string; level: "high" | "mid" | "low"; done: boolean; act?: boolean; real?: boolean; detail?: string; ref?: { t: number; title: string }; ip?: string }
 interface Analysis { stage: number; reached: boolean[]; goal: string; intent: string[]; own: string[]; tech: Tech[]; actor: { type: string; sure: string } | null; blocked: number; linked: string[]; research: boolean }
 interface Incident {
   key: string; side: "in" | "out"; who: string; ips: string[]; n_ips?: number; t: number; last: number; open: boolean; closed: boolean; need?: Need; level: Step["level"]; title: string; result: string; steps: Step[];
@@ -132,11 +132,16 @@ export function StoryView() {
     }
   };
   // 安全巡查的那幾筆標成真的／誤報（家庭中控那邊的「待處理」也一起清掉）；沒有的就整件結案
-  const refs = (m: Incident) => m.steps.filter((s) => s.ref && !s.done && s.level !== "low").map((s) => s.ref!);
+  const refs = (m: Incident) => m.steps.filter((s) => s.ref && !s.done && !s.real && s.level !== "low").map((s) => s.ref!);
   const mark = (m: Incident, v: "real" | "false" | "mine") => run(async () => {
     for (const r of refs(m)) await api("POST", "/api/secwatch/mark", { ...r, v });
     if (m.side === "out") await api("POST", "/api/stories/close", { key: m.key, on: true });  // 外面來的：標過就是看過了，不用再按一次
   }, v === "mine" ? "好，記成你自己做的" : v === "real" ? "好，記成真的" : "好，記成誤報");
+  // 標過「真的有事」的：還沒處理完，留在上面；後來發現弄錯了可以改
+  const reals = (m: Incident) => m.steps.filter((s) => s.ref && s.real && !s.done).map((s) => s.ref!);
+  const unreal = (m: Incident) => run(async () => {
+    for (const r of reals(m)) await api("POST", "/api/secwatch/mark", { ...r, v: "false" });
+  }, "好，改成誤報");
   // 三級說法：要處理（只有你能回答或動手）、看一下（沒有進來，有空看一眼）、不用處理（記錄用）
   const todo = d.stories.filter((m) => m.open && m.need !== "look"), look = d.stories.filter((m) => m.open && m.need === "look"), rest = d.stories.filter((m) => !m.open);
   const asks = decideCount(guard.s), bans = banCount(guard.s);
@@ -151,7 +156,7 @@ export function StoryView() {
       <div className="flex flex-wrap gap-2">
         {refs(m).length > 0 ? (
           <>{m.side === "in" && <Button size="sm" disabled={busy} onClick={() => mark(m, "mine")}>是我做的</Button>}<Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "real")}>{m.side === "in" ? "不是我，真的有事" : "真的有這件事"}</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => mark(m, "false")}>誤報</Button></>
-        ) : <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => api("POST", "/api/stories/close", { key: m.key, on: true }), "好，結案了")}>{m.need === "look" ? "看過了" : "處理好了"}</Button>}
+        ) : <><Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => api("POST", "/api/stories/close", { key: m.key, on: true }), "好，結案了")}>{m.need === "look" ? "看過了" : "處理好了"}</Button>{m.side === "in" && reals(m).length > 0 && <Button size="sm" variant="outline" disabled={busy} onClick={() => unreal(m)}>其實是誤報</Button>}</>}
       </div>
     </li>
   );
